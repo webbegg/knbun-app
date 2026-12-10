@@ -38,7 +38,7 @@ export interface IssueComment {
   updatedAt: number
 }
 
-export type TimelineEntry =
-  | { kind: 'created', id: 'created', actorId: string, createdAt: number }
-  | ({ kind: 'activity' } & IssueActivity)
-  | ({ kind: 'comment' } & IssueComment)
+export type TimelineEntry
+  = | { kind: 'created', id: 'created', actorId: string, createdAt: number }
+    | ({ kind: 'activity' } & IssueActivity)
+    | ({ kind: 'comment' } & IssueComment)
