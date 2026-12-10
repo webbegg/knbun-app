@@ -1,5 +1,5 @@
 import type { MemberRole, WorkflowStateTemplate } from '../../shared/domain'
-import type { Team, TeamWithStates, Workspace } from '../../shared/types'
+import type { Member, Team, TeamWithStates, Workspace } from '../../shared/types'
 
 export interface NewWorkspace {
   workspace: Workspace
@@ -14,5 +14,7 @@ export interface WorkspaceRepository {
   listForUser(userId: string): Promise<Workspace[]>
   /** Resolves the workspace only if the user is a member of it. */
   findMembership(slug: string, userId: string): Promise<{ workspace: Workspace, role: MemberRole } | undefined>
+  /** Teams of the workspace that the user belongs to, with states and member ids. */
   listTeamsWithStates(workspaceId: string, userId: string): Promise<TeamWithStates[]>
+  listMembers(workspaceId: string): Promise<Member[]>
 }

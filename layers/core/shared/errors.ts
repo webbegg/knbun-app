@@ -14,4 +14,5 @@ export class DomainError extends Error {
 export const notFound = (message = 'Not found') => new DomainError('not_found', message)
 export const conflict = (message: string) => new DomainError('conflict', message)
 export const forbidden = (message = 'Forbidden') => new DomainError('forbidden', message)
+export const invalid = (message: string) => new DomainError('invalid', message)
 export const unauthorized = (message = 'Unauthorized') => new DomainError('unauthorized', message)
