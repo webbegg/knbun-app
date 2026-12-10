@@ -37,6 +37,12 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
         revert()
       }
     }
+    // The toast can also leave without update:open (e.g. pushed out by newer toasts), so expire on time too.
+    setTimeout(() => {
+      if (lastUndo.value === entry) {
+        lastUndo.value = null
+      }
+    }, UNDO_MS)
     toastId = toast.add({
       title,
       'duration': UNDO_MS,

@@ -20,6 +20,22 @@ const api = (slug: string) => `/api/workspaces/${encodeURIComponent(slug)}`
 const writes = createWriteGate()
 
 /**
+ * Starts a local write. A refetch already in flight would land with the row from
+ * before the write and wipe the optimistic change, so it is cancelled now and
+ * redone once every local write has settled. Call the returned function when done.
+ */
+function beginWrite(queryCache: ReturnType<typeof useQueryCache>, key: readonly string[]) {
+  const done = writes.begin()
+  for (const entry of queryCache.getEntries({ key: [...key] })) {
+    if (entry.asyncStatus.value === 'loading') {
+      queryCache.cancel(entry)
+      writes.whenIdle(JSON.stringify(entry.key), () => queryCache.invalidateQueries({ key: entry.key, exact: true }))
+    }
+  }
+  return done
+}
+
+/**
  * Live updates for one workspace: other people's (and other tabs') changes refresh
  * the affected queries. Refreshes wait for this tab's own writes to settle.
  */
@@ -27,14 +43,15 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
   const queryCache = useQueryCache()
   const refresh = (key: readonly string[]) => writes.whenIdle(JSON.stringify(key), () => queryCache.invalidateQueries({ key: [...key] }))
 
+  // The server skips this tab's own changes (`client`); their results are already in the cache.
   useEventStream(() => {
     const current = toValue(slug)
-    return current ? `${api(current)}/events` : null
+    return current ? `${api(current)}/events?client=${encodeURIComponent(tabClientId)}` : null
   }, {
     onMessage(raw) {
       const event = parseIssueEvent(raw)
       const current = toValue(slug)
-      if (!event || !current || event.origin === tabClientId) {
+      if (!event || !current) {
         return
       }
       if (event.scope === 'issue') {
@@ -103,8 +120,9 @@ export function useUpdateIssueMutation(slug: MaybeRefOrGetter<string>) {
 
     onMutate: ({ issue, patch }) => {
       const previous = Object.fromEntries(Object.keys(patch).map(key => [key, issue[key as keyof Issue]])) as Partial<Issue>
+      const done = beginWrite(queryCache, issueKeys.workspace(toValue(slug)))
       patchCachedIssue(queryCache, toValue(slug), issue.id, patch)
-      return { previous, done: writes.begin() }
+      return { previous, done }
     },
     onSuccess: (saved) => {
       patchCachedIssue(queryCache, toValue(slug), saved.id, saved)
@@ -191,8 +209,9 @@ export function useCreateIssueMutation(slug: MaybeRefOrGetter<string>) {
       $fetch<Issue>(`${api(toValue(slug))}/teams/${encodeURIComponent(teamKey)}/issues`, { method: 'POST', body: input }),
 
     onMutate: ({ teamKey, draft }) => {
+      const done = beginWrite(queryCache, issueKeys.team(toValue(slug), teamKey))
       queryCache.setQueryData<Issue[]>(issueKeys.team(toValue(slug), teamKey), list => [...list ?? [], draft])
-      return { done: writes.begin() }
+      return { done }
     },
     onSettled: (_data, _error, _vars, context) => context?.done?.(),
     onSuccess: (saved, { teamKey, draft }) => {
