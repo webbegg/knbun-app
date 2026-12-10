@@ -15,6 +15,7 @@ Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-fur
 | `ui` | Design tokens, theme, `focus` layout, command palette and shortcut registry | core |
 | `auth` | Accounts, password login, sessions (`nuxt-auth-utils`) | core |
 | `workspace` | Workspaces, members, teams, workflow states, the app shell | core, ui, auth |
+| `issues` | Issues (`ENG-42` numbering), property pickers, the grouped team list, the issue page | core, ui, auth, workspace |
 
 Inside a domain layer:
 
@@ -32,6 +33,20 @@ Conventions:
 - Import across layers with `#layers/<name>/...`, never with `~/`, which resolves to the root project.
 - Use-cases throw `DomainError`s from `#layers/core/shared/errors`. API handlers wrap themselves in `defineApiHandler`, which maps those errors to HTTP status codes.
 - Features add to the palette and keyboard with `registerCommands()`. They never import each other's UI.
+- A new layer folder needs a dev-server restart; Nitro only registers its `server/` routes at startup.
+
+### Keyboard (team issues)
+
+| Keys | Action |
+|---|---|
+| `J` / `K`, `↓` / `↑` | Move focus |
+| `X` | Select or deselect the focused issue |
+| `Space` | Peek at the focused issue |
+| `Enter` | Open the focused issue |
+| `Esc` | Close peek, then clear the selection (on an issue page: back to the list) |
+| `C` | New issue (`⌘/Ctrl Enter` creates it) |
+| `S` / `P` / `A` | Status / priority / assignee picker for the selection or focused issue; `1`–`9` pick an option |
+| `I` | Assign to me |
 
 ## Development
 
