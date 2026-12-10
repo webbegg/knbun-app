@@ -82,7 +82,7 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
 
           <IssueSubIssues
             :children="children"
-            @create="openCreate(undefined, issue)"
+            @create="openCreate({}, issue)"
           />
 
           <USeparator />
@@ -129,7 +129,7 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
       />
       <IssueCreateModal
         v-model:open="creator.open"
-        :initial-state-id="creator.stateId"
+        :initial="creator.initial"
         :parent="creator.parent"
       />
     </template>

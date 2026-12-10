@@ -1,6 +1,10 @@
+import type { CreateIssueInput } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
 import type { IssuePropertyKind } from '../utils/properties'
 import type { IssueContext } from './useIssueContext'
+
+/** Properties a new issue starts with, e.g. those of the group it was created from. */
+export type IssueCreateDefaults = Pick<CreateIssueInput, 'stateId' | 'priority' | 'assigneeId'>
 
 /**
  * Issue commands for the palette and keyboard (C, S, P, A, I). They act on
@@ -11,7 +15,7 @@ export function useIssueActions({ update }: IssueContext, targets: () => Issue[]
   const { user } = useUserSession()
 
   const picker = reactive({ open: false, kind: 'state' as IssuePropertyKind, targets: [] as Issue[] })
-  const creator = reactive({ open: false, stateId: undefined as string | undefined, parent: undefined as Issue | undefined })
+  const creator = reactive({ open: false, initial: {} as IssueCreateDefaults, parent: undefined as Issue | undefined })
 
   function openPicker(kind: IssuePropertyKind) {
     const issues = targets()
@@ -21,9 +25,9 @@ export function useIssueActions({ update }: IssueContext, targets: () => Issue[]
     Object.assign(picker, { kind, targets: issues, open: true })
   }
 
-  /** Opens the create modal, optionally in a status column or as a sub-issue of `parent`. */
-  function openCreate(stateId?: string, parent?: Issue) {
-    Object.assign(creator, { stateId, parent, open: true })
+  /** Opens the create modal, optionally prefilled (a group's status, priority…) or as a sub-issue of `parent`. */
+  function openCreate(initial: IssueCreateDefaults = {}, parent?: Issue) {
+    Object.assign(creator, { initial, parent, open: true })
   }
 
   function assignToMe() {
