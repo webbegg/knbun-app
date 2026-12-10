@@ -2,6 +2,7 @@ import type { MaybeRefOrGetter } from 'vue'
 import type { CreateIssueInput, UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { CommentInput } from '#layers/issues/shared/detail'
 import type { Issue, IssueComment, TimelineEntry } from '#layers/issues/shared/types'
+import { parseIssueEvent } from '#layers/issues/shared/events'
 
 export const issueKeys = {
   root: ['issues'] as const,
@@ -14,6 +15,43 @@ export const issueKeys = {
 export const timelineKey = (slug: string, identifier: string) => ['issue-timeline', slug, identifier.toUpperCase()] as const
 
 const api = (slug: string) => `/api/workspaces/${encodeURIComponent(slug)}`
+
+// Module scope is safe: the app is client-only (ssr: false), one user per tab.
+const writes = createWriteGate()
+
+/**
+ * Live updates for one workspace: other people's (and other tabs') changes refresh
+ * the affected queries. Refreshes wait for this tab's own writes to settle.
+ */
+export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) {
+  const queryCache = useQueryCache()
+  const refresh = (key: readonly string[]) => writes.whenIdle(JSON.stringify(key), () => queryCache.invalidateQueries({ key: [...key] }))
+
+  useEventStream(() => {
+    const current = toValue(slug)
+    return current ? `${api(current)}/events` : null
+  }, {
+    onMessage(raw) {
+      const event = parseIssueEvent(raw)
+      const current = toValue(slug)
+      if (!event || !current || event.origin === tabClientId) {
+        return
+      }
+      if (event.scope === 'issue') {
+        refresh(issueKeys.team(current, event.teamKey))
+        refresh(issueKeys.detail(current, event.identifier))
+      }
+      refresh(timelineKey(current, event.identifier))
+    },
+    onResync() {
+      const current = toValue(slug)
+      if (current) {
+        refresh(issueKeys.workspace(current))
+        refresh(['issue-timeline', current])
+      }
+    }
+  })
+}
 
 export function useTeamIssuesQuery(slug: MaybeRefOrGetter<string>, teamKey: MaybeRefOrGetter<string>) {
   return useQuery({
@@ -66,12 +104,13 @@ export function useUpdateIssueMutation(slug: MaybeRefOrGetter<string>) {
     onMutate: ({ issue, patch }) => {
       const previous = Object.fromEntries(Object.keys(patch).map(key => [key, issue[key as keyof Issue]])) as Partial<Issue>
       patchCachedIssue(queryCache, toValue(slug), issue.id, patch)
-      return { previous }
+      return { previous, done: writes.begin() }
     },
     onSuccess: (saved) => {
       patchCachedIssue(queryCache, toValue(slug), saved.id, saved)
     },
-    onSettled: (_saved, _error, { issue }) => {
+    onSettled: (_saved, _error, { issue }, context) => {
+      context?.done?.()
       // The server recorded the change as activity.
       queryCache.invalidateQueries({ key: timelineKey(toValue(slug), issue.identifier) })
     },
@@ -108,22 +147,34 @@ export function useCommentMutations(slug: MaybeRefOrGetter<string>, identifier: 
   const add = useMutation({
     mutation: ({ input }: { input: CommentInput, draft: CommentEntry }) =>
       $fetch<IssueComment>(url(), { method: 'POST', body: input }),
-    onMutate: ({ draft }) => setTimeline(entries => [...entries, draft]),
+    onMutate: ({ draft }) => {
+      setTimeline(entries => [...entries, draft])
+      return { done: writes.begin() }
+    },
     onSuccess: (saved, { draft }) => setTimeline(entries => entries.map(e => e.id === draft.id ? { kind: 'comment', ...saved } : e)),
+    onSettled: (_data, _error, _vars, context) => context?.done?.(),
     onError: recover('Couldn\'t post the comment')
   })
 
   const edit = useMutation({
     mutation: ({ id, input }: { id: string, input: CommentInput }) =>
       $fetch<IssueComment>(url(`/${encodeURIComponent(id)}`), { method: 'PATCH', body: input }),
-    onMutate: ({ id, input }) => setTimeline(entries => entries.map(e => e.id === id && e.kind === 'comment' ? { ...e, body: input.body } : e)),
+    onMutate: ({ id, input }) => {
+      setTimeline(entries => entries.map(e => e.id === id && e.kind === 'comment' ? { ...e, body: input.body } : e))
+      return { done: writes.begin() }
+    },
     onSuccess: saved => setTimeline(entries => entries.map(e => e.id === saved.id ? { kind: 'comment', ...saved } : e)),
+    onSettled: (_data, _error, _vars, context) => context?.done?.(),
     onError: recover('Couldn\'t edit the comment')
   })
 
   const remove = useMutation({
     mutation: (id: string) => $fetch(url(`/${encodeURIComponent(id)}`), { method: 'DELETE' }),
-    onMutate: id => setTimeline(entries => entries.filter(e => e.id !== id)),
+    onMutate: (id) => {
+      setTimeline(entries => entries.filter(e => e.id !== id))
+      return { done: writes.begin() }
+    },
+    onSettled: (_data, _error, _vars, context) => context?.done?.(),
     onError: recover('Couldn\'t delete the comment')
   })
 
@@ -141,7 +192,9 @@ export function useCreateIssueMutation(slug: MaybeRefOrGetter<string>) {
 
     onMutate: ({ teamKey, draft }) => {
       queryCache.setQueryData<Issue[]>(issueKeys.team(toValue(slug), teamKey), list => [...list ?? [], draft])
+      return { done: writes.begin() }
     },
+    onSettled: (_data, _error, _vars, context) => context?.done?.(),
     onSuccess: (saved, { teamKey, draft }) => {
       queryCache.setQueryData<Issue[]>(issueKeys.team(toValue(slug), teamKey), list => (list ?? []).map(i => i.id === draft.id ? saved : i))
       toast.add({ title: `Created ${saved.identifier}`, description: saved.title, icon: 'i-lucide-circle-check' })
