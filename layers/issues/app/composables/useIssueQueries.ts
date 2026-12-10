@@ -95,8 +95,11 @@ export function useCommentMutations(slug: MaybeRefOrGetter<string>, identifier: 
   const toast = useToast()
   const key = () => timelineKey(toValue(slug), toValue(identifier))
   const url = (path = '') => `${api(toValue(slug))}/issues/${encodeURIComponent(toValue(identifier))}/comments${path}`
-  const setTimeline = (fn: (entries: TimelineEntry[]) => TimelineEntry[]) =>
+  // Cancel any timeline fetch in flight first: its older response would drop the optimistic entry.
+  const setTimeline = (fn: (entries: TimelineEntry[]) => TimelineEntry[]) => {
+    queryCache.cancelQueries({ key: key() })
     queryCache.setQueryData<TimelineEntry[]>(key(), entries => fn(entries ?? []))
+  }
   const recover = (title: string) => (error: unknown) => {
     queryCache.invalidateQueries({ key: key() })
     toast.add({ title, description: errorMessage(error), color: 'error' })
@@ -124,7 +127,7 @@ export function useCommentMutations(slug: MaybeRefOrGetter<string>, identifier: 
     onError: recover('Couldn\'t delete the comment')
   })
 
-  return { add: add.mutate, edit: edit.mutate, remove: remove.mutate }
+  return { add: add.mutateAsync, edit: edit.mutate, remove: remove.mutate }
 }
 
 /** Optimistic create: a draft row shows up immediately and is swapped for the saved issue. */
