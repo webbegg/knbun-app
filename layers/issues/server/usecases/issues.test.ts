@@ -57,6 +57,18 @@ describe('issue use-cases', () => {
     await expect(getIssue(deps, bob, 'bobco', 'AR-1')).rejects.toMatchObject({ code: 'not_found' })
   })
 
+  it('keeps same-key teams in different workspaces apart', async () => {
+    await createWorkspace(deps, bob, { name: 'Acme Rover' }) // also team AR
+    await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Ana only' })
+
+    await expect(getIssue(deps, bob, 'acme-rover', 'AR-1')).rejects.toMatchObject({ code: 'not_found' })
+    expect(await listTeamIssues(deps, bob, 'acme-rover', 'AR')).toEqual([])
+  })
+
+  it('treats an absurdly long identifier as not found', async () => {
+    await expect(getIssue(deps, ana, 'acme-rocket', `AR-${'9'.repeat(400)}`)).rejects.toMatchObject({ code: 'not_found' })
+  })
+
   it('gets an issue by identifier', async () => {
     await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
 

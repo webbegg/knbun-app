@@ -12,7 +12,7 @@ describe('issue identifiers', () => {
     expect(parseIssueIdentifier('eng-42')).toEqual({ teamKey: 'ENG', number: 42 })
   })
 
-  it.each(['ENG', 'ENG-', 'ENG-0', 'ENG-x', '-4', 'ENG-1-2', 'ENG-01'])('rejects %j', (value) => {
+  it.each(['ENG', 'ENG-', 'ENG-0', 'ENG-x', '-4', 'ENG-1-2', 'ENG-01', `ENG-${'9'.repeat(400)}`, 'ENG-10000000000'])('rejects %j', (value) => {
     expect(parseIssueIdentifier(value)).toBeNull()
   })
 })

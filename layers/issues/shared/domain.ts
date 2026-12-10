@@ -17,7 +17,8 @@ export function issueIdentifier(teamKey: string, number: number): string {
   return `${teamKey}-${number}`
 }
 
-const IDENTIFIER_PATTERN = /^([A-Za-z]+)-([1-9]\d*)$/
+// Up to 9 digits keeps the number a safe integer and the team key bounded like deriveTeamKey's.
+const IDENTIFIER_PATTERN = /^([A-Za-z]{1,10})-([1-9]\d{0,8})$/
 
 /** "eng-42" → { teamKey: 'ENG', number: 42 }; null if it isn't an identifier. */
 export function parseIssueIdentifier(value: string): { teamKey: string, number: number } | null {
