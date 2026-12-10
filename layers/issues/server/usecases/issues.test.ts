@@ -3,9 +3,11 @@ import type { Db } from '#layers/core/server/db/client'
 import { createTestDb } from '#layers/core/server/db/testing'
 import { createUserRepository } from '#layers/auth/server/infrastructure/user-repository'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
+import { teamMembers, workspaceMembers } from '#layers/workspace/server/db/schema'
+import { createCommentRepository } from '../infrastructure/comment-repository'
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
 import { createIssueRepository } from '../infrastructure/issue-repository'
-import { createIssue, getIssue, listTeamIssues, updateIssue } from './issues'
+import { addComment, createIssue, deleteComment, getIssue, getIssueTimeline, listTeamIssues, updateComment, updateIssue } from './issues'
 import type { IssueDeps } from './issues'
 
 async function seedUser(db: Db, email: string) {
@@ -18,10 +20,11 @@ describe('issue use-cases', () => {
   let ana: string
   let bob: string
   let states: { id: string, name: string }[]
+  let db: Db
 
   beforeEach(async () => {
-    const db = await createTestDb()
-    deps = { workspaces: createWorkspaceRepository(db), issues: createIssueRepository(db) }
+    db = await createTestDb()
+    deps = { workspaces: createWorkspaceRepository(db), issues: createIssueRepository(db), comments: createCommentRepository(db) }
     ana = await seedUser(db, 'ana@example.com')
     bob = await seedUser(db, 'bob@example.com')
     await createWorkspace(deps, ana, { name: 'Acme Rocket' }) // team AR
@@ -30,6 +33,13 @@ describe('issue use-cases', () => {
   })
 
   const stateId = (name: string) => states.find(s => s.name === name)!.id
+
+  /** Makes Bob a member of Ana's workspace and team AR. */
+  async function bobJoinsAcme() {
+    const shell = await getWorkspaceShell(deps, ana, 'acme-rocket')
+    await db.insert(workspaceMembers).values({ workspaceId: shell.workspace.id, userId: bob, role: 'member' })
+    await db.insert(teamMembers).values({ teamId: shell.teams[0]!.id, userId: bob })
+  }
 
   it('numbers issues per team and defaults to the first workflow state', async () => {
     const first = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'First' })
@@ -92,6 +102,90 @@ describe('issue use-cases', () => {
 
     await expect(createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'x', stateId: bobState })).rejects.toMatchObject({ code: 'invalid' })
     await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { stateId: bobState })).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  describe('sub-issues', () => {
+    it('creates a sub-issue under a parent of the same team', async () => {
+      const parent = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Parent' })
+      const child = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Child', parentId: parent.id })
+
+      expect(child.parentId).toBe(parent.id)
+      expect(parent.parentId).toBeNull()
+    })
+
+    it('rejects an unknown parent or one from another team', async () => {
+      const foreign = await createIssue(deps, bob, 'bobco', 'BOB', { title: 'Bob’s' })
+
+      await expect(createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'x', parentId: foreign.id })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'x', parentId: 'nope' })).rejects.toMatchObject({ code: 'invalid' })
+    })
+
+    it('re-parents and refuses cycles', async () => {
+      const a = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'A' })
+      const b = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'B', parentId: a.id })
+
+      await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { parentId: b.id })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { parentId: a.id })).rejects.toMatchObject({ code: 'invalid' })
+      expect(await updateIssue(deps, ana, 'acme-rocket', 'AR-2', { parentId: null })).toMatchObject({ parentId: null })
+    })
+  })
+
+  describe('timeline', () => {
+    it('records property changes as activity after creation', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      await updateIssue(deps, ana, 'acme-rocket', 'AR-1', { stateId: stateId('Todo'), description: 'not tracked' })
+      await updateIssue(deps, ana, 'acme-rocket', 'AR-1', { stateId: stateId('Todo') }) // no-op
+
+      const timeline = await getIssueTimeline(deps, ana, 'acme-rocket', 'AR-1')
+
+      expect(timeline).toMatchObject([
+        { kind: 'created', actorId: ana },
+        { kind: 'activity', actorId: ana, field: 'state', from: stateId('Backlog'), to: stateId('Todo') }
+      ])
+    })
+
+    it('is hidden from non-members', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+
+      await expect(getIssueTimeline(deps, bob, 'acme-rocket', 'AR-1')).rejects.toMatchObject({ code: 'not_found' })
+    })
+  })
+
+  describe('comments', () => {
+    beforeEach(async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+    })
+
+    it('adds comments to the timeline', async () => {
+      const comment = await addComment(deps, ana, 'acme-rocket', 'AR-1', { body: '  Looks good  ' })
+
+      expect(comment).toMatchObject({ authorId: ana, body: 'Looks good' })
+      expect((await getIssueTimeline(deps, ana, 'acme-rocket', 'AR-1')).at(-1)).toMatchObject({ kind: 'comment', id: comment.id })
+    })
+
+    it('lets only the author edit or delete a comment', async () => {
+      await bobJoinsAcme()
+      const comment = await addComment(deps, ana, 'acme-rocket', 'AR-1', { body: 'Mine' })
+
+      await expect(updateComment(deps, bob, 'acme-rocket', 'AR-1', comment.id, { body: 'Hijack' })).rejects.toMatchObject({ code: 'forbidden' })
+      await expect(deleteComment(deps, bob, 'acme-rocket', 'AR-1', comment.id)).rejects.toMatchObject({ code: 'forbidden' })
+
+      expect(await updateComment(deps, ana, 'acme-rocket', 'AR-1', comment.id, { body: 'Edited' })).toMatchObject({ body: 'Edited' })
+      await deleteComment(deps, ana, 'acme-rocket', 'AR-1', comment.id)
+      expect((await getIssueTimeline(deps, ana, 'acme-rocket', 'AR-1')).some(e => e.kind === 'comment')).toBe(false)
+    })
+
+    it('only reaches comments through their own issue', async () => {
+      const comment = await addComment(deps, ana, 'acme-rocket', 'AR-1', { body: 'On AR-1' })
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Two' })
+
+      await expect(updateComment(deps, ana, 'acme-rocket', 'AR-2', comment.id, { body: 'x' })).rejects.toMatchObject({ code: 'not_found' })
+      await expect(deleteComment(deps, ana, 'acme-rocket', 'AR-2', comment.id)).rejects.toMatchObject({ code: 'not_found' })
+    })
+
+    it('hides comments from non-members', async () => {
+      await expect(addComment(deps, bob, 'acme-rocket', 'AR-1', { body: 'x' })).rejects.toMatchObject({ code: 'not_found' })
+    })
   })
 
   it('only assigns team members', async () => {

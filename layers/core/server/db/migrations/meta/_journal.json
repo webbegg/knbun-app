@@ -15,6 +15,13 @@
       "when": 1796916634163,
       "tag": "0001_issues",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796918150121,
+      "tag": "0002_issue_detail",
+      "breakpoints": true
     }
   ]
 }

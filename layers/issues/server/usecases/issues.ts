@@ -1,14 +1,17 @@
-import { invalid, notFound } from '#layers/core/shared/errors'
+import { forbidden, invalid, notFound } from '#layers/core/shared/errors'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 import { createIssueSchema, issueIdentifier, parseIssueIdentifier, updateIssueSchema } from '../../shared/domain'
 import type { CreateIssueInput, UpdateIssueInput } from '../../shared/domain'
-import type { Issue } from '../../shared/types'
-import type { IssueRecord, IssueRepository } from '../domain/ports'
+import { buildTimeline, commentInputSchema, createsParentCycle, issueChanges } from '../../shared/detail'
+import type { CommentInput } from '../../shared/detail'
+import type { Issue, IssueComment, TimelineEntry } from '../../shared/types'
+import type { CommentRepository, IssueRecord, IssueRepository } from '../domain/ports'
 
 export interface IssueDeps {
   workspaces: WorkspaceRepository
   issues: IssueRepository
+  comments: CommentRepository
 }
 
 /**
@@ -49,6 +52,21 @@ function assertBelongsToTeam(team: TeamWithStates, patch: { stateId?: string, as
   }
 }
 
+/** The parent must be an issue of the same team, and never the issue itself or one of its sub-issues. */
+async function assertValidParent(deps: IssueDeps, team: TeamWithStates, issueId: string, parentId: string | null | undefined) {
+  if (!parentId) {
+    return
+  }
+  const links = await deps.issues.listParentLinks(team.id)
+  const parentOf = new Map(links.map(link => [link.id, link.parentId]))
+  if (!parentOf.has(parentId)) {
+    throw invalid('The parent issue must belong to this team')
+  }
+  if (createsParentCycle(issueId, parentId, parentOf)) {
+    throw invalid('An issue cannot be nested under itself or its sub-issues')
+  }
+}
+
 const toIssue = (team: TeamWithStates, record: IssueRecord): Issue => ({
   ...record,
   identifier: issueIdentifier(team.key, record.number)
@@ -64,19 +82,22 @@ export async function createIssue(deps: IssueDeps, userId: string, slug: string,
   const team = await requireTeam(deps, userId, slug, teamKey)
   const data = createIssueSchema.parse(input)
   assertBelongsToTeam(team, data)
+  const id = crypto.randomUUID()
+  await assertValidParent(deps, team, id, data.parentId)
 
   const defaultState = team.states[0]
   if (!defaultState) {
     throw invalid('This team has no workflow states')
   }
   const record = await deps.issues.create({
-    id: crypto.randomUUID(),
+    id,
     teamId: team.id,
     title: data.title,
     description: data.description ?? '',
     stateId: data.stateId ?? defaultState.id,
     priority: data.priority,
     assigneeId: data.assigneeId ?? null,
+    parentId: data.parentId ?? null,
     creatorId: userId
   })
   return toIssue(team, record)
@@ -91,10 +112,54 @@ export async function updateIssue(deps: IssueDeps, userId: string, slug: string,
   const { team, record } = await requireIssue(deps, userId, slug, identifier)
   const patch = updateIssueSchema.parse(input)
   assertBelongsToTeam(team, patch)
+  await assertValidParent(deps, team, record.id, patch.parentId)
 
-  const updated = await deps.issues.update(record.id, patch)
+  const updated = await deps.issues.update(record.id, patch, { actorId: userId, changes: issueChanges(record, patch) })
   if (!updated) {
     throw notFound('Issue not found')
   }
   return toIssue(team, updated)
+}
+
+export async function getIssueTimeline(deps: IssueDeps, userId: string, slug: string, identifier: string): Promise<TimelineEntry[]> {
+  const { record } = await requireIssue(deps, userId, slug, identifier)
+  const [activity, comments] = await Promise.all([
+    deps.issues.listActivity(record.id),
+    deps.comments.listByIssue(record.id)
+  ])
+  return buildTimeline(record, activity, comments)
+}
+
+export async function addComment(deps: IssueDeps, userId: string, slug: string, identifier: string, input: CommentInput): Promise<IssueComment> {
+  const { record } = await requireIssue(deps, userId, slug, identifier)
+  const { body } = commentInputSchema.parse(input)
+  return deps.comments.create({ id: crypto.randomUUID(), issueId: record.id, authorId: userId, body })
+}
+
+/** The comment, if it is on this issue and written by the user. */
+async function requireOwnComment(deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string) {
+  const { record } = await requireIssue(deps, userId, slug, identifier)
+  const comment = await deps.comments.find(record.id, commentId)
+  if (!comment) {
+    throw notFound('Comment not found')
+  }
+  if (comment.authorId !== userId) {
+    throw forbidden('Only the author can change this comment')
+  }
+  return comment
+}
+
+export async function updateComment(deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string, input: CommentInput): Promise<IssueComment> {
+  const comment = await requireOwnComment(deps, userId, slug, identifier, commentId)
+  const { body } = commentInputSchema.parse(input)
+  const updated = await deps.comments.update(comment.id, body)
+  if (!updated) {
+    throw notFound('Comment not found')
+  }
+  return updated
+}
+
+export async function deleteComment(deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string): Promise<void> {
+  const comment = await requireOwnComment(deps, userId, slug, identifier, commentId)
+  await deps.comments.delete(comment.id)
 }
