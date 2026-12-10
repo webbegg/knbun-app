@@ -82,7 +82,7 @@ export function createWorkspaceRepository(db: Db): WorkspaceRepository {
 
     async listMembers(workspaceId) {
       return db
-        .select({ id: users.id, name: users.name })
+        .select({ id: users.id, name: users.name, kind: users.kind })
         .from(users)
         .innerJoin(workspaceMembers, eq(workspaceMembers.userId, users.id))
         .where(eq(workspaceMembers.workspaceId, workspaceId))

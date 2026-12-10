@@ -6,7 +6,7 @@ const team = {
   id: 't', name: 'Eng', key: 'ENG', memberIds: ['ana'],
   states: [{ id: 's1', name: 'Todo', type: 'unstarted' as const, color: '#fff', position: 0 }]
 }
-const members = [{ id: 'ana', name: 'Ana' }, { id: 'bob', name: 'Bob' }]
+const members = [{ id: 'ana', name: 'Ana', kind: 'human' as const }, { id: 'bob', name: 'Bob', kind: 'human' as const }]
 
 describe('propertyOptions', () => {
   it('offers the team states in workflow order', () => {

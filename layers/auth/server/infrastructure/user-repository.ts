@@ -7,7 +7,7 @@ export function createUserRepository(db: Db): UserRepository {
   return {
     async findByEmail(email) {
       const [row] = await db
-        .select({ id: users.id, email: users.email, name: users.name, passwordHash: users.passwordHash })
+        .select({ id: users.id, email: users.email, name: users.name, passwordHash: users.passwordHash, kind: users.kind })
         .from(users)
         .where(eq(users.email, email))
         .limit(1)

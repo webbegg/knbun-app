@@ -26,7 +26,9 @@ export async function signUp({ users, hasher }: AuthDeps, input: SignupInput): P
 let dummyHash: Promise<string> | undefined
 
 export async function logIn({ users, hasher }: AuthDeps, input: LoginInput): Promise<PublicUser> {
-  const user = await users.findByEmail(input.email)
+  const found = await users.findByEmail(input.email)
+  // Agents authenticate with API tokens only, so their accounts look like unknown emails here.
+  const user = found?.kind === 'agent' ? undefined : found
   if (!user) {
     dummyHash ??= hasher.hash('knbun-timing-equalizer')
     await hasher.verify(await dummyHash, input.password)

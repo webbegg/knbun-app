@@ -49,4 +49,10 @@ describe('auth use-cases', () => {
     expect(unknownEmail.code).toBe(wrongPassword.code)
     expect(unknownEmail.message).toBe(wrongPassword.message)
   })
+
+  it('never lets an agent account log in with a password', async () => {
+    await deps.users.create({ id: 'bot', email: 'bot@agents.knbun.invalid', name: 'Bot', passwordHash: 'hashed:guess', kind: 'agent' })
+
+    await expect(logIn(deps, { email: 'bot@agents.knbun.invalid', password: 'guess' })).rejects.toMatchObject({ code: 'unauthorized' })
+  })
 })
