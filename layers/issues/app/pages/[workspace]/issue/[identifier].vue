@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// Issue page. This slice shows the issue with editable properties; the editor,
-// sub-issues and activity arrive with the issue-detail slice.
+// Issue page: title, description, sub-issues, activity and the properties sidebar.
 const route = useRoute()
 const { slug, data: shell } = useCurrentWorkspace()
 const identifier = computed(() => String(route.params.identifier ?? ''))

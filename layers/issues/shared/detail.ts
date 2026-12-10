@@ -30,7 +30,7 @@ const asText = (value: string | number | null | undefined) => value === null || 
  * What a patch changes, as activity entries. Description edits are not
  * tracked: they happen in many small saves and would drown the timeline.
  */
-export function issueChanges(before: TrackedFields, patch: Partial<TrackedFields>): { field: ActivityField, from: string | null, to: string | null }[] {
+export function issueChanges(before: TrackedFields, patch: Partial<TrackedFields & { description: string }>): { field: ActivityField, from: string | null, to: string | null }[] {
   return TRACKED
     .filter(([key]) => patch[key] !== undefined && patch[key] !== before[key])
     .map(([key, field]) => ({ field, from: asText(before[key]), to: asText(patch[key]) }))
