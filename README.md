@@ -15,7 +15,7 @@ Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-fur
 | `ui` | Design tokens, theme, `focus` layout, command palette and shortcut registry | core |
 | `auth` | Accounts, password login, sessions (`nuxt-auth-utils`) | core |
 | `workspace` | Workspaces, members, teams, workflow states, the app shell | core, ui, auth |
-| `issues` | Issues (`ENG-42` numbering), property pickers, the grouped team list, the issue page with sub-issues, comments and activity | core, ui, auth, workspace |
+| `issues` | Issues (`ENG-42` numbering), property pickers, the team list and board with filters and display options, the issue page with sub-issues, comments and activity | core, ui, auth, workspace |
 
 Inside a domain layer:
 
@@ -34,12 +34,17 @@ Conventions:
 - Use-cases throw `DomainError`s from `#layers/core/shared/errors`. API handlers wrap themselves in `defineApiHandler`, which maps those errors to HTTP status codes.
 - Features add to the palette and keyboard with `registerCommands()`. They never import each other's UI.
 - A new layer folder needs a dev-server restart; Nitro only registers its `server/` routes at startup.
+- A new `i-lucide-*` icon name also needs a restart: the client icon bundle is scanned at startup, so a new icon renders blank until then.
 
 ### Keyboard (team issues)
 
 | Keys | Action |
 |---|---|
 | `J` / `K`, `↓` / `↑` | Move focus |
+| `←` / `→` | Move focus across board columns |
+| `⌘/Ctrl B` | Switch between list and board |
+| `Shift V` | Display options: grouping, ordering, completed and empty groups, visible properties |
+| `F` | Filter by status, priority or assignee |
 | `X` | Select or deselect the focused issue |
 | `Space` | Peek at the focused issue |
 | `Enter` | Open the focused issue |
@@ -47,6 +52,8 @@ Conventions:
 | `C` | New issue (`⌘/Ctrl Enter` creates it) |
 | `S` / `P` / `A` | Status / priority / assignee picker for the selection or focused issue; `1`–`9` pick an option |
 | `I` | Assign to me |
+
+On the board, drag a card (or the whole selection) to another column to set its status, priority or assignee, whichever the board is grouped by. Each team's view is remembered in this browser.
 
 On an issue page, the same `S`/`P`/`A`/`I`/`C` keys act on the open issue, `Esc` leaves an editor and then returns to the list, and `⌘/Ctrl Enter` posts a comment.
 

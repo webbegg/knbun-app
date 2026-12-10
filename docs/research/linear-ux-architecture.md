@@ -133,7 +133,7 @@ The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). 
 - Use-cases reuse the workspace repository port to resolve the team. Non-members get `not_found`. Statuses and assignees must belong to the issue's team.
 - Property updates are optimistic: the change is applied to every cached copy (team lists and detail) before the request, and only the patched fields roll back on error.
 - Shared issue UI state goes through `provideIssueContext` (team, members, `update`). `useIssueActions` contributes C/S/P/A/I to the registry, so the palette and keyboard stay in sync.
-- Board, display options and saved views are still to come (slice 5).
+- Board, display options and saved views came in slice 5.
 
 ### As built (slice 4)
 - The issue page has an inline title, a self-saving markdown description (`UEditor`, saved one second after typing stops and on blur), sub-issues with a done/total count, and an activity timeline with comments.
@@ -141,6 +141,14 @@ The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). 
 - Activity rows are written in the same `db.batch` as the update. Title, status, priority, assignee and parent are tracked; description edits are not. Creation comes from the issue row, not an activity row.
 - Comments are markdown, posted optimistically, and editable or deletable only by their author (403 otherwise). TipTap renders through its schema: raw HTML is dropped and `javascript:` links lose their href (checked in the browser).
 - Not yet: @-mentions, image uploads, reactions, setting the parent of an existing issue from the UI (the API supports it), and realtime updates (slice 6).
+
+### As built (slice 5)
+- `IssueTeamView` owns the state (query, view options, focus, selection, shortcuts) and renders `IssueList` or `IssueBoard`. Both take the same groups from `buildGroups` in `app/utils/view.ts`, a pure module (filter → sort → group) covered by unit tests.
+- A view is layout, grouping (status, priority, assignee, none), ordering (priority, created, updated, title), show completed, show empty groups, visible properties and filters. It is stored per workspace and team in `localStorage`, and each field is re-validated with zod on read, so a bad value falls back on its own.
+- Drag-and-drop uses native HTML5 events, so no dependency was added. A drop turns the column into a property patch (`dropPatch`) and reuses the optimistic `update`, so a board move is just a property change, with the same rollback and activity row. Dragging a selected card moves the whole selection. Order within a column follows the view's ordering; there is no manual ranking yet.
+- Group `+` prefills the new issue with the group's status, priority or assignee. Groups for values with no current option (a member who left) show as "Unknown" and accept no drops or creates.
+- Keyboard and overlays: `defineShortcuts` calls `preventDefault()` on every key it handles, and Reka popovers and menus ignore an Escape that was already handled. So the view binds no keys while its own menus are open, and binds `Esc` only when there is a peek or selection to clear. Separately, the command registry skips every shortcut while focus is inside a menu, listbox or dialog, so menu typeahead letters never trigger `S`/`P`/`I`.
+- Saved views are per browser for now. Server-side, shareable views (Linear's "Views") would turn `ViewOptions` into a table owned by `issues`; the schema is already the validation boundary.
 
 ## 6. Proposed delivery slices
 

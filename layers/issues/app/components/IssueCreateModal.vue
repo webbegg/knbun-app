@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { TITLE_MAX } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
+import type { IssueCreateDefaults } from '../composables/useIssueActions'
 
 // Create issue (C): title, description and property chips; ⌘/Ctrl Enter submits.
 // With `parent`, the new issue is created as its sub-issue.
 const open = defineModel<boolean>('open', { default: false })
-const props = defineProps<{ initialStateId?: string, parent?: Issue }>()
+const props = defineProps<{ initial?: IssueCreateDefaults, parent?: Issue }>()
 
 const { slug, team } = useIssueContext()
 const { user } = useUserSession()
@@ -14,9 +15,9 @@ const { mutate } = useCreateIssueMutation(slug)
 const blank = () => ({
   title: '',
   description: '',
-  stateId: props.initialStateId ?? team.value.states[0]?.id ?? '',
-  priority: 0,
-  assigneeId: null as string | null
+  stateId: props.initial?.stateId ?? team.value.states[0]?.id ?? '',
+  priority: props.initial?.priority ?? 0,
+  assigneeId: (props.initial?.assigneeId ?? null) as string | null
 })
 const form = reactive(blank())
 

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import type { Issue } from '#layers/issues/shared/types'
+import type { DisplayProperty } from '../utils/view'
 
 // One dense list row: priority · ID · status · title ……… assignee · date.
+// `properties` picks which of those show (display options).
 const props = defineProps<{
   issue: Issue
   focused: boolean
   selected: boolean
+  properties: readonly DisplayProperty[]
 }>()
 const emit = defineEmits<{
   focus: []
@@ -17,6 +20,8 @@ const { update } = useIssueContext()
 const isDraft = computed(() => props.issue.number === 0)
 
 const createdLabel = computed(() => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(props.issue.createdAt))
+
+const show = (property: DisplayProperty) => props.properties.includes(property)
 
 function set(kind: IssuePropertyKind, value: string | number | null) {
   update([props.issue], propertyPatch(kind, value))
@@ -54,16 +59,21 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
     />
 
     <IssuePropertyChip
+      v-if="show('priority')"
       kind="priority"
       :value="issue.priority"
       @select="set('priority', $event)"
     />
 
-    <span class="w-14 shrink-0 tracking-[-0.02em] text-muted tabular-nums">
+    <span
+      v-if="show('identifier')"
+      class="w-14 shrink-0 tracking-[-0.02em] text-muted tabular-nums"
+    >
       {{ isDraft ? '…' : issue.identifier }}
     </span>
 
     <IssuePropertyChip
+      v-if="show('state')"
       kind="state"
       :value="issue.stateId"
       @select="set('state', $event)"
@@ -72,11 +82,15 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
     <span class="min-w-0 flex-1 truncate font-medium text-highlighted">{{ issue.title }}</span>
 
     <IssuePropertyChip
+      v-if="show('assignee')"
       kind="assignee"
       :value="issue.assigneeId"
       @select="set('assignee', $event)"
     />
 
-    <span class="w-12 shrink-0 text-end text-mini text-dimmed">{{ createdLabel }}</span>
+    <span
+      v-if="show('created')"
+      class="w-12 shrink-0 text-end text-mini text-dimmed"
+    >{{ createdLabel }}</span>
   </div>
 </template>

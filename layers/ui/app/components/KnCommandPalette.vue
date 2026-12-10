@@ -26,8 +26,12 @@ const paletteGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() =>
   }))
 )
 
+// Keys typed inside an open menu, listbox or dialog belong to it (menu typeahead,
+// a modal's own buttons), never to the page behind it.
+const insideOverlay = () => !!document.activeElement?.closest('[role="menu"], [role="listbox"], [role="dialog"]')
+
 const bindings = computed(() => {
-  const { shortcuts, conflicts } = collectShortcuts(groups.value, (command: Command) => runCommand(command))
+  const { shortcuts, conflicts } = collectShortcuts(groups.value, (command: Command) => runCommand(command), insideOverlay)
   if (import.meta.dev && conflicts.length) {
     console.warn('[knbun] shortcut conflicts', conflicts)
   }

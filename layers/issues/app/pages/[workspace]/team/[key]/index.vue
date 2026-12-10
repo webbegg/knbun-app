@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Team issues: resolves the team from the shell, then hands off to the list view.
+// Team issues: resolves the team from the shell, then hands off to the list/board view.
 const route = useRoute()
 const { data: shell } = useCurrentWorkspace()
 
@@ -8,7 +8,7 @@ const team = computed(() => shell.value?.teams.find(t => t.key === teamKey.value
 </script>
 
 <template>
-  <IssueTeamList
+  <IssueTeamView
     v-if="team"
     :key="team.id"
     :team="team"

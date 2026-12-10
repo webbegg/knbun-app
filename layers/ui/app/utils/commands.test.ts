@@ -47,4 +47,16 @@ describe('collectShortcuts', () => {
     shortcuts.c!()
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' }))
   })
+
+  it('runs nothing while blocked (e.g. a letter typed to jump within an open menu)', () => {
+    const run = vi.fn()
+    let blocked = true
+    const { shortcuts } = collectShortcuts([group('a', 1, [{ id: 'one', label: 'One', shortcut: 's' }])], run, () => blocked)
+
+    shortcuts.s!()
+    expect(run).not.toHaveBeenCalled()
+    blocked = false
+    shortcuts.s!()
+    expect(run).toHaveBeenCalledOnce()
+  })
 })
