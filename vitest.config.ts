@@ -11,7 +11,8 @@ export default defineConfig({
       '#layers/core': layer('core'),
       '#layers/ui': layer('ui'),
       '#layers/auth': layer('auth'),
-      '#layers/workspace': layer('workspace')
+      '#layers/workspace': layer('workspace'),
+      '#layers/issues': layer('issues')
     }
   },
   test: {
