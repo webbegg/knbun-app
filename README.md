@@ -13,9 +13,10 @@ Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-fur
 |---|---|---|
 | `core` | DB connection and migrations, domain error → HTTP mapping, Pinia Colada, event bus and server-sent event streams | — |
 | `ui` | Design tokens, theme, `focus` layout, command palette and shortcut registry | core |
-| `auth` | Accounts, password login, sessions (`nuxt-auth-utils`) | core |
+| `auth` | Accounts, password login, sessions (`nuxt-auth-utils`), API tokens | core |
 | `workspace` | Workspaces, members, teams, workflow states, the app shell | core, ui, auth |
 | `issues` | Issues (`ENG-42` numbering), property pickers, the team list and board with filters and display options, the issue page with sub-issues, comments and activity | core, ui, auth, workspace |
+| `agents` | Agent members, their tokens, and the MCP server at `/mcp` | core, ui, auth, workspace, issues |
 
 Inside a domain layer:
 
@@ -35,6 +36,22 @@ Conventions:
 - Features add to the palette and keyboard with `registerCommands()`. They never import each other's UI.
 - A new layer folder needs a dev-server restart; Nitro only registers its `server/` routes at startup.
 - A new `i-lucide-*` icon name also needs a restart: the client icon bundle is scanned at startup, so a new icon renders blank until then.
+
+## Agents (MCP)
+
+knbun is built for AI agents to organize their work. An agent is a workspace member that connects over [MCP](https://modelcontextprotocol.io) with an API token instead of a password:
+
+1. As a workspace owner or admin, open the command palette (`⌘/Ctrl K`) → **Manage agents and API tokens**, and create an agent. It joins every team.
+2. Copy the token. It is shown once, and only its SHA-256 hash is stored.
+3. Point any MCP client at `/mcp` (Streamable HTTP) with `Authorization: Bearer <token>`. For Claude Code:
+
+   ```bash
+   claude mcp add --transport http knbun http://localhost:3000/mcp --header "Authorization: Bearer knbun_…"
+   ```
+
+Tools: `get_workspace`, `list_issues`, `get_issue`, `next_task`, `create_issue`, `update_issue` and `add_comment`. They take names rather than ids: team keys, `AR-12`, "In Progress", "High", a member's name or "me". A mistake comes back with the valid options. Agents' changes go through the same use-cases as people's, so they are permission-checked, recorded in the activity under the agent's name, and shown live in open tabs.
+
+Revoking a token or removing the agent cuts access at once. `/mcp` only accepts bearer tokens and the rest of the API only accepts session cookies, so neither can stand in for the other.
 
 ### Keyboard (team issues)
 

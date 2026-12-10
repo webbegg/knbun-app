@@ -158,6 +158,14 @@ The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). 
 - **Undo.** Status, priority and assignee changes, single or bulk, show a toast such as "3 issues moved to Todo" with Undo, also `⌘/Ctrl Z` while the toast is showing. Undo puts back the values from before the change and only for the issues whose write succeeded. Title and description edits don't toast; editors have their own undo.
 - Known limits: a stream keeps the topics it opened with, so a member removed from a team keeps getting that team's change notices (identifiers only) until they reconnect. Changes made between the first page load and the stream opening aren't replayed. Undo overwrites any change someone else made to the same field in between. Over HTTP/1.1 each tab's stream uses one of about 6 connections per host.
 
+### As built (slices 7–8: agents over MCP)
+knbun's purpose is to let AI agents organize their own work, so agents are first-class members rather than an integration bolted on.
+- **Identity in `auth`.** `users.kind` is `human` or `agent`, and password login treats agent accounts as unknown emails. `api_tokens` stores a SHA-256 of each `knbun_…` secret (32 random bytes, shown once), a display prefix, `lastUsedAt` (written at most once a minute) and `revokedAt`. `requireTokenUserId(event)` is the only way a token authenticates, and only `/mcp` calls it.
+- **Membership in `agents`.** Creating an agent (owners and admins only) writes the account, the workspace membership and every team membership in one batch, then issues a first token. Removing one deletes its memberships and revokes its tokens, but keeps the account so past activity still has a name. Agents are ordinary `member`s, so they can't manage agents themselves. The settings page lives in `agents` and reaches the palette through `registerCommands`, so the shell doesn't know agents exist.
+- **MCP as an adapter.** `server/routes/mcp.ts` uses the official SDK's web-standard Streamable HTTP transport in stateless JSON mode: each request authenticates and gets a fresh `McpServer` bound to that user, so there's no session state to share. The tools call the issues and workspace use-cases directly. Permission checks, activity rows and realtime events are the same code paths a browser uses: an agent's change appears live on every open board.
+- **Names, not ids.** `mcp/vocabulary.ts` (pure, unit-tested) translates team keys, status names or kinds, priority labels and member names (or "me") to ids and back. Errors list the valid options, so a model can correct itself in one turn. `next_task` resumes started work before unstarted, then goes by priority.
+- Known limits: no per-token scopes (a token is its agent), no rate limiting, `list_issues` filters in memory over the unbounded team list, and agents can't delete or edit comments over MCP.
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
@@ -166,3 +174,5 @@ The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). 
 4. **Issue detail**: editor, sub-issues, activity and comments.
 5. **Board view and saved views**: Ctrl B toggle, drag-and-drop between status columns, display options.
 6. **Realtime**: SSE invalidation, toasts with undo.
+7. **Agent access**: agent members, API tokens, settings page.
+8. **MCP server**: `/mcp` tools over the issue use-cases.

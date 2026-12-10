@@ -16,6 +16,10 @@ const newAgentName = ref('')
 const revealed = ref<{ agentName: string, token: string } | null>(null)
 const removing = ref<Agent | null>(null)
 
+const mcpUrl = `${window.location.origin}/mcp`
+const connectCommand = (token: string) =>
+  `claude mcp add --transport http knbun ${mcpUrl} --header "Authorization: Bearer ${token}"`
+
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const formatDate = (ms: number) => dateFormat.format(ms)
 
@@ -256,6 +260,21 @@ async function copy(text: string) {
                 label="Copy"
                 @click="copy(revealed.token)"
               />
+            </div>
+            <div class="space-y-2 text-muted">
+              <p>
+                Connect any MCP client to <code class="text-highlighted">{{ mcpUrl }}</code> with the header <code class="text-highlighted">Authorization: Bearer &lt;token&gt;</code>. For Claude Code:
+              </p>
+              <div class="flex gap-2">
+                <code class="flex-1 truncate rounded-md bg-elevated px-2 py-1.5 text-mini">{{ connectCommand(revealed.token) }}</code>
+                <UButton
+                  icon="i-lucide-copy"
+                  color="neutral"
+                  variant="subtle"
+                  aria-label="Copy command"
+                  @click="copy(connectCommand(revealed.token))"
+                />
+              </div>
             </div>
             <div class="flex justify-end">
               <UButton

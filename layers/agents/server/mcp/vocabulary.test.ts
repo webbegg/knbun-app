@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import type { WorkspaceShell } from '#layers/workspace/shared/types'
+import type { Issue } from '#layers/issues/shared/types'
+import { createVocabulary } from './vocabulary'
+
+const states = [
+  { id: 's-backlog', name: 'Backlog', type: 'backlog', color: '', position: 0 },
+  { id: 's-todo', name: 'Todo', type: 'unstarted', color: '', position: 1 },
+  { id: 's-doing', name: 'In Progress', type: 'started', color: '', position: 2 },
+  { id: 's-done', name: 'Done', type: 'completed', color: '', position: 3 }
+] as const
+
+const shell: WorkspaceShell = {
+  workspace: { id: 'w', name: 'Acme', slug: 'acme' },
+  role: 'member',
+  teams: [
+    { id: 't-ar', name: 'Rocket', key: 'AR', states: [...states], memberIds: ['bot', 'ana', 'ann'] },
+    { id: 't-ops', name: 'Ops', key: 'OPS', states: [...states], memberIds: ['bot'] }
+  ],
+  members: [
+    { id: 'bot', name: 'Claude', kind: 'agent' },
+    { id: 'ana', name: 'Ana Lopez', kind: 'human' },
+    { id: 'ann', name: 'Ann', kind: 'human' },
+    { id: 'out', name: 'Outsider', kind: 'human' }
+  ]
+}
+
+const vocab = createVocabulary(shell, 'bot')
+const ar = shell.teams[0]!
+
+describe('MCP vocabulary', () => {
+  it('finds a team by key in any case, or the only team when there is one', () => {
+    expect(vocab.team('ar').id).toBe('t-ar')
+    expect(() => vocab.team(undefined)).toThrow(/AR, OPS/)
+    expect(() => vocab.team('XX')).toThrow(/Unknown team "XX".*AR, OPS/)
+    expect(createVocabulary({ ...shell, teams: [ar] }, 'bot').team(undefined).id).toBe('t-ar')
+  })
+
+  it('reads a status by name or by kind', () => {
+    expect(vocab.status(ar, 'in progress')).toBe('s-doing')
+    expect(vocab.status(ar, 'started')).toBe('s-doing')
+    expect(vocab.status(ar, 'unstarted')).toBe('s-todo')
+    expect(() => vocab.status(ar, 'Shipped')).toThrow(/Backlog, Todo, In Progress, Done/)
+  })
+
+  it('reads a priority by label or number', () => {
+    expect(vocab.priority('urgent')).toBe(1)
+    expect(vocab.priority('No priority')).toBe(0)
+    expect(vocab.priority('none')).toBe(0)
+    expect(vocab.priority(3)).toBe(3)
+    expect(() => vocab.priority('critical')).toThrow(/Urgent, High, Medium, Low/)
+  })
+
+  it('reads an assignee as me, nobody, or a team member by name', () => {
+    expect(vocab.assignee(ar, 'me')).toBe('bot')
+    expect(vocab.assignee(ar, null)).toBeNull()
+    expect(vocab.assignee(ar, 'unassigned')).toBeNull()
+    expect(vocab.assignee(ar, 'ana lopez')).toBe('ana')
+    expect(vocab.assignee(ar, 'Ann')).toBe('ann')
+    // A workspace member outside the team can't be assigned.
+    expect(() => vocab.assignee(ar, 'Outsider')).toThrow(/Claude, Ana Lopez, Ann/)
+  })
+
+  it('describes an issue with names instead of ids', () => {
+    const issue: Issue = {
+      id: 'i1', teamId: 't-ar', number: 2, identifier: 'AR-2', title: 'Fix', description: 'Body', stateId: 's-doing',
+      priority: 2, assigneeId: 'ana', parentId: 'i0', creatorId: 'bot', createdAt: 0, updatedAt: 0
+    }
+
+    expect(vocab.describe(issue, new Map([['i0', 'AR-1']]))).toEqual({
+      identifier: 'AR-2', title: 'Fix', status: 'In Progress', priority: 'High', assignee: 'Ana Lopez', parent: 'AR-1'
+    })
+    expect(vocab.describe({ ...issue, assigneeId: null, parentId: null, priority: 0 }, new Map())).toMatchObject({ assignee: null, parent: null, priority: 'No priority' })
+  })
+})

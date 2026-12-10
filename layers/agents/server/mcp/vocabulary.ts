@@ -1,0 +1,98 @@
+import { invalid } from '#layers/core/shared/errors'
+import { PRIORITIES } from '#layers/issues/shared/domain'
+import type { Issue } from '#layers/issues/shared/types'
+import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
+
+/** An issue as an agent reads it: names, not ids. */
+export interface IssueSummary {
+  identifier: string
+  title: string
+  status: string
+  priority: string
+  assignee: string | null
+  parent: string | null
+}
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+const list = (values: readonly string[]) => values.join(', ')
+const NOBODY = ['none', 'nobody', 'unassigned', 'no assignee']
+
+/**
+ * Translates between what agents say (team keys, status and member names,
+ * priority labels) and stored ids, for one workspace and the calling agent.
+ * Every unknown name is an `invalid` error that lists the valid options.
+ */
+export function createVocabulary(shell: WorkspaceShell, selfId: string) {
+  const memberName = new Map(shell.members.map(m => [m.id, m.name]))
+  const stateName = new Map(shell.teams.flatMap(t => t.states.map(s => [s.id, s.name] as const)))
+  const teamMembers = (team: TeamWithStates) => shell.members.filter(m => team.memberIds.includes(m.id))
+
+  return {
+    team(key: string | undefined): TeamWithStates {
+      const keys = shell.teams.map(t => t.key)
+      if (key === undefined) {
+        if (shell.teams.length === 1) {
+          return shell.teams[0]!
+        }
+        throw invalid(`Say which team: ${list(keys)}`)
+      }
+      const team = shell.teams.find(t => same(t.key, key))
+      if (!team) {
+        throw invalid(`Unknown team "${key}". Teams: ${list(keys)}`)
+      }
+      return team
+    },
+
+    /** A status by name ("In Progress") or by kind ("started"). */
+    status(team: TeamWithStates, value: string): string {
+      const state = team.states.find(s => same(s.name, value)) ?? team.states.find(s => same(s.type, value))
+      if (!state) {
+        throw invalid(`Unknown status "${value}". Statuses in ${team.key}: ${list(team.states.map(s => s.name))}`)
+      }
+      return state.id
+    },
+
+    priority(value: string | number): number {
+      const found = typeof value === 'number'
+        ? PRIORITIES.find(p => p.value === value)
+        : same(value, 'none') ? PRIORITIES[0] : PRIORITIES.find(p => same(p.label, value))
+      if (!found) {
+        throw invalid(`Unknown priority "${value}". Priorities: ${list(PRIORITIES.map(p => p.label))}`)
+      }
+      return found.value
+    },
+
+    /** "me", nobody (null, "none", "unassigned"), or a team member's name. */
+    assignee(team: TeamWithStates, value: string | null): string | null {
+      if (value === null || NOBODY.some(word => same(word, value))) {
+        return null
+      }
+      if (same(value, 'me')) {
+        return selfId
+      }
+      const candidates = teamMembers(team)
+      const member = candidates.find(m => same(m.name, value))
+      if (!member) {
+        throw invalid(`No member of ${team.key} is called "${value}". Members: ${list(candidates.map(m => m.name))}, or "me"`)
+      }
+      return member.id
+    },
+
+    /** `identifiers` maps issue ids to identifiers, to name the parent. */
+    describe(issue: Issue, identifiers: ReadonlyMap<string, string>): IssueSummary {
+      return {
+        identifier: issue.identifier,
+        title: issue.title,
+        status: stateName.get(issue.stateId) ?? 'Unknown',
+        priority: PRIORITIES.find(p => p.value === issue.priority)?.label ?? 'No priority',
+        assignee: issue.assigneeId ? memberName.get(issue.assigneeId) ?? 'Former member' : null,
+        parent: issue.parentId ? identifiers.get(issue.parentId) ?? null : null
+      }
+    },
+
+    memberName: (id: string) => memberName.get(id) ?? 'Former member',
+    stateName: (id: string) => stateName.get(id) ?? 'Unknown'
+  }
+}
+
+export type Vocabulary = ReturnType<typeof createVocabulary>

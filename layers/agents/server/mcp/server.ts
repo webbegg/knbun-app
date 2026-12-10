@@ -1,0 +1,283 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { z, ZodError } from 'zod'
+import { DomainError, invalid } from '#layers/core/shared/errors'
+import { PRIORITIES, compareIssues } from '#layers/issues/shared/domain'
+import type { Issue, IssueActivity, TimelineEntry } from '#layers/issues/shared/types'
+import { addComment, createIssue, getIssue, getIssueTimeline, listTeamIssues, updateIssue } from '#layers/issues/server/usecases/issues'
+import type { IssueDeps } from '#layers/issues/server/usecases/issues'
+import { getWorkspaceShell, listMyWorkspaces } from '#layers/workspace/server/usecases/workspace'
+import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
+import { createVocabulary } from './vocabulary'
+import type { Vocabulary } from './vocabulary'
+
+export interface McpContext {
+  /** The agent (or person) the bearer token belongs to. Every tool acts as them. */
+  userId: string
+  issues: IssueDeps
+}
+
+const INSTRUCTIONS = `knbun is an issue tracker. You are a member of one workspace, and every change you make is recorded under your name and shown live to the team.
+Refer to things by name: teams by key (e.g. "AR"), issues by identifier ("AR-12"), statuses by name ("In Progress") or kind ("started"), people by name or "me".
+A good loop: next_task to pick up work, update_issue to set it "In Progress", add_comment to report progress or questions, then set it "Done".
+Use get_workspace to see teams, statuses and members; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues).`
+
+const OPEN_STATE_TYPES = new Set(['backlog', 'unstarted', 'started'])
+/** Order in which next_task looks for work: finish what's started before starting something new. */
+const NEXT_TASK_ORDER = ['started', 'unstarted', 'backlog'] as const
+
+const text = (value: unknown): CallToolResult => ({
+  content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }]
+})
+
+/** Turns expected failures into answers the model can act on; anything else stays opaque. */
+async function answer(run: () => Promise<unknown>): Promise<CallToolResult> {
+  try {
+    return text(await run())
+  } catch (error) {
+    if (error instanceof DomainError) {
+      return { isError: true, content: [{ type: 'text', text: error.message }] }
+    }
+    if (error instanceof ZodError) {
+      return { isError: true, content: [{ type: 'text', text: error.issues.map(i => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') }] }
+    }
+    console.error('[mcp] tool failed', error)
+    return { isError: true, content: [{ type: 'text', text: 'Internal error' }] }
+  }
+}
+
+const assigneeInput = z.string().nullable().describe('"me", a team member\'s name, or null / "none" for nobody')
+const priorityInput = z.union([z.string(), z.number().int()]).describe(`One of: ${PRIORITIES.map(p => p.label).join(', ')} (or 0-4)`)
+
+export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer {
+  const workspaceDeps = { workspaces: issues.workspaces }
+
+  /** The caller's workspace, and the names in it. Read per call, so renames and new members show up at once. */
+  async function load(): Promise<{ shell: WorkspaceShell, vocab: Vocabulary, slug: string }> {
+    const [first, ...others] = await listMyWorkspaces(workspaceDeps, userId)
+    if (!first) {
+      throw invalid('You are not a member of any workspace')
+    }
+    if (others.length > 0) {
+      throw invalid('This token belongs to a member of several workspaces; agents must belong to exactly one')
+    }
+    const shell = await getWorkspaceShell(workspaceDeps, userId, first.slug)
+    return { shell, vocab: createVocabulary(shell, userId), slug: first.slug }
+  }
+
+  async function teamIssues(slug: string, team: TeamWithStates) {
+    const all = await listTeamIssues(issues, userId, slug, team.key)
+    return { all, identifiers: new Map(all.map(i => [i.id, i.identifier])) }
+  }
+
+  function teamOf(shell: WorkspaceShell, identifier: string): TeamWithStates {
+    const key = identifier.split('-')[0] ?? ''
+    const team = shell.teams.find(t => t.key.toLowerCase() === key.toLowerCase())
+    if (!team) {
+      throw new DomainError('not_found', 'Issue not found')
+    }
+    return team
+  }
+
+  function activityText(vocab: Vocabulary, entry: IssueActivity, identifiers: ReadonlyMap<string, string>): string {
+    const priority = (value: string | null) => PRIORITIES.find(p => String(p.value) === value)?.label ?? 'No priority'
+    switch (entry.field) {
+      case 'state':
+        return `changed status from ${entry.from ? vocab.stateName(entry.from) : 'none'} to ${entry.to ? vocab.stateName(entry.to) : 'none'}`
+      case 'priority':
+        return `changed priority from ${priority(entry.from)} to ${priority(entry.to)}`
+      case 'assignee':
+        return entry.to ? `assigned it to ${vocab.memberName(entry.to)}` : 'removed the assignee'
+      case 'title':
+        return `renamed it to "${entry.to}"`
+      case 'parent':
+        return entry.to ? `made it a sub-issue of ${identifiers.get(entry.to) ?? 'another issue'}` : 'removed the parent issue'
+    }
+  }
+
+  function timelineItem(vocab: Vocabulary, entry: TimelineEntry, identifiers: ReadonlyMap<string, string>) {
+    const at = new Date(entry.createdAt).toISOString()
+    switch (entry.kind) {
+      case 'created':
+        return { at, by: vocab.memberName(entry.actorId), text: 'created the issue' }
+      case 'activity':
+        return { at, by: vocab.memberName(entry.actorId), text: activityText(vocab, entry, identifiers) }
+      case 'comment':
+        return { at, by: vocab.memberName(entry.authorId), text: `commented: ${entry.body}` }
+    }
+  }
+
+  async function details(slug: string, vocab: Vocabulary, team: TeamWithStates, issue: Issue) {
+    const [{ all, identifiers }, timeline] = await Promise.all([
+      teamIssues(slug, team),
+      getIssueTimeline(issues, userId, slug, issue.identifier)
+    ])
+    return {
+      ...vocab.describe(issue, identifiers),
+      team: team.key,
+      description: issue.description,
+      subIssues: all.filter(i => i.parentId === issue.id).map(i => vocab.describe(i, identifiers)),
+      timeline: timeline.map(entry => timelineItem(vocab, entry, identifiers))
+    }
+  }
+
+  async function parentId(slug: string, team: TeamWithStates, parent: string | null | undefined) {
+    if (parent === undefined || parent === null) {
+      return parent
+    }
+    const found = await getIssue(issues, userId, slug, parent.toUpperCase())
+    if (found.teamId !== team.id) {
+      throw invalid('A sub-issue must be in the same team as its parent')
+    }
+    return found.id
+  }
+
+  const server = new McpServer({ name: 'knbun', version: '1.0.0' }, { instructions: INSTRUCTIONS })
+
+  server.registerTool('get_workspace', {
+    title: 'Workspace overview',
+    description: 'Your workspace: its teams (keys, statuses, members) and the priority scale. Call this first to learn the names other tools accept.',
+    annotations: { readOnlyHint: true }
+  }, () => answer(async () => {
+    const { shell, vocab } = await load()
+    return {
+      workspace: shell.workspace.name,
+      you: vocab.memberName(userId),
+      teams: shell.teams.map(team => ({
+        key: team.key,
+        name: team.name,
+        statuses: team.states.map(s => ({ name: s.name, type: s.type })),
+        members: shell.members.filter(m => team.memberIds.includes(m.id)).map(m => m.name)
+      })),
+      priorities: PRIORITIES.map(p => p.label)
+    }
+  }))
+
+  server.registerTool('list_issues', {
+    title: 'List issues',
+    description: 'Issues of a team, most urgent first. Open issues only unless you pass status or include_closed.',
+    inputSchema: {
+      team: z.string().optional().describe('Team key; optional when the workspace has one team'),
+      status: z.array(z.string()).optional().describe('Only these statuses (names or kinds such as "started")'),
+      assignee: assigneeInput.optional(),
+      include_closed: z.boolean().optional().describe('Also list completed and canceled issues'),
+      limit: z.number().int().min(1).max(200).optional().describe('Default 50')
+    },
+    annotations: { readOnlyHint: true }
+  }, args => answer(async () => {
+    const { shell, vocab, slug } = await load()
+    const team = vocab.team(args.team)
+    const statusIds = args.status?.map(s => vocab.status(team, s))
+    const assigneeId = args.assignee === undefined ? undefined : vocab.assignee(team, args.assignee)
+    const typeOf = new Map(team.states.map(s => [s.id, s.type]))
+    const { all, identifiers } = await teamIssues(slug, team)
+    const matching = all
+      .filter(i => statusIds ? statusIds.includes(i.stateId) : args.include_closed || OPEN_STATE_TYPES.has(typeOf.get(i.stateId) ?? ''))
+      .filter(i => assigneeId === undefined || i.assigneeId === assigneeId)
+      .sort((a, b) => compareIssues(a, b) || a.number - b.number)
+    const limit = args.limit ?? 50
+    return { team: shell.teams.length > 1 ? team.key : undefined, total: matching.length, issues: matching.slice(0, limit).map(i => vocab.describe(i, identifiers)) }
+  }))
+
+  server.registerTool('get_issue', {
+    title: 'Read an issue',
+    description: 'An issue with its description, sub-issues and full timeline (changes and comments).',
+    inputSchema: { identifier: z.string().describe('e.g. "AR-12"') },
+    annotations: { readOnlyHint: true }
+  }, ({ identifier }) => answer(async () => {
+    const { shell, vocab, slug } = await load()
+    const id = identifier.trim().toUpperCase()
+    const team = teamOf(shell, id)
+    return details(slug, vocab, team, await getIssue(issues, userId, slug, id))
+  }))
+
+  server.registerTool('next_task', {
+    title: 'Next task',
+    description: 'The issue you should work on next: your started issues first, then the most urgent one assigned to you that is not started.',
+    annotations: { readOnlyHint: true }
+  }, () => answer(async () => {
+    const { shell, vocab, slug } = await load()
+    const mine: { issue: Issue, team: TeamWithStates, rank: number }[] = []
+    for (const team of shell.teams) {
+      const typeOf = new Map(team.states.map(s => [s.id, s.type]))
+      for (const issue of (await teamIssues(slug, team)).all) {
+        const rank = NEXT_TASK_ORDER.indexOf(typeOf.get(issue.stateId) as typeof NEXT_TASK_ORDER[number])
+        if (issue.assigneeId === userId && rank >= 0) {
+          mine.push({ issue, team, rank })
+        }
+      }
+    }
+    mine.sort((a, b) => a.rank - b.rank || compareIssues(a.issue, b.issue) || a.issue.number - b.issue.number)
+    const next = mine[0]
+    if (!next) {
+      return 'Nothing is assigned to you. Use list_issues with assignee "none" to find unassigned work, and assign it to "me".'
+    }
+    return details(slug, vocab, next.team, next.issue)
+  }))
+
+  server.registerTool('create_issue', {
+    title: 'Create an issue',
+    description: 'Files a new issue. Returns it with its identifier.',
+    inputSchema: {
+      team: z.string().optional().describe('Team key; optional when the workspace has one team'),
+      title: z.string(),
+      description: z.string().optional().describe('Markdown'),
+      status: z.string().optional().describe('Defaults to the team\'s first status'),
+      priority: priorityInput.optional(),
+      assignee: assigneeInput.optional(),
+      parent: z.string().optional().describe('Identifier of the parent issue, to make this a sub-issue')
+    }
+  }, args => answer(async () => {
+    const { vocab, slug } = await load()
+    const team = vocab.team(args.team)
+    const created = await createIssue(issues, userId, slug, team.key, {
+      title: args.title,
+      description: args.description,
+      stateId: args.status === undefined ? undefined : vocab.status(team, args.status),
+      priority: args.priority === undefined ? undefined : vocab.priority(args.priority),
+      assigneeId: args.assignee === undefined ? undefined : vocab.assignee(team, args.assignee),
+      parentId: await parentId(slug, team, args.parent)
+    })
+    return vocab.describe(created, (await teamIssues(slug, team)).identifiers)
+  }))
+
+  server.registerTool('update_issue', {
+    title: 'Update an issue',
+    description: 'Changes any of title, description, status, priority, assignee or parent. Only the fields you pass change.',
+    inputSchema: {
+      identifier: z.string(),
+      title: z.string().optional(),
+      description: z.string().optional().describe('Markdown; replaces the whole description'),
+      status: z.string().optional(),
+      priority: priorityInput.optional(),
+      assignee: assigneeInput.optional(),
+      parent: z.string().nullable().optional().describe('Parent identifier, or null to detach')
+    },
+    annotations: { idempotentHint: true }
+  }, args => answer(async () => {
+    const { shell, vocab, slug } = await load()
+    const id = args.identifier.trim().toUpperCase()
+    const team = teamOf(shell, id)
+    const updated = await updateIssue(issues, userId, slug, id, {
+      title: args.title,
+      description: args.description,
+      stateId: args.status === undefined ? undefined : vocab.status(team, args.status),
+      priority: args.priority === undefined ? undefined : vocab.priority(args.priority),
+      assigneeId: args.assignee === undefined ? undefined : vocab.assignee(team, args.assignee),
+      parentId: await parentId(slug, team, args.parent)
+    })
+    return vocab.describe(updated, (await teamIssues(slug, team)).identifiers)
+  }))
+
+  server.registerTool('add_comment', {
+    title: 'Comment on an issue',
+    description: 'Adds a Markdown comment, e.g. progress, findings or a question for the team.',
+    inputSchema: { identifier: z.string(), body: z.string().describe('Markdown') }
+  }, ({ identifier, body }) => answer(async () => {
+    const { slug } = await load()
+    const comment = await addComment(issues, userId, slug, identifier.trim().toUpperCase(), { body })
+    return { commented: identifier.trim().toUpperCase(), at: new Date(comment.createdAt).toISOString() }
+  }))
+
+  return server
+}
