@@ -2,7 +2,7 @@
  * Domain errors are thrown by use-cases and translated to HTTP errors at the
  * API edge (see server/utils/http.ts). Use-cases never import h3.
  */
-export type DomainErrorCode = 'not_found' | 'conflict' | 'forbidden' | 'unauthorized' | 'invalid'
+export type DomainErrorCode = 'not_found' | 'conflict' | 'forbidden' | 'unauthorized' | 'invalid' | 'unsupported_media_type'
 
 export class DomainError extends Error {
   constructor(readonly code: DomainErrorCode, message: string) {

@@ -7,6 +7,10 @@ describe('signupSchema', () => {
     expect(parsed.email).toBe('ana@example.com')
   })
 
+  it('rejects emails longer than 254 characters', () => {
+    expect(signupSchema.safeParse({ email: 'a'.repeat(250) + '@x.io', name: 'A', password: 'password1' }).success).toBe(false)
+  })
+
   it('requires passwords of at least 8 characters', () => {
     expect(signupSchema.safeParse({ email: 'a@b.co', name: 'A', password: 'short' }).success).toBe(false)
   })
