@@ -7,7 +7,8 @@ import { teamMembers, workspaceMembers } from '#layers/workspace/server/db/schem
 import { createCommentRepository } from '../infrastructure/comment-repository'
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
 import { createIssueRepository } from '../infrastructure/issue-repository'
-import { addComment, createIssue, deleteComment, getIssue, getIssueTimeline, listTeamIssues, updateComment, updateIssue } from './issues'
+import { addComment, createIssue, deleteComment, getIssue, getIssueTimeline, listEventTopics, listTeamIssues, updateComment, updateIssue } from './issues'
+import type { IssueChange } from '../../shared/events'
 import type { IssueDeps } from './issues'
 
 async function seedUser(db: Db, email: string) {
@@ -21,10 +22,17 @@ describe('issue use-cases', () => {
   let bob: string
   let states: { id: string, name: string }[]
   let db: Db
+  let published: { topic: string, change: IssueChange }[]
 
   beforeEach(async () => {
     db = await createTestDb()
-    deps = { workspaces: createWorkspaceRepository(db), issues: createIssueRepository(db), comments: createCommentRepository(db) }
+    published = []
+    deps = {
+      workspaces: createWorkspaceRepository(db),
+      issues: createIssueRepository(db),
+      comments: createCommentRepository(db),
+      events: { publish: (topic, change) => published.push({ topic, change }) }
+    }
     ana = await seedUser(db, 'ana@example.com')
     bob = await seedUser(db, 'bob@example.com')
     await createWorkspace(deps, ana, { name: 'Acme Rocket' }) // team AR
@@ -194,5 +202,41 @@ describe('issue use-cases', () => {
 
     await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { assigneeId: bob })).rejects.toMatchObject({ code: 'invalid' })
     expect(await updateIssue(deps, ana, 'acme-rocket', 'AR-1', { assigneeId: null })).toMatchObject({ assigneeId: null })
+  })
+
+  describe('change events', () => {
+    it('publishes each successful write to its team topic', async () => {
+      const issue = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Live' })
+      await updateIssue(deps, ana, 'acme-rocket', 'AR-1', { priority: 2 })
+      const comment = await addComment(deps, ana, 'acme-rocket', 'AR-1', { body: 'Hi' })
+      await updateComment(deps, ana, 'acme-rocket', 'AR-1', comment.id, { body: 'Hello' })
+      await deleteComment(deps, ana, 'acme-rocket', 'AR-1', comment.id)
+
+      const topic = `team:${issue.teamId}`
+      expect(published).toEqual([
+        { topic, change: { scope: 'issue', teamKey: 'AR', identifier: 'AR-1' } },
+        { topic, change: { scope: 'issue', teamKey: 'AR', identifier: 'AR-1' } },
+        { topic, change: { scope: 'timeline', teamKey: 'AR', identifier: 'AR-1' } },
+        { topic, change: { scope: 'timeline', teamKey: 'AR', identifier: 'AR-1' } },
+        { topic, change: { scope: 'timeline', teamKey: 'AR', identifier: 'AR-1' } }
+      ])
+    })
+
+    it('publishes nothing when a write is rejected', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Live' })
+      published = []
+
+      await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { stateId: 'nope' })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(createIssue(deps, bob, 'acme-rocket', 'AR', { title: 'Intruder' })).rejects.toMatchObject({ code: 'not_found' })
+
+      expect(published).toEqual([])
+    })
+
+    it('subscribes a member to their own teams only, and hides the workspace from others', async () => {
+      const issue = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Live' })
+
+      expect(await listEventTopics(deps, ana, 'acme-rocket')).toEqual([`team:${issue.teamId}`])
+      await expect(listEventTopics(deps, bob, 'acme-rocket')).rejects.toMatchObject({ code: 'not_found' })
+    })
   })
 })
