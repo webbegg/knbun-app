@@ -140,7 +140,7 @@ The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). 
 - Sub-issues are a same-team `parent_id`; the use-case rejects cycles. The page derives children and parent from the cached team list, so list edits and page edits stay in step.
 - Activity rows are written in the same `db.batch` as the update. Title, status, priority, assignee and parent are tracked; description edits are not. Creation comes from the issue row, not an activity row.
 - Comments are markdown, posted optimistically, and editable or deletable only by their author (403 otherwise). TipTap renders through its schema: raw HTML is dropped and `javascript:` links lose their href (checked in the browser).
-- Not yet: @-mentions, image uploads, reactions, setting the parent of an existing issue from the UI (the API supports it), and realtime updates (slice 6).
+- Not yet: @-mentions, image uploads, reactions, and setting the parent of an existing issue from the UI (the API supports it). Realtime updates came in slice 6.
 
 ### As built (slice 5)
 - `IssueTeamView` owns the state (query, view options, focus, selection, shortcuts) and renders `IssueList` or `IssueBoard`. Both take the same groups from `buildGroups` in `app/utils/view.ts`, a pure module (filter → sort → group) covered by unit tests.
@@ -149,6 +149,14 @@ The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). 
 - Group `+` prefills the new issue with the group's status, priority or assignee. Groups for values with no current option (a member who left) show as "Unknown" and accept no drops or creates.
 - Keyboard and overlays: `defineShortcuts` calls `preventDefault()` on every key it handles, and Reka popovers and menus ignore an Escape that was already handled. So the view binds no keys while its own menus are open, and binds `Esc` only when there is a peek or selection to clear. Separately, the command registry skips every shortcut while focus is inside a menu, listbox or dialog, so menu typeahead letters never trigger `S`/`P`/`I`.
 - Saved views are per browser for now. Server-side, shareable views (Linear's "Views") would turn `ViewOptions` into a table owned by `issues`; the schema is already the validation boundary.
+
+### As built (slice 6)
+- **Invalidation, not replication.** After every successful write, the issue use-cases publish `{ scope, teamKey, identifier }` through an `IssueEventPublisher` port to the topic `team:<id>`. Events carry no issue data: browsers refetch through the normal endpoints, which re-check access. `scope: 'timeline'` (comments) refreshes only the timeline.
+- **Core owns the transport.** `core/server` has an in-process `EventBus` and `streamTopics()` (h3 `createEventStream`, a 25 s ping, cleanup on close). `GET /api/workspaces/:slug/events` in `issues` resolves the user's team topics (`listEventTopics`: non-members get 404, anonymous users 401) and streams them. One process only; a broker can replace the bus behind the same interface.
+- **No echoes, no leaked ids.** Every `/api/` request carries the tab's id (`x-knbun-client`, added by a core `$fetch` plugin), and the stream is opened with `?client=<id>`. The server drops a tab's own changes from its stream and strips the origin from everyone else's, so tab ids never reach other users.
+- **Client.** A client plugin in `issues` follows the route's workspace (the shell stays unaware of issues) with `useEventStream` from core. On an event it invalidates the team list, the issue and its timeline. After a reconnect it invalidates the whole workspace, since events may have been missed. Refreshes go through a write gate: while this tab has writes in flight they are queued, and any refetch already running when a write starts is cancelled and redone afterwards, so an old response can't wipe an optimistic change.
+- **Undo.** Status, priority and assignee changes, single or bulk, show a toast such as "3 issues moved to Todo" with Undo, also `⌘/Ctrl Z` while the toast is showing. Undo puts back the values from before the change and only for the issues whose write succeeded. Title and description edits don't toast; editors have their own undo.
+- Known limits: a stream keeps the topics it opened with, so a member removed from a team keeps getting that team's change notices (identifiers only) until they reconnect. Changes made between the first page load and the stream opening aren't replayed. Undo overwrites any change someone else made to the same field in between. Over HTTP/1.1 each tab's stream uses one of about 6 connections per host.
 
 ## 6. Proposed delivery slices
 
