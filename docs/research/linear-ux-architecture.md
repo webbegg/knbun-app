@@ -1,0 +1,134 @@
+# Linear UX/UI study → knbun-app architecture
+
+Source: a live look at a logged-in Linear workspace (2026-12-10), measured with Chrome DevTools MCP, plus primary docs for Nuxt 4 and Nuxt UI v4. The goal is to match the **experience** (speed, density, keyboard-first, calm dark UI). We are not copying Linear's brand, logo or assets.
+
+---
+
+## 1. What makes Linear feel like Linear
+
+| Principle | How it shows up |
+|---|---|
+| **Keyboard-first** | Every action has a shortcut. Single keys (`C` new issue, `S` status, `P` priority, `A` assign, `L` labels, `I` assign to me). Two-key sequences (`G then I` go to inbox, `O then P` open a project, `N then P` new project). `Ctrl K` palette, `/` search, `?` help, `Ctrl /` shortcut sheet, `[` `]` to toggle the sidebars. |
+| **Command palette as the spine** | `Ctrl K` lists grouped commands (Issues / Projects / Documents / Views…) with shortcut hints shown on the right. It can be **scoped** (`?` opens it pre-filtered to "Help"). Every picker (status, priority…) is a small palette: a filter input on top and numeric shortcuts `1–7`. |
+| **List navigation** | `J`/`K` (or arrows) move focus. `Space` peeks at an item (a floating card with a summary) without leaving the list. `Enter` opens it, `X` selects it, `Shift+Click` selects a range. `Ctrl B` toggles List ↔ Board. `Shift V` opens display options. |
+| **Optimistic and instant** | There are no spinners when you change something. Loading a page shows a skeleton of the app layout (sidebar plus panel frame), never a blank screen. |
+| **Density + calm** | 13px base text, 44–46px rows, very low-contrast greys, colour only for meaning (status, priority, labels), one indigo accent. |
+| **Views are data** | Grouping, sub-grouping, ordering, which properties are visible, whether completed or empty groups show, List or Board: each is a saved, per-view preference. |
+| **Inline property editing** | Every property chip in a row, card or detail sidebar opens the same picker. The same action can be triggered from the chip, the shortcut, the palette or the context menu. |
+
+## 2. Layout anatomy (1912×937 viewport)
+
+```
+┌──┬───────────────┬──────────────────────────────────────────────────────┐
+│R │ Sidebar 244px │ Panel (inset, rounded, bg slightly lighter)          │
+│a │  Workspace ▾  │ ┌ Header 43px: breadcrumb · ☆ · ⋯   ……  [+ New issue]│
+│i │  Inbox/Issues │ ├ Toolbar: pill tabs (Active|Backlog|All) … filter ⚙ ▣│
+│l │  Workspace ▾  │ ├ Group header (status icon · name · count · +)      │
+│48│  Your teams ▾ │ │  row: ··· ID  ◯ Title ……… chips · avatar · date    │
+│px│    Team ▸ …   │ │  row (nested sub-issue, tree connector lines)      │
+│  │  [What's new] │ └                                                    │
+└──┴───────────────┴──────────────────────────────────────────────────────┘
+```
+
+- **Rail** (48px): workspace avatar, Home, Inbox, Agent, Search, plus help at the bottom. It can be resized from 48 to 88px.
+- **Sidebar** (`--sidebar-width: 244px`): collapsible sections (Workspace, Your teams). Each team expands into Home / Issues / Projects / Views. Items can be drag-reordered.
+- **Main panel**: an inset card with a margin of about 8px and rounded corners, sitting on the darker sidebar background.
+- **Issue detail**: the content column is about 780px wide (title, description, sub-issues, activity). The right sidebar has Properties / Labels / Project. The header has copy actions (URL, ID, branch name).
+- **Board**: columns about 322px wide, cards with an 8px radius and a 1px inset hairline shadow. Done/Canceled/Duplicate collapse into "Hidden columns" on the right.
+- **Create issue**: a centred modal. Title and description, then a row of property chips (Team, Status, Priority, Assignee, Project, Labels, …). The primary button is a split button. There is an expand-to-fullscreen icon.
+
+## 3. Design tokens (measured, dark theme)
+
+Colours are LCH with a cool hue of 272 everywhere, which is why the greys feel blue-tinted and coherent.
+
+| Token | Value | Use |
+|---|---|---|
+| bg sidebar | `#09090a` | rail and sidebar |
+| bg primary | `lch(5.5% 0.4 272)` | app canvas |
+| bg panel | `#121213` / `lch(7–9% 0.85 272)` | main panel, cards `lch(9.2 0.85 272)` |
+| bg elevated | `lch(12.7 0.85 272)` | palette, menus, modals |
+| control bg | `lch(16.7–17.6 1–1.6 272)` | pill tabs, chips |
+| border | `lch(9.8 / 14.2 / 16.3 1.48 272)` | primary / secondary / tertiary |
+| text | `lch(100 0 272)` · `lch(90 1.2 272)` · `lch(62 1.2 272)` · `lch(37 1.2 272)` | primary / secondary / tertiary / quaternary |
+| accent | `lch(47.9 59.3 288.4)` (indigo, ≈ `#5e6ad2`) | primary button, focus ring, toggles |
+| font | `Inter Variable` (also has SF Pro fallback) | weights 450 normal / 500 medium / 600 semibold |
+| sizes | micro 11 · mini 12 · small 13 · regular 15 · large 18 px | rows = 13px, chips = 12px, palette = 15px |
+| radius | 8px (nav items, cards), 12px (palette/modal), 9999px (tabs, chips, buttons) | |
+| heights | nav item 28 · tab/chip 24–28 · row 44–46 · header 43 | |
+| motion | quick 100ms · regular 250ms | |
+| palette | 720×≤450, 1px border, stacked soft shadows (`0 4px 40px`, `0 3px 20px`, …) | |
+
+The issue ID uses `letter-spacing: -0.26px` and the tertiary text colour. The title is weight 500 in the primary colour.
+
+## 4. Mapping to Nuxt UI v4
+
+| Linear element | Nuxt UI building block |
+|---|---|
+| Rail + sidebar + panel | `UDashboardGroup` → `UDashboardSidebar` (resizable, collapsible, `storage-key`) + `UDashboardPanel` |
+| Header / toolbar | `UDashboardNavbar` + `UDashboardToolbar` (pill tabs = `UTabs` with the pill variant, or `UButton` group) |
+| Command palette, pickers | `UCommandPalette` inside `UModal` (global), `UPopover` + `UCommandPalette` (property pickers) |
+| Shortcuts | `defineShortcuts` (`meta_k`, sequences `g-i`), `extractShortcuts` from menu items, `UKbd` hints |
+| Context menu | `UContextMenu` on rows and cards, built from the same action registry |
+| Peek | `UPopover` (manual open) anchored to the focused row |
+| Display options | `UPopover` with `USelect` / `USwitch` / toggle chips |
+| Create issue | `UModal` via `useOverlay()` (fullscreen variant = `fullscreen` prop) |
+| Issue description / comments | `UEditor` (TipTap) with mentions |
+| Toasts | `useToast` (Linear-style undo toasts) |
+| Board | custom columns + a drag-and-drop library (e.g. `vue-draggable-plus` / `@vueuse/integrations` sortable), cards = `UCard`-free plain divs styled with tokens |
+| Long lists | `useVirtualList` (VueUse) or the virtualizer in TanStack Table |
+
+The theme lives in `app.config.ts` (`ui.colors.primary = 'indigo'`, `neutral = 'zinc'`), and `main.css` overrides `--ui-bg*`, `--ui-text*`, `--ui-border*` with the LCH values above. Default to `.dark`, set `--ui-radius` and `font-sans: Inter Variable`. Component density goes through `app.config.ts` `ui.<component>.slots/variants` (smaller `size` defaults, 13px text).
+
+## 5. Architecture: Nuxt layers as bounded contexts
+
+```
+knbun-app/
+├─ nuxt.config.ts            # orchestrator: modules, ssr:false, runtimeConfig
+├─ app/                      # composition only: app.vue, top-level pages wiring
+├─ layers/
+│  ├─ 0.core/                # domain kernel – no UI
+│  │  ├─ shared/             # pure TS: entities, value objects, zod schemas, ids
+│  │  ├─ server/             # db (drizzle), repositories, auth guard utils, event bus (SSE)
+│  │  └─ app/                # api client ($fetch wrapper), Pinia Colada setup, realtime client
+│  ├─ 1.ui/                  # design system + shell – no business logic
+│  │  ├─ app.config.ts       # theme, component density defaults
+│  │  ├─ assets/css/         # tokens (LCH vars), Inter
+│  │  └─ app/                # layouts/default.vue (rail+sidebar+panel), Kn* primitives,
+│  │                         # command registry, shortcut registry, peek, pickers
+│  ├─ 2.auth/                # nuxt-auth-utils, login pages, middleware
+│  ├─ 2.workspace/           # workspaces, teams, members, workflow states
+│  ├─ 2.issues/              # issues, labels, sub-issues, comments, activity
+│  │  ├─ server/api/issues/  # thin handlers → use-cases
+│  │  ├─ server/usecases/    # application layer
+│  │  └─ app/                # pages /[ws]/issue/[id], views (list/board), commands, queries
+│  ├─ 2.projects/
+│  └─ 2.views/               # saved views: filters, grouping, ordering, display props
+└─ modules/                  # local modules, e.g. command-registry codegen, layer boundaries
+```
+
+The clean-architecture rules inside each domain layer:
+
+- **Domain** (`shared/`): entities and rules as plain TypeScript, shared by client and server (for example, workflow state transitions and priority ordering).
+- **Application** (`server/usecases`): use-cases such as `createIssue` and `moveIssue`. They depend on repository *interfaces* defined in `0.core`.
+- **Infrastructure** (`0.core/server/db`): Drizzle repositories, plus SSE/WebSocket publish.
+- **Presentation** (`app/`): pages, components, Colada queries and mutations, and command and shortcut contributions.
+- **Cross-feature UI works by contribution, not by import.** Each domain layer registers commands (`registerCommands([...])`) and palette groups through a plugin. The `1.ui` palette and shortcut handler render whatever has been registered. This is how Linear's "one action, four entry points" stays decoupled.
+- **Enforce the dependency direction:** `core ← ui ← domains ← app`. Nuxt doesn't stop cross-layer imports, so add an ESLint boundary rule (`eslint-plugin-nuxt-layers` / `layer-boundaries`).
+
+Data flow for the "instant" feel: **Pinia Colada** handles the query cache and optimistic `useMutation` (`onMutate` → `setQueryData`, rollback `onError`), and **SSE** from Nitro pushes entity-change events that patch or invalidate the cache. The persistence layer is Drizzle (SQLite/libsql to start, Postgres later). Auth is `nuxt-auth-utils`.
+
+### Known pitfalls (from docs/issues)
+- Inside a layer, `~/` resolves to the *project*. Use `#layers/<name>/…` or relative paths. Paths in a layer's `nuxt.config` need `fileURLToPath(import.meta.url)`.
+- `#shared` only maps to the root `shared/`. Layer-shared code must be imported through `#layers/core/shared/...`.
+- Layer order: auto-scanned `layers/` load alphabetically, and **later letters win**. The numeric prefixes keep the order intentional.
+- Auto-import collisions are resolved silently. Prefix components per layer (`Kn`, `Issue*`, `Project*`).
+- NuxtHub's multi-layer DB schema merging has open bugs (#866, #845). Keep the schema in `0.core`, or use plain Drizzle.
+
+## 6. Proposed delivery slices
+
+1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
+2. **Core + auth**: Drizzle, SQLite, nuxt-auth-utils, workspace and team bootstrap.
+3. **Issues list**: grouped list, keyboard navigation (J/K/X/Space/Enter), property pickers, optimistic mutations.
+4. **Issue detail**: editor, sub-issues, activity and comments.
+5. **Board view and saved views**: Ctrl B toggle, drag-and-drop between status columns, display options.
+6. **Realtime**: SSE invalidation, toasts with undo.
