@@ -1,0 +1,150 @@
+<script setup lang="ts">
+import { TITLE_MAX } from '#layers/issues/shared/domain'
+import type { Issue } from '#layers/issues/shared/types'
+
+// Create issue (C): title, description and property chips; ⌘/Ctrl Enter submits.
+const open = defineModel<boolean>('open', { default: false })
+const props = defineProps<{ initialStateId?: string }>()
+
+const { slug, team } = useIssueContext()
+const { user } = useUserSession()
+const { mutate } = useCreateIssueMutation(slug)
+
+const blank = () => ({
+  title: '',
+  description: '',
+  stateId: props.initialStateId ?? team.value.states[0]?.id ?? '',
+  priority: 0,
+  assigneeId: null as string | null
+})
+const form = reactive(blank())
+
+watch(open, (isOpen) => {
+  if (isOpen) {
+    Object.assign(form, blank())
+  }
+})
+
+const canSubmit = computed(() => form.title.trim().length > 0)
+
+function submit() {
+  if (!canSubmit.value || !user.value) {
+    return
+  }
+  const now = Date.now()
+  const draft: Issue = {
+    id: `draft-${crypto.randomUUID()}`,
+    teamId: team.value.id,
+    number: 0,
+    identifier: '',
+    title: form.title.trim(),
+    description: form.description,
+    stateId: form.stateId,
+    priority: form.priority,
+    assigneeId: form.assigneeId,
+    creatorId: user.value.id,
+    createdAt: now,
+    updatedAt: now
+  }
+  mutate({ teamKey: team.value.key, input: { ...form, title: draft.title }, draft })
+  open.value = false
+}
+</script>
+
+<template>
+  <UModal
+    v-model:open="open"
+    title="New issue"
+    :ui="{ content: 'max-w-2xl top-[12%] translate-y-0 sm:top-[12%]', header: 'hidden', body: 'p-0 sm:p-0' }"
+  >
+    <template #content>
+      <form
+        class="flex flex-col"
+        @submit.prevent="submit"
+        @keydown.meta.enter.prevent="submit"
+        @keydown.ctrl.enter.prevent="submit"
+      >
+        <div class="flex items-center gap-2 px-4 pt-4 text-mini text-muted">
+          <UBadge
+            color="neutral"
+            variant="soft"
+            size="sm"
+            :label="team.key"
+          />
+          <UIcon
+            name="i-lucide-chevron-right"
+            class="size-3 text-dimmed"
+          />
+          <span>New issue</span>
+        </div>
+
+        <input
+          v-model="form.title"
+          autofocus
+          :maxlength="TITLE_MAX"
+          placeholder="Issue title"
+          aria-label="Issue title"
+          class="w-full bg-transparent px-4 pt-3 text-lg font-medium text-highlighted outline-none placeholder:text-dimmed"
+        >
+        <UTextarea
+          v-model="form.description"
+          placeholder="Add description…"
+          aria-label="Description"
+          variant="none"
+          autoresize
+          :rows="3"
+          :maxrows="12"
+          :ui="{ base: 'px-4 text-small' }"
+        />
+
+        <div class="flex flex-wrap items-center gap-1.5 px-4 pb-3">
+          <IssuePropertyChip
+            kind="state"
+            :value="form.stateId"
+            with-label
+            @select="form.stateId = String($event)"
+          />
+          <IssuePropertyChip
+            kind="priority"
+            :value="form.priority"
+            with-label
+            @select="form.priority = Number($event)"
+          />
+          <IssuePropertyChip
+            kind="assignee"
+            :value="form.assigneeId"
+            with-label
+            @select="form.assigneeId = $event === null ? null : String($event)"
+          />
+        </div>
+
+        <div class="flex items-center justify-end gap-2 border-t border-default px-4 py-3">
+          <UButton
+            color="neutral"
+            variant="ghost"
+            label="Cancel"
+            @click="open = false"
+          />
+          <UButton
+            type="submit"
+            label="Create issue"
+            :disabled="!canSubmit"
+          >
+            <template #trailing>
+              <UKbd
+                value="meta"
+                color="primary"
+                variant="solid"
+              />
+              <UKbd
+                value="enter"
+                color="primary"
+                variant="solid"
+              />
+            </template>
+          </UButton>
+        </div>
+      </form>
+    </template>
+  </UModal>
+</template>
