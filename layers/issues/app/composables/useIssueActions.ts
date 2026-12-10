@@ -11,7 +11,7 @@ export function useIssueActions({ update }: IssueContext, targets: () => Issue[]
   const { user } = useUserSession()
 
   const picker = reactive({ open: false, kind: 'state' as IssuePropertyKind, targets: [] as Issue[] })
-  const creator = reactive({ open: false, stateId: undefined as string | undefined })
+  const creator = reactive({ open: false, stateId: undefined as string | undefined, parent: undefined as Issue | undefined })
 
   function openPicker(kind: IssuePropertyKind) {
     const issues = targets()
@@ -21,8 +21,9 @@ export function useIssueActions({ update }: IssueContext, targets: () => Issue[]
     Object.assign(picker, { kind, targets: issues, open: true })
   }
 
-  function openCreate(stateId?: string) {
-    Object.assign(creator, { stateId, open: true })
+  /** Opens the create modal, optionally in a status column or as a sub-issue of `parent`. */
+  function openCreate(stateId?: string, parent?: Issue) {
+    Object.assign(creator, { stateId, parent, open: true })
   }
 
   function assignToMe() {

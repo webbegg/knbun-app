@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 // Relative imports on purpose: drizzle-kit loads schema files without Nuxt aliases.
 import { users } from '../../../auth/server/db/schema'
 import { teams, workflowStates } from '../../../workspace/server/db/schema'
@@ -16,11 +17,38 @@ export const issues = sqliteTable('issues', {
   stateId: text('state_id').notNull().references(() => workflowStates.id),
   priority: integer('priority').notNull().default(0),
   assigneeId: text('assignee_id').references(() => users.id, { onDelete: 'set null' }),
+  /** Same-team parent; deleting the parent promotes its sub-issues. */
+  parentId: text('parent_id').references((): AnySQLiteColumn => issues.id, { onDelete: 'set null' }),
   creatorId: text('creator_id').notNull().references(() => users.id),
   createdAt: timestamp('created_at'),
   updatedAt: timestamp('updated_at')
 }, t => [
   uniqueIndex('issues_team_number_idx').on(t.teamId, t.number),
   index('issues_state_idx').on(t.stateId),
-  index('issues_assignee_idx').on(t.assigneeId)
+  index('issues_assignee_idx').on(t.assigneeId),
+  index('issues_parent_idx').on(t.parentId)
+])
+
+export const issueComments = sqliteTable('issue_comments', {
+  id: text('id').primaryKey(),
+  issueId: text('issue_id').notNull().references(() => issues.id, { onDelete: 'cascade' }),
+  authorId: text('author_id').notNull().references(() => users.id),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at'),
+  updatedAt: timestamp('updated_at')
+}, t => [
+  index('issue_comments_issue_idx').on(t.issueId, t.createdAt)
+])
+
+/** Property changes, one row per field. Creation is implied by the issue row itself. */
+export const issueActivity = sqliteTable('issue_activity', {
+  id: text('id').primaryKey(),
+  issueId: text('issue_id').notNull().references(() => issues.id, { onDelete: 'cascade' }),
+  actorId: text('actor_id').notNull().references(() => users.id),
+  field: text('field', { enum: ['title', 'state', 'priority', 'assignee', 'parent'] }).notNull(),
+  from: text('from_value'),
+  to: text('to_value'),
+  createdAt: timestamp('created_at')
+}, t => [
+  index('issue_activity_issue_idx').on(t.issueId, t.createdAt)
 ])

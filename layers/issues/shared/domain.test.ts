@@ -62,6 +62,12 @@ describe('createIssueSchema', () => {
 })
 
 describe('updateIssueSchema', () => {
+  it('accepts setting and clearing the parent', () => {
+    expect(updateIssueSchema.parse({ parentId: 'p1' })).toEqual({ parentId: 'p1' })
+    expect(updateIssueSchema.parse({ parentId: null })).toEqual({ parentId: null })
+    expect(createIssueSchema.parse({ title: 'x', parentId: 'p1' })).toMatchObject({ parentId: 'p1' })
+  })
+
   it('accepts a single property and unassigning', () => {
     expect(updateIssueSchema.parse({ assigneeId: null })).toEqual({ assigneeId: null })
   })

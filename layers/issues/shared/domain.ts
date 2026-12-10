@@ -57,7 +57,8 @@ export const createIssueSchema = z.object({
   description: description.optional(),
   stateId: id.optional(),
   priority: priority.default(0),
-  assigneeId: id.nullable().optional()
+  assigneeId: id.nullable().optional(),
+  parentId: id.nullable().optional()
 })
 export type CreateIssueInput = z.input<typeof createIssueSchema>
 
@@ -66,6 +67,7 @@ export const updateIssueSchema = z.object({
   description: description.optional(),
   stateId: id.optional(),
   priority: priority.optional(),
-  assigneeId: id.nullable().optional()
-}).refine(patch => Object.keys(patch).length > 0, 'Nothing to update')
+  assigneeId: id.nullable().optional(),
+  parentId: id.nullable().optional()
+}).refine(patch => Object.values(patch).some(value => value !== undefined), 'Nothing to update')
 export type UpdateIssueInput = z.infer<typeof updateIssueSchema>

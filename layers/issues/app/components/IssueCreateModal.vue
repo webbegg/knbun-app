@@ -3,8 +3,9 @@ import { TITLE_MAX } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
 
 // Create issue (C): title, description and property chips; ⌘/Ctrl Enter submits.
+// With `parent`, the new issue is created as its sub-issue.
 const open = defineModel<boolean>('open', { default: false })
-const props = defineProps<{ initialStateId?: string }>()
+const props = defineProps<{ initialStateId?: string, parent?: Issue }>()
 
 const { slug, team } = useIssueContext()
 const { user } = useUserSession()
@@ -42,11 +43,12 @@ function submit() {
     stateId: form.stateId,
     priority: form.priority,
     assigneeId: form.assigneeId,
+    parentId: props.parent?.id ?? null,
     creatorId: user.value.id,
     createdAt: now,
     updatedAt: now
   }
-  mutate({ teamKey: team.value.key, input: { ...form, title: draft.title }, draft })
+  mutate({ teamKey: team.value.key, input: { ...form, title: draft.title, parentId: draft.parentId }, draft })
   open.value = false
 }
 </script>
@@ -75,7 +77,8 @@ function submit() {
             name="i-lucide-chevron-right"
             class="size-3 text-dimmed"
           />
-          <span>New issue</span>
+          <span v-if="parent">New sub-issue of <span class="text-default">{{ parent.identifier }}</span></span>
+          <span v-else>New issue</span>
         </div>
 
         <input

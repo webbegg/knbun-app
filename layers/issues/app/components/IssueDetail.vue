@@ -9,7 +9,12 @@ const props = defineProps<{
 
 const context = provideIssueContext(computed(() => props.team))
 const { slug, update } = context
-const { picker, creator } = useIssueActions(context, () => [props.issue])
+const { picker, creator, openCreate } = useIssueActions(context, () => [props.issue])
+
+// Sub-issues and the parent come from the team list, so they stay in step with every list edit.
+const { data: teamIssues } = useTeamIssuesQuery(slug, () => props.team.key)
+const children = computed(() => (teamIssues.value ?? []).filter(i => i.parentId === props.issue.id))
+const parent = computed(() => props.issue.parentId ? teamIssues.value?.find(i => i.id === props.issue.parentId) : undefined)
 
 useHead({ title: () => `${props.issue.identifier} ${props.issue.title}` })
 
@@ -48,16 +53,45 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
 
     <template #body>
       <article class="min-w-0 flex-1 overflow-y-auto px-6 py-8">
-        <div class="mx-auto max-w-[780px]">
-          <h1 class="text-2xl font-semibold text-highlighted">
-            {{ issue.title }}
-          </h1>
-          <p
-            class="mt-4 whitespace-pre-wrap text-regular"
-            :class="issue.description ? 'text-default' : 'text-dimmed'"
-          >
-            {{ issue.description || 'No description.' }}
-          </p>
+        <div class="mx-auto max-w-[780px] space-y-8">
+          <div class="space-y-3">
+            <NuxtLink
+              v-if="parent"
+              :to="`/${slug}/issue/${parent.identifier}`"
+              class="inline-flex max-w-full items-center gap-1.5 text-mini text-muted hover:text-highlighted"
+            >
+              <UIcon
+                name="i-lucide-corner-left-up"
+                class="size-3.5 shrink-0"
+              />
+              <span class="shrink-0">Sub-issue of {{ parent.identifier }}</span>
+              <span class="truncate text-dimmed">{{ parent.title }}</span>
+            </NuxtLink>
+            <h1 class="sr-only">
+              {{ issue.title }}
+            </h1>
+            <IssueTitleField
+              :title="issue.title"
+              @save="update([issue], { title: $event })"
+            />
+            <IssueDescription
+              :key="issue.id"
+              :issue="issue"
+            />
+          </div>
+
+          <IssueSubIssues
+            :children="children"
+            @create="openCreate(undefined, issue)"
+          />
+
+          <USeparator />
+
+          <IssueActivity
+            :key="issue.id"
+            :issue="issue"
+            :team-issues="teamIssues ?? []"
+          />
         </div>
       </article>
 
@@ -96,6 +130,7 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
       <IssueCreateModal
         v-model:open="creator.open"
         :initial-state-id="creator.stateId"
+        :parent="creator.parent"
       />
     </template>
   </UDashboardPanel>
