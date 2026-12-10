@@ -1,5 +1,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
+// Relative import on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
+import { users } from '../../../auth/server/db/schema'
 import { teamMembers, teams, workflowStates, workspaceMembers, workspaces } from '../db/schema'
 import type { WorkspaceRepository } from '../domain/ports'
 import type { TeamWithStates } from '../../shared/types'
@@ -63,18 +65,28 @@ export function createWorkspaceRepository(db: Db): WorkspaceRepository {
       if (teamRows.length === 0) {
         return []
       }
-      const stateRows = await db
-        .select()
-        .from(workflowStates)
-        .where(inArray(workflowStates.teamId, teamRows.map(t => t.id)))
-        .orderBy(asc(workflowStates.position))
+      const teamIds = teamRows.map(t => t.id)
+      const [stateRows, memberRows] = await Promise.all([
+        db.select().from(workflowStates).where(inArray(workflowStates.teamId, teamIds)).orderBy(asc(workflowStates.position)),
+        db.select().from(teamMembers).where(inArray(teamMembers.teamId, teamIds))
+      ])
 
       return teamRows.map((team): TeamWithStates => ({
         ...team,
         states: stateRows
           .filter(s => s.teamId === team.id)
-          .map(({ id, name, type, color, position }) => ({ id, name, type, color, position }))
+          .map(({ id, name, type, color, position }) => ({ id, name, type, color, position })),
+        memberIds: memberRows.filter(m => m.teamId === team.id).map(m => m.userId)
       }))
+    },
+
+    async listMembers(workspaceId) {
+      return db
+        .select({ id: users.id, name: users.name })
+        .from(users)
+        .innerJoin(workspaceMembers, eq(workspaceMembers.userId, users.id))
+        .where(eq(workspaceMembers.workspaceId, workspaceId))
+        .orderBy(asc(users.name))
     }
   }
 }

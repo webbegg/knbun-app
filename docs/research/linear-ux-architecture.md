@@ -127,6 +127,14 @@ Data flow for the "instant" feel: **Pinia Colada** handles the query cache and o
 ### As built (slices 1+2)
 The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). Nothing overrides anything across layers, so their order doesn't matter, and the names give clean `#layers/<name>` aliases. Each table schema lives in its own layer, and all migrations are generated into `core`. The app shell is the `/[workspace]` parent page inside the `workspace` layer, not a layout in `ui`: the shell needs workspace data, and `ui` stays domain-free.
 
+### As built (slice 3)
+- `layers/issues` owns the `issues` table, the team list page (moved from `workspace`) and `/[workspace]/issue/[identifier]`.
+- Issue numbers come from a single `INSERT … (SELECT max(number)+1 …)` statement per team. A unique `(team_id, number)` index backs it up.
+- Use-cases reuse the workspace repository port to resolve the team. Non-members get `not_found`. Statuses and assignees must belong to the issue's team.
+- Property updates are optimistic: the change is applied to every cached copy (team lists and detail) before the request, and only the patched fields roll back on error.
+- Shared issue UI state goes through `provideIssueContext` (team, members, `update`). `useIssueActions` contributes C/S/P/A/I to the registry, so the palette and keyboard stay in sync.
+- Board, display options, saved views, sub-issues, comments and the editor are still to come (slices 4–5).
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).

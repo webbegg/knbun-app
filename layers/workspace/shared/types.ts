@@ -22,6 +22,12 @@ export interface Team {
 
 export interface TeamWithStates extends Team {
   states: WorkflowState[]
+  memberIds: string[]
+}
+
+export interface Member {
+  id: string
+  name: string
 }
 
 /** Everything the app shell needs to render a workspace for the signed-in user. */
@@ -29,4 +35,5 @@ export interface WorkspaceShell {
   workspace: Workspace
   role: MemberRole
   teams: TeamWithStates[]
+  members: Member[]
 }

@@ -30,6 +30,9 @@ export async function getWorkspaceShell({ workspaces }: WorkspaceDeps, userId: s
   if (!membership) {
     throw notFound('Workspace not found')
   }
-  const teams = await workspaces.listTeamsWithStates(membership.workspace.id, userId)
-  return { ...membership, teams }
+  const [teams, members] = await Promise.all([
+    workspaces.listTeamsWithStates(membership.workspace.id, userId),
+    workspaces.listMembers(membership.workspace.id)
+  ])
+  return { ...membership, teams, members }
 }

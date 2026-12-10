@@ -5,7 +5,9 @@
 //   ui        design tokens, theme, command palette and shortcuts
 //   auth      accounts and sessions
 //   workspace workspaces, teams, workflow states and the app shell
-// Dependency direction: core <- ui <- auth <- workspace. See docs/research/linear-ux-architecture.md §5.
+//   issues    issues, property pickers, the team list and issue page
+// Dependency direction: core <- ui <- auth <- workspace <- issues. See docs/research/linear-ux-architecture.md §5.
+// A new layer folder is only picked up when the dev server restarts.
 export default defineNuxtConfig({
   modules: ['@nuxt/eslint'],
 

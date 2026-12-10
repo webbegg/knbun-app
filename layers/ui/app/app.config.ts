@@ -29,8 +29,9 @@ export default defineAppConfig({
     },
     dashboardPanel: {
       slots: {
-        // The panel floats as an inset card over the sidebar background.
-        root: 'bg-default lg:my-2 lg:me-2 lg:min-h-0 lg:h-[calc(100svh-1rem)] lg:rounded-lg lg:border lg:border-default lg:overflow-hidden'
+        // The panel floats as an inset card over the sidebar background. Surface
+        // contrast alone separates it from the sidebar: no border line along the seam.
+        root: 'bg-default lg:my-2 lg:me-2 lg:min-h-0 lg:h-[calc(100svh-1rem)] lg:rounded-lg lg:overflow-hidden'
       }
     },
     dashboardNavbar: {
