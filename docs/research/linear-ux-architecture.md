@@ -124,6 +124,9 @@ Data flow for the "instant" feel: **Pinia Colada** handles the query cache and o
 - Auto-import collisions are resolved silently. Prefix components per layer (`Kn`, `Issue*`, `Project*`).
 - NuxtHub's multi-layer DB schema merging has open bugs (#866, #845). Keep the schema in `0.core`, or use plain Drizzle.
 
+### As built (slices 1+2)
+The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). Nothing overrides anything across layers, so their order doesn't matter, and the names give clean `#layers/<name>` aliases. Each table schema lives in its own layer, and all migrations are generated into `core`. The app shell is the `/[workspace]` parent page inside the `workspace` layer, not a layout in `ui`: the shell needs workspace data, and `ui` stays domain-free.
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
