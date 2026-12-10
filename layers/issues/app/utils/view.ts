@@ -64,7 +64,7 @@ const viewSchema = z.object({
 
 /** Reads stored options (e.g. from localStorage), keeping what's valid and defaulting the rest. */
 export function parseViewOptions(raw: unknown): ViewOptions {
-  const input = raw && typeof raw === 'object' ? raw : {}
+  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   return viewSchema.parse(input) as ViewOptions
 }
 
@@ -101,6 +101,8 @@ export interface IssueGroup {
   kind: IssuePropertyKind | null
   /** The group's property value: what a dropped issue is set to. */
   value: string | number | null
+  /** A value with no current option (a deleted status, a member who left): no drops or creates. */
+  stale: boolean
   issues: Issue[]
 }
 
@@ -108,19 +110,19 @@ export interface IssueGroup {
 export function buildGroups(issues: readonly Issue[], view: ViewOptions, team: TeamWithStates, members: readonly Member[]): IssueGroup[] {
   const visible = sortIssues(filterIssues(issues, view, team), view.ordering)
   if (view.grouping === 'none') {
-    return [{ key: 'all', label: 'All issues', kind: null, value: null, issues: visible }]
+    return [{ key: 'all', label: 'All issues', kind: null, value: null, stale: false, issues: visible }]
   }
 
   const kind = view.grouping
   const groups = new Map<string | number | null, IssueGroup>()
   for (const option of propertyOptions(kind, team, members)) {
-    groups.set(option.value, { key: String(option.value), label: option.label, kind, value: option.value, issues: [] })
+    groups.set(option.value, { key: String(option.value), label: option.label, kind, value: option.value, stale: false, issues: [] })
   }
   for (const issue of visible) {
     const value = propertyValue(issue, kind)
     let group = groups.get(value)
     if (!group) {
-      group = { key: `unknown-${String(value)}`, label: 'Unknown', kind, value, issues: [] }
+      group = { key: `unknown-${String(value)}`, label: 'Unknown', kind, value, stale: true, issues: [] }
       groups.set(value, group)
     }
     group.issues.push(issue)

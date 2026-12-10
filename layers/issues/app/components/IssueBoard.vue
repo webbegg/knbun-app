@@ -39,7 +39,7 @@ function onDragStart(event: DragEvent, issue: Issue) {
 }
 
 function onDragOver(event: DragEvent, group: IssueGroup) {
-  if (dragged.value.length === 0) {
+  if (dragged.value.length === 0 || group.stale) {
     return
   }
   event.preventDefault()
@@ -95,6 +95,7 @@ function reset() {
         <span class="truncate font-medium text-highlighted">{{ group.label }}</span>
         <span class="text-dimmed tabular-nums">{{ group.issues.length }}</span>
         <UButton
+          v-if="!group.stale"
           icon="i-lucide-plus"
           color="neutral"
           variant="ghost"

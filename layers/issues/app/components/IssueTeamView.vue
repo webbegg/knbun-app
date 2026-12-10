@@ -61,7 +61,7 @@ function createIn(group: IssueGroup) {
 /** A board drop: set the column's property on every moved issue that doesn't have it yet. */
 function moveTo(ids: string[], group: IssueGroup) {
   const patch = dropPatch(view.value.grouping, group.value)
-  if (!patch || !group.kind) {
+  if (!patch || !group.kind || group.stale) {
     return
   }
   const kind = group.kind

@@ -41,8 +41,9 @@ export function sortGroups(groups: CommandGroup[]): CommandGroup[] {
 /**
  * Builds the defineShortcuts map from command groups. The first command that
  * claims a shortcut keeps it; later claims are reported as conflicts.
+ * While `blocked()` is true no shortcut runs, e.g. when the key belongs to an open menu.
  */
-export function collectShortcuts(groups: CommandGroup[], run: (command: Command) => void) {
+export function collectShortcuts(groups: CommandGroup[], run: (command: Command) => void, blocked: () => boolean = () => false) {
   const owners = new Map<string, Command[]>()
   for (const group of sortGroups(groups)) {
     for (const command of group.items) {
@@ -56,7 +57,11 @@ export function collectShortcuts(groups: CommandGroup[], run: (command: Command)
   const shortcuts: Record<string, () => void> = {}
   const conflicts: ShortcutConflict[] = []
   for (const [shortcut, commands] of owners) {
-    shortcuts[shortcut] = () => run(commands[0]!)
+    shortcuts[shortcut] = () => {
+      if (!blocked()) {
+        run(commands[0]!)
+      }
+    }
     if (commands.length > 1) {
       conflicts.push({ shortcut, commands: commands.map(c => c.id) })
     }

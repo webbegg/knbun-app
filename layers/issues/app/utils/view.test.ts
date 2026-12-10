@@ -52,6 +52,8 @@ describe('parseViewOptions', () => {
   it('falls back to the defaults for anything missing or malformed', () => {
     expect(parseViewOptions(undefined)).toEqual(DEFAULT_VIEW)
     expect(parseViewOptions('nonsense')).toEqual(DEFAULT_VIEW)
+    expect(parseViewOptions([])).toEqual(DEFAULT_VIEW)
+    expect(parseViewOptions([{ layout: 'board' }])).toEqual(DEFAULT_VIEW)
     expect(parseViewOptions({ layout: 'board', grouping: 'bogus' })).toEqual({ ...DEFAULT_VIEW, layout: 'board' })
   })
 
@@ -132,7 +134,11 @@ describe('buildGroups', () => {
   it('keeps issues whose value has no option (e.g. a removed member) in a trailing group', () => {
     const orphan = issue({ assigneeId: 'gone-user' })
     const groups = buildGroups([orphan], { ...DEFAULT_VIEW, grouping: 'assignee' }, team, members)
-    expect(groups.map(g => [g.label, g.issues])).toEqual([['Unknown', [orphan]]])
+    expect(groups.map(g => [g.label, g.issues, g.stale])).toEqual([['Unknown', [orphan], true]])
+  })
+
+  it('marks groups for real options as not stale, so only they accept drops and creates', () => {
+    expect(buildGroups([a, b], DEFAULT_VIEW, team, members).every(g => !g.stale)).toBe(true)
   })
 
   it('puts everything in one group with grouping "none", sorted', () => {

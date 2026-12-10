@@ -39,6 +39,7 @@ const emit = defineEmits<{
         <span class="font-medium text-highlighted">{{ group.label }}</span>
         <span class="text-dimmed tabular-nums">{{ group.issues.length }}</span>
         <UButton
+          v-if="!group.stale"
           icon="i-lucide-plus"
           color="neutral"
           variant="ghost"
