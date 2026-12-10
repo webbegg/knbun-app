@@ -3,9 +3,45 @@ import type { CommandPaletteGroup, CommandPaletteItem } from '@nuxt/ui'
 import type { Command } from '../utils/commands'
 
 // Global command palette (Ctrl/⌘ K) and the keyboard shortcuts behind every command.
+// With a `memoryKey`, reopening restores the last query (selected, so typing replaces it);
+// closing with Esc forgets it.
 const open = defineModel<boolean>('open', { default: false })
+const props = defineProps<{ memoryKey?: string }>()
 
 const groups = useCommandGroups()
+
+const memory = computed(() => createQueryMemory(import.meta.client ? localStorage : undefined, props.memoryKey))
+const searchTerm = ref('')
+// The palette empties its input on select; `typed` keeps what the user had typed.
+let typed = ''
+let selecting = false
+let escaped = false
+
+watch(searchTerm, (term) => {
+  if (!selecting) {
+    typed = term
+  }
+}, { flush: 'sync' })
+
+watch(open, (isOpen) => {
+  if (isOpen) {
+    selecting = false
+    escaped = false
+    searchTerm.value = memory.value.recall()
+  } else if (escaped) {
+    memory.value.forget()
+  } else {
+    memory.value.remember(typed)
+  }
+})
+
+const content = {
+  onEscapeKeyDown: () => { escaped = true },
+  onOpenAutoFocus: (event: Event) => {
+    const root = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+    requestAnimationFrame(() => root?.querySelector('input')?.select())
+  }
+}
 
 const paletteGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() =>
   groups.value.map(group => ({
@@ -19,6 +55,7 @@ const paletteGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() =>
       disabled: command.disabled,
       kbds: command.shortcut ? shortcutToKbds(command.shortcut) : undefined,
       onSelect: () => {
+        selecting = true
         open.value = false
         runCommand(command)
       }
@@ -44,7 +81,9 @@ defineShortcuts(bindings)
 <template>
   <UDashboardSearch
     v-model:open="open"
+    v-model:search-term="searchTerm"
     :groups="paletteGroups"
+    :content="content"
     placeholder="Type a command or search…"
     shortcut="meta_k"
     :color-mode="false"
