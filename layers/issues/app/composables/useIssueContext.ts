@@ -9,30 +9,92 @@ export interface IssueContext {
   team: ComputedRef<TeamWithStates>
   members: ComputedRef<Member[]>
   memberById: ComputedRef<Map<string, Member>>
+  /** Optimistic update. Property changes (status, priority, assignee) can be undone from a toast or ⌘/Ctrl Z. */
   update: (issues: readonly Issue[], patch: UpdateIssueInput) => void
 }
 
 const KEY: InjectionKey<IssueContext> = Symbol('issue-context')
+
+const UNDO_MS = 6_000
+
+// The most recent undoable change. Module scope: one per tab (client-only app).
+const lastUndo = shallowRef<{ run: () => void } | null>(null)
 
 /** Provides the context for a team view. `team` must be resolved before this runs. */
 export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
   const { slug, data: shell } = useCurrentWorkspace()
   const members = computed(() => shell.value?.members ?? [])
   const memberById = computed(() => new Map(members.value.map(m => [m.id, m])))
-  const { mutate } = useUpdateIssueMutation(slug)
+  const { mutate, mutateAsync } = useUpdateIssueMutation(slug)
+  const toast = useToast()
 
-  const context: IssueContext = {
-    slug,
-    team,
-    members,
-    memberById,
-    update: (issues, patch) => {
-      // Drafts (number 0) are still being created and have no identifier to patch yet.
-      for (const issue of issues.filter(i => i.number > 0)) {
-        mutate({ issue, patch })
+  function offerUndo(title: string, revert: () => void) {
+    let toastId: string | number = ''
+    const entry = {
+      run: () => {
+        lastUndo.value = null
+        toast.remove(toastId)
+        revert()
       }
     }
+    // The toast can also leave without update:open (e.g. pushed out by newer toasts), so expire on time too.
+    setTimeout(() => {
+      if (lastUndo.value === entry) {
+        lastUndo.value = null
+      }
+    }, UNDO_MS)
+    toastId = toast.add({
+      title,
+      'duration': UNDO_MS,
+      'actions': [{ label: 'Undo', color: 'neutral', variant: 'outline', onClick: entry.run }],
+      'onUpdate:open': (open: boolean) => {
+        if (!open && lastUndo.value === entry) {
+          lastUndo.value = null
+        }
+      }
+    }).id
+    lastUndo.value = entry
   }
+
+  function update(issues: readonly Issue[], patch: UpdateIssueInput) {
+    // Drafts (number 0) are still being created and have no identifier to patch yet.
+    const targets = issues.filter(i => i.number > 0)
+    if (targets.length === 0) {
+      return
+    }
+    if (!isUndoablePatch(patch)) {
+      targets.forEach(issue => mutate({ issue, patch }))
+      return
+    }
+    // Snapshot before the change: undo puts back exactly these values.
+    const reverts = targets.map(issue => ({ issue: { ...issue, ...patch } as Issue, patch: inversePatch(issue, patch) }))
+    void Promise.allSettled(targets.map(issue => mutateAsync({ issue, patch }))).then((results) => {
+      // Failed ones already rolled back (with an error toast); only offer to undo what landed.
+      const landed = reverts.filter((_, index) => results[index]!.status === 'fulfilled')
+      if (landed.length > 0) {
+        offerUndo(
+          describeUpdate(landed.map(r => r.issue), patch, team.value, members.value),
+          () => landed.forEach(revert => mutate(revert))
+        )
+      }
+    })
+  }
+
+  registerCommands('issues:undo', () => ({
+    id: 'issues:undo',
+    label: 'Edit',
+    order: 40,
+    items: [{
+      id: 'issues:undo-last',
+      label: 'Undo last change',
+      icon: 'i-lucide-undo-2',
+      shortcut: 'meta_z',
+      disabled: !lastUndo.value,
+      onSelect: () => lastUndo.value?.run()
+    }]
+  }))
+
+  const context: IssueContext = { slug, team, members, memberById, update }
   provide(KEY, context)
   return context
 }

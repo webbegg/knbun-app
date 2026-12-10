@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+import type { Issue } from '#layers/issues/shared/types'
+import type { TeamWithStates } from '#layers/workspace/shared/types'
+import { describeUpdate, inversePatch, isUndoablePatch } from './undo'
+
+const team: TeamWithStates = {
+  id: 't',
+  name: 'Eng',
+  key: 'ENG',
+  memberIds: ['ana'],
+  states: [
+    { id: 'todo', name: 'Todo', type: 'unstarted', color: '#fff', position: 0 },
+    { id: 'doing', name: 'In Progress', type: 'started', color: '#fff', position: 1 }
+  ]
+}
+const members = [{ id: 'ana', name: 'Ana' }]
+
+const issue = (n: number, patch: Partial<Issue> = {}): Issue => ({
+  id: `i${n}`,
+  teamId: 't',
+  number: n,
+  identifier: `ENG-${n}`,
+  title: `Issue ${n}`,
+  description: '',
+  stateId: 'todo',
+  priority: 0,
+  assigneeId: null,
+  parentId: null,
+  creatorId: 'ana',
+  createdAt: 0,
+  updatedAt: 0,
+  ...patch
+})
+
+describe('isUndoablePatch', () => {
+  it('offers undo for property changes only, not for text edits', () => {
+    expect(isUndoablePatch({ stateId: 'doing' })).toBe(true)
+    expect(isUndoablePatch({ priority: 2, assigneeId: null })).toBe(true)
+    expect(isUndoablePatch({ title: 'New' })).toBe(false)
+    expect(isUndoablePatch({ description: 'x' })).toBe(false)
+    expect(isUndoablePatch({ stateId: 'doing', title: 'New' })).toBe(false)
+    expect(isUndoablePatch({})).toBe(false)
+  })
+})
+
+describe('inversePatch', () => {
+  it('restores the patched fields to the values the issue had', () => {
+    expect(inversePatch(issue(1, { stateId: 'todo', priority: 3 }), { stateId: 'doing' })).toEqual({ stateId: 'todo' })
+    expect(inversePatch(issue(1, { assigneeId: null, priority: 3 }), { assigneeId: 'ana', priority: 1 })).toEqual({ assigneeId: null, priority: 3 })
+  })
+})
+
+describe('describeUpdate', () => {
+  it('names the issue and the new value', () => {
+    expect(describeUpdate([issue(1)], { stateId: 'doing' }, team, members)).toBe('ENG-1 moved to In Progress')
+    expect(describeUpdate([issue(1)], { priority: 2 }, team, members)).toBe('ENG-1 priority set to High')
+    expect(describeUpdate([issue(1)], { assigneeId: 'ana' }, team, members)).toBe('ENG-1 assigned to Ana')
+    expect(describeUpdate([issue(1)], { assigneeId: null }, team, members)).toBe('ENG-1 unassigned')
+  })
+
+  it('counts several issues instead of listing them', () => {
+    expect(describeUpdate([issue(1), issue(2), issue(3)], { stateId: 'doing' }, team, members)).toBe('3 issues moved to In Progress')
+  })
+
+  it('falls back to a generic message for unknown values or several fields', () => {
+    expect(describeUpdate([issue(1)], { stateId: 'ghost' }, team, members)).toBe('ENG-1 updated')
+    expect(describeUpdate([issue(1)], { stateId: 'doing', priority: 1 }, team, members)).toBe('ENG-1 updated')
+  })
+})

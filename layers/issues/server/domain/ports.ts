@@ -1,4 +1,5 @@
 import type { UpdateIssueInput } from '../../shared/domain'
+import type { IssueChange } from '../../shared/events'
 import type { ActivityField, IssueActivity, IssueComment } from '../../shared/types'
 
 /** An issue row without the team key; use-cases add the identifier. */
@@ -45,6 +46,11 @@ export interface IssueRepository {
   /** Applies the patch and records the changes as activity, atomically. */
   update(id: string, patch: UpdateIssueInput, activity: { actorId: string, changes: ActivityChange[] }): Promise<IssueRecord | undefined>
   listActivity(issueId: string): Promise<IssueActivity[]>
+}
+
+/** Tells subscribers of a topic (`team:<id>`) that something changed. Fire-and-forget. */
+export interface IssueEventPublisher {
+  publish(topic: string, change: IssueChange): void
 }
 
 export interface CommentRepository {

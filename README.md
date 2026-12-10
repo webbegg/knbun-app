@@ -11,7 +11,7 @@ Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-fur
 
 | Layer | Owns | Depends on |
 |---|---|---|
-| `core` | DB connection and migrations, domain error → HTTP mapping, Pinia Colada | — |
+| `core` | DB connection and migrations, domain error → HTTP mapping, Pinia Colada, event bus and server-sent event streams | — |
 | `ui` | Design tokens, theme, `focus` layout, command palette and shortcut registry | core |
 | `auth` | Accounts, password login, sessions (`nuxt-auth-utils`) | core |
 | `workspace` | Workspaces, members, teams, workflow states, the app shell | core, ui, auth |
@@ -52,6 +52,7 @@ Conventions:
 | `C` | New issue (`⌘/Ctrl Enter` creates it) |
 | `S` / `P` / `A` | Status / priority / assignee picker for the selection or focused issue; `1`–`9` pick an option |
 | `I` | Assign to me |
+| `⌘/Ctrl Z` | Undo the last status, priority or assignee change (while its toast is showing) |
 
 On the board, drag a card (or the whole selection) to another column to set its status, priority or assignee, whichever the board is grouped by. Each team's view is remembered in this browser.
 
@@ -76,3 +77,10 @@ pnpm typecheck
 ### Sessions
 
 `nuxt-auth-utils` seals sessions with `NUXT_SESSION_PASSWORD`, which must be at least 32 characters. Dev writes one into `.env`; set it explicitly in production.
+
+### Live updates
+
+Each open tab keeps one server-sent event stream (`/api/workspaces/:slug/events`). Two things follow:
+
+- Serve over HTTP/2 in production. Over HTTP/1.1 (like `pnpm dev`) browsers allow about 6 connections per host across all tabs, so with 6+ tabs open on a workspace, API requests stall.
+- Events go through an in-process bus, so run a single server instance. Several instances would need a shared broker (Redis, Postgres `LISTEN`) behind the same `EventBus` interface.

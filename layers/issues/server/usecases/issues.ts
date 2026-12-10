@@ -6,12 +6,21 @@ import type { CreateIssueInput, UpdateIssueInput } from '../../shared/domain'
 import { buildTimeline, commentInputSchema, createsParentCycle, issueChanges } from '../../shared/detail'
 import type { CommentInput } from '../../shared/detail'
 import type { Issue, IssueComment, TimelineEntry } from '../../shared/types'
-import type { CommentRepository, IssueRecord, IssueRepository } from '../domain/ports'
+import type { CommentRepository, IssueEventPublisher, IssueRecord, IssueRepository } from '../domain/ports'
+import type { IssueChange } from '../../shared/events'
 
 export interface IssueDeps {
   workspaces: WorkspaceRepository
   issues: IssueRepository
   comments: CommentRepository
+  events: IssueEventPublisher
+}
+
+/** Changes are published per team: only that team's members can see its issues. */
+const teamTopic = (teamId: string) => `team:${teamId}`
+
+function publish(deps: IssueDeps, team: TeamWithStates, scope: IssueChange['scope'], number: number) {
+  deps.events.publish(teamTopic(team.id), { scope, teamKey: team.key, identifier: issueIdentifier(team.key, number) })
 }
 
 /**
@@ -100,6 +109,7 @@ export async function createIssue(deps: IssueDeps, userId: string, slug: string,
     parentId: data.parentId ?? null,
     creatorId: userId
   })
+  publish(deps, team, 'issue', record.number)
   return toIssue(team, record)
 }
 
@@ -118,6 +128,7 @@ export async function updateIssue(deps: IssueDeps, userId: string, slug: string,
   if (!updated) {
     throw notFound('Issue not found')
   }
+  publish(deps, team, 'issue', updated.number)
   return toIssue(team, updated)
 }
 
@@ -131,14 +142,16 @@ export async function getIssueTimeline(deps: IssueDeps, userId: string, slug: st
 }
 
 export async function addComment(deps: IssueDeps, userId: string, slug: string, identifier: string, input: CommentInput): Promise<IssueComment> {
-  const { record } = await requireIssue(deps, userId, slug, identifier)
+  const { team, record } = await requireIssue(deps, userId, slug, identifier)
   const { body } = commentInputSchema.parse(input)
-  return deps.comments.create({ id: crypto.randomUUID(), issueId: record.id, authorId: userId, body })
+  const comment = await deps.comments.create({ id: crypto.randomUUID(), issueId: record.id, authorId: userId, body })
+  publish(deps, team, 'timeline', record.number)
+  return comment
 }
 
 /** The comment, if it is on this issue and written by the user. */
 async function requireOwnComment(deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string) {
-  const { record } = await requireIssue(deps, userId, slug, identifier)
+  const { team, record } = await requireIssue(deps, userId, slug, identifier)
   const comment = await deps.comments.find(record.id, commentId)
   if (!comment) {
     throw notFound('Comment not found')
@@ -146,20 +159,32 @@ async function requireOwnComment(deps: IssueDeps, userId: string, slug: string, 
   if (comment.authorId !== userId) {
     throw forbidden('Only the author can change this comment')
   }
-  return comment
+  return { team, record, comment }
 }
 
 export async function updateComment(deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string, input: CommentInput): Promise<IssueComment> {
-  const comment = await requireOwnComment(deps, userId, slug, identifier, commentId)
+  const { team, record, comment } = await requireOwnComment(deps, userId, slug, identifier, commentId)
   const { body } = commentInputSchema.parse(input)
   const updated = await deps.comments.update(comment.id, body)
   if (!updated) {
     throw notFound('Comment not found')
   }
+  publish(deps, team, 'timeline', record.number)
   return updated
 }
 
 export async function deleteComment(deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string): Promise<void> {
-  const comment = await requireOwnComment(deps, userId, slug, identifier, commentId)
+  const { team, record, comment } = await requireOwnComment(deps, userId, slug, identifier, commentId)
   await deps.comments.delete(comment.id)
+  publish(deps, team, 'timeline', record.number)
+}
+
+/** The topics a member may follow in a workspace: one per team they belong to. Non-members get not_found. */
+export async function listEventTopics({ workspaces }: IssueDeps, userId: string, slug: string): Promise<string[]> {
+  const membership = await workspaces.findMembership(slug, userId)
+  if (!membership) {
+    throw notFound('Workspace not found')
+  }
+  const teams = await workspaces.listTeamsWithStates(membership.workspace.id, userId)
+  return teams.map(team => teamTopic(team.id))
 }
