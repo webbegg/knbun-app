@@ -14,6 +14,10 @@ const jsonRpcError = (status: number, message: string, headers: Record<string, s
  * session state to share between instances.
  */
 export default defineEventHandler(async (event) => {
+  // Stateless: no server-initiated stream (GET) and no session to end (DELETE).
+  if (event.method !== 'POST') {
+    return jsonRpcError(405, 'Method not allowed', { allow: 'POST' })
+  }
   await ensureDbReady()
 
   let userId: string
@@ -23,7 +27,8 @@ export default defineEventHandler(async (event) => {
     if (error instanceof DomainError) {
       return jsonRpcError(401, error.message, { 'www-authenticate': 'Bearer realm="knbun"' })
     }
-    throw error
+    console.error('[mcp] authentication failed', error)
+    return jsonRpcError(500, 'Internal error')
   }
 
   const server = createKnbunMcpServer({ userId, issues: useIssueDeps(event) })

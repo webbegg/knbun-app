@@ -96,7 +96,7 @@ describe('agents', () => {
   })
 
   it('rejects empty or overlong names', async () => {
-    for (const name of ['', '   ', 'x'.repeat(49)]) {
+    for (const name of ['', '   ', 'x'.repeat(49), 'me', 'None', 'unassigned']) {
       await expect(createAgent(deps, 'ana', 'acme', { name })).rejects.toThrow()
     }
   })

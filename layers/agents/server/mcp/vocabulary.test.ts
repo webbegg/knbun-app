@@ -61,6 +61,16 @@ describe('MCP vocabulary', () => {
     expect(() => vocab.assignee(ar, 'Outsider')).toThrow(/Claude, Ana Lopez, Ann/)
   })
 
+  it('refuses to guess between two members with the same name', () => {
+    const twins = createVocabulary({
+      ...shell,
+      teams: [{ ...ar, memberIds: ['bot', 'ana', 'ana2'] }],
+      members: [...shell.members, { id: 'ana2', name: 'Ana Lopez', kind: 'agent' }]
+    }, 'bot')
+
+    expect(() => twins.assignee(twins.team('AR'), 'Ana Lopez')).toThrow(/2 members of AR are called "Ana Lopez"/)
+  })
+
   it('describes an issue with names instead of ids', () => {
     const issue: Issue = {
       id: 'i1', teamId: 't-ar', number: 2, identifier: 'AR-2', title: 'Fix', description: 'Body', stateId: 's-doing',

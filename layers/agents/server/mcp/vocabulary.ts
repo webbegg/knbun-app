@@ -2,6 +2,7 @@ import { invalid } from '#layers/core/shared/errors'
 import { PRIORITIES } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
+import { NOBODY_WORDS, SELF_WORD } from '../../shared/agents'
 
 /** An issue as an agent reads it: names, not ids. */
 export interface IssueSummary {
@@ -15,7 +16,6 @@ export interface IssueSummary {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 const list = (values: readonly string[]) => values.join(', ')
-const NOBODY = ['none', 'nobody', 'unassigned', 'no assignee']
 
 /**
  * Translates between what agents say (team keys, status and member names,
@@ -64,18 +64,22 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
 
     /** "me", nobody (null, "none", "unassigned"), or a team member's name. */
     assignee(team: TeamWithStates, value: string | null): string | null {
-      if (value === null || NOBODY.some(word => same(word, value))) {
+      if (value === null || NOBODY_WORDS.some(word => same(word, value))) {
         return null
       }
-      if (same(value, 'me')) {
+      if (same(value, SELF_WORD)) {
         return selfId
       }
       const candidates = teamMembers(team)
-      const member = candidates.find(m => same(m.name, value))
-      if (!member) {
+      const matches = candidates.filter(m => same(m.name, value))
+      if (matches.length > 1) {
+        // Names aren't unique; guessing would assign work to the wrong one.
+        throw invalid(`${matches.length} members of ${team.key} are called "${value}", so the name can't pick one`)
+      }
+      if (!matches[0]) {
         throw invalid(`No member of ${team.key} is called "${value}". Members: ${list(candidates.map(m => m.name))}, or "me"`)
       }
-      return member.id
+      return matches[0].id
     },
 
     /** `identifiers` maps issue ids to identifiers, to name the parent. */
