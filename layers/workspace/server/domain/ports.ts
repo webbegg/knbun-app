@@ -1,0 +1,18 @@
+import type { MemberRole, WorkflowStateTemplate } from '../../shared/domain'
+import type { Team, TeamWithStates, Workspace } from '../../shared/types'
+
+export interface NewWorkspace {
+  workspace: Workspace
+  ownerId: string
+  team: Team
+  states: readonly WorkflowStateTemplate[]
+}
+
+export interface WorkspaceRepository {
+  /** Atomically creates the workspace, owner membership, first team and its states. Returns false if the slug is taken. */
+  createWithDefaults(input: NewWorkspace): Promise<boolean>
+  listForUser(userId: string): Promise<Workspace[]>
+  /** Resolves the workspace only if the user is a member of it. */
+  findMembership(slug: string, userId: string): Promise<{ workspace: Workspace, role: MemberRole } | undefined>
+  listTeamsWithStates(workspaceId: string, userId: string): Promise<TeamWithStates[]>
+}

@@ -1,0 +1,51 @@
+import { sql } from 'drizzle-orm'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+// Relative import on purpose: drizzle-kit loads schema files without Nuxt aliases.
+import { users } from '../../../auth/server/db/schema'
+
+const createdAt = () => integer('created_at', { mode: 'timestamp_ms' }).notNull().default(sql`(unixepoch() * 1000)`)
+
+export const workspaces = sqliteTable('workspaces', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  createdAt: createdAt()
+})
+
+export const workspaceMembers = sqliteTable('workspace_members', {
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull(),
+  createdAt: createdAt()
+}, t => [
+  primaryKey({ columns: [t.workspaceId, t.userId] }),
+  index('workspace_members_user_idx').on(t.userId)
+])
+
+export const teams = sqliteTable('teams', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  key: text('key').notNull(),
+  createdAt: createdAt()
+}, t => [
+  uniqueIndex('teams_workspace_key_idx').on(t.workspaceId, t.key)
+])
+
+export const teamMembers = sqliteTable('team_members', {
+  teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' })
+}, t => [
+  primaryKey({ columns: [t.teamId, t.userId] })
+])
+
+export const workflowStates = sqliteTable('workflow_states', {
+  id: text('id').primaryKey(),
+  teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  type: text('type', { enum: ['backlog', 'unstarted', 'started', 'completed', 'canceled'] }).notNull(),
+  color: text('color').notNull(),
+  position: integer('position').notNull()
+}, t => [
+  index('workflow_states_team_idx').on(t.teamId)
+])

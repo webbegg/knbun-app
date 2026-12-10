@@ -1,64 +1,54 @@
-# Nuxt Starter Template
+# knbun
 
-[![Nuxt UI](https://img.shields.io/badge/Made%20with-Nuxt%20UI-00DC82?logo=nuxt&labelColor=020420)](https://ui.nuxt.com)
+A fast, keyboard-first issue tracker. Its UX takes cues from the best modern trackers: dense, calm, command-driven.
+Built with Nuxt 4 (client-only SPA plus a Nitro API), Nuxt UI v4, Drizzle and libsql.
 
-Use this template to get started with [Nuxt UI](https://ui.nuxt.com) quickly.
+Design study and architecture: [`docs/research/linear-ux-architecture.md`](docs/research/linear-ux-architecture.md).
 
-- [Live demo](https://starter-template.nuxt.dev/)
-- [Documentation](https://ui.nuxt.com/docs/getting-started/installation/nuxt)
+## Architecture
 
-<a href="https://starter-template.nuxt.dev/" target="_blank">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://ui.nuxt.com/assets/templates/nuxt/starter-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="https://ui.nuxt.com/assets/templates/nuxt/starter-light.png">
-    <img alt="Nuxt Starter Template" src="https://ui.nuxt.com/assets/templates/nuxt/starter-light.png" width="830" height="466">
-  </picture>
-</a>
+Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-further/layers) in `layers/`, auto-registered:
 
-> The starter template for Vue is on https://github.com/nuxt-ui-templates/starter-vue.
+| Layer | Owns | Depends on |
+|---|---|---|
+| `core` | DB connection and migrations, domain error → HTTP mapping, Pinia Colada | — |
+| `ui` | Design tokens, theme, `focus` layout, command palette and shortcut registry | core |
+| `auth` | Accounts, password login, sessions (`nuxt-auth-utils`) | core |
+| `workspace` | Workspaces, members, teams, workflow states, the app shell | core, ui, auth |
 
-## Quick Start
+Inside a domain layer:
 
-```bash [Terminal]
-npm create nuxt@latest -- -t ui
+```
+shared/                 domain rules and schemas (pure TS, used by client and server)
+server/db/schema.ts     the layer's tables
+server/domain/ports.ts  repository interfaces
+server/infrastructure/  Drizzle implementations
+server/usecases/        application logic (framework-free, unit-tested)
+server/api/             thin HTTP handlers: validate → use-case → response
+app/                    pages, components, queries, command contributions
 ```
 
-## Deploy your own
+Conventions:
+- Import across layers with `#layers/<name>/...`, never with `~/`, which resolves to the root project.
+- Use-cases throw `DomainError`s from `#layers/core/shared/errors`. API handlers wrap themselves in `defineApiHandler`, which maps those errors to HTTP status codes.
+- Features add to the palette and keyboard with `registerCommands()`. They never import each other's UI.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-name=starter&repository-url=https%3A%2F%2Fgithub.com%2Fnuxt-ui-templates%2Fstarter&demo-image=https%3A%2F%2Fui.nuxt.com%2Fassets%2Ftemplates%2Fnuxt%2Fstarter-dark.png&demo-url=https%3A%2F%2Fstarter-template.nuxt.dev%2F&demo-title=Nuxt%20Starter%20Template&demo-description=A%20minimal%20template%20to%20get%20started%20with%20Nuxt%20UI.)
-
-## Setup
-
-Make sure to install the dependencies:
+## Development
 
 ```bash
 pnpm install
+pnpm dev          # http://localhost:3000, migrations apply on first request
+pnpm test         # domain + use-case tests (in-memory libsql)
+pnpm lint
+pnpm typecheck
 ```
 
-## Development Server
+### Database
 
-Start the development server on `http://localhost:3000`:
+- Local default: `file:.data/knbun.db`. Override with `NUXT_DB_URL` (and `NUXT_DB_AUTH_TOKEN` for Turso).
+- After changing any `layers/*/server/db/schema.ts`, run `pnpm db:generate --name <change>`. That writes SQL to `layers/core/server/db/migrations`; commit it.
+- The migrations folder is baked into the build as an absolute source path. When deploying elsewhere, set `NUXT_DB_MIGRATIONS_DIR` to the shipped folder.
 
-```bash
-pnpm dev
-```
+### Sessions
 
-## Production
-
-Build the application for production:
-
-```bash
-pnpm build
-```
-
-Locally preview production build:
-
-```bash
-pnpm preview
-```
-
-Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
-
-## Renovate integration
-
-Install [Renovate GitHub app](https://github.com/apps/renovate/installations/select_target) on your repository and you are good to go.
+`nuxt-auth-utils` seals sessions with `NUXT_SESSION_PASSWORD`, which must be at least 32 characters. Dev writes one into `.env`; set it explicitly in production.

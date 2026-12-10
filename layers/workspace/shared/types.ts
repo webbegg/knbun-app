@@ -1,0 +1,32 @@
+import type { MemberRole, WorkflowStateType } from './domain'
+
+export interface Workspace {
+  id: string
+  name: string
+  slug: string
+}
+
+export interface WorkflowState {
+  id: string
+  name: string
+  type: WorkflowStateType
+  color: string
+  position: number
+}
+
+export interface Team {
+  id: string
+  name: string
+  key: string
+}
+
+export interface TeamWithStates extends Team {
+  states: WorkflowState[]
+}
+
+/** Everything the app shell needs to render a workspace for the signed-in user. */
+export interface WorkspaceShell {
+  workspace: Workspace
+  role: MemberRole
+  teams: TeamWithStates[]
+}

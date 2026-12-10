@@ -1,0 +1,21 @@
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vitest/config'
+
+const layer = (name: string) => fileURLToPath(new URL(`./layers/${name}`, import.meta.url))
+
+// Domain and application code is framework-free, so it runs in plain Node.
+// Mirror the `#layers/<name>` aliases Nuxt generates for local layers.
+export default defineConfig({
+  resolve: {
+    alias: {
+      '#layers/core': layer('core'),
+      '#layers/ui': layer('ui'),
+      '#layers/auth': layer('auth'),
+      '#layers/workspace': layer('workspace')
+    }
+  },
+  test: {
+    environment: 'node',
+    include: ['layers/**/*.test.ts']
+  }
+})
