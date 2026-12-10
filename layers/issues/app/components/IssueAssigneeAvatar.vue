@@ -6,7 +6,14 @@ defineProps<{ member?: Member | null }>()
 
 <template>
   <UAvatar
-    v-if="member"
+    v-if="member?.kind === 'agent'"
+    :alt="member.name"
+    icon="i-lucide-bot"
+    size="2xs"
+    class="shrink-0"
+  />
+  <UAvatar
+    v-else-if="member"
     :alt="member.name"
     size="2xs"
     class="shrink-0"

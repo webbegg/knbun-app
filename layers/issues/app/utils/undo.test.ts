@@ -13,7 +13,7 @@ const team: TeamWithStates = {
     { id: 'doing', name: 'In Progress', type: 'started', color: '#fff', position: 1 }
   ]
 }
-const members = [{ id: 'ana', name: 'Ana' }]
+const members = [{ id: 'ana', name: 'Ana', kind: 'human' as const }]
 
 const issue = (n: number, patch: Partial<Issue> = {}): Issue => ({
   id: `i${n}`,

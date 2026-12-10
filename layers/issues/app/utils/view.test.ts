@@ -25,7 +25,7 @@ const team: TeamWithStates = {
     { id: 'gone', name: 'Canceled', type: 'canceled', color: '#fff', position: 3 }
   ]
 }
-const members = [{ id: 'ana', name: 'Ana' }, { id: 'bob', name: 'Bob' }]
+const members = [{ id: 'ana', name: 'Ana', kind: 'human' as const }, { id: 'bob', name: 'Bob', kind: 'human' as const }]
 
 let seq = 0
 function issue(patch: Partial<Issue> = {}): Issue {

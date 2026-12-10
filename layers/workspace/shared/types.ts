@@ -28,6 +28,8 @@ export interface TeamWithStates extends Team {
 export interface Member {
   id: string
   name: string
+  /** Agents work through API tokens (see the agents layer). */
+  kind: 'human' | 'agent'
 }
 
 /** Everything the app shell needs to render a workspace for the signed-in user. */

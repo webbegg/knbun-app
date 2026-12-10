@@ -1,0 +1,52 @@
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import type { Db } from '#layers/core/server/db/client'
+import { apiTokens, users } from '#layers/auth/server/db/schema'
+import { teamMembers, teams, workspaceMembers } from '#layers/workspace/server/db/schema'
+import type { AgentRepository } from '../domain/ports'
+
+export function createAgentRepository(db: Db): AgentRepository {
+  const teamIdsOf = (workspaceId: string) =>
+    db.select({ id: teams.id }).from(teams).where(eq(teams.workspaceId, workspaceId))
+
+  return {
+    async create(workspaceId, { id, name, createdAt }) {
+      const teamRows = await teamIdsOf(workspaceId)
+      // batch() runs as one implicit transaction: all rows land or none do.
+      await db.batch([
+        // The address is never used to log in (login refuses agents); it only fills the unique column.
+        db.insert(users).values({ id, name, email: `${id}@agents.knbun.invalid`, passwordHash: '', kind: 'agent', createdAt: new Date(createdAt) }),
+        db.insert(workspaceMembers).values({ workspaceId, userId: id, role: 'member' }),
+        ...teamRows.map(team => db.insert(teamMembers).values({ teamId: team.id, userId: id }))
+      ])
+    },
+
+    async listInWorkspace(workspaceId) {
+      const rows = await db
+        .select({ id: users.id, name: users.name, createdAt: users.createdAt })
+        .from(users)
+        .innerJoin(workspaceMembers, eq(workspaceMembers.userId, users.id))
+        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.kind, 'agent')))
+        .orderBy(asc(users.createdAt))
+      return rows.map(row => ({ ...row, createdAt: row.createdAt.getTime() }))
+    },
+
+    async isInWorkspace(workspaceId, agentId) {
+      const [row] = await db
+        .select({ id: users.id })
+        .from(users)
+        .innerJoin(workspaceMembers, eq(workspaceMembers.userId, users.id))
+        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(users.id, agentId), eq(users.kind, 'agent')))
+        .limit(1)
+      return row !== undefined
+    },
+
+    async remove(workspaceId, agentId, at) {
+      await db.batch([
+        db.delete(teamMembers).where(and(eq(teamMembers.userId, agentId), inArray(teamMembers.teamId, teamIdsOf(workspaceId)))),
+        db.delete(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, agentId))),
+        // An agent belongs to exactly one workspace, so all of its tokens go.
+        db.update(apiTokens).set({ revokedAt: new Date(at) }).where(and(eq(apiTokens.userId, agentId), isNull(apiTokens.revokedAt)))
+      ])
+    }
+  }
+}

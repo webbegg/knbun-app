@@ -31,7 +31,7 @@ describe('workspace use-cases', () => {
     expect(shell.role).toBe('owner')
     expect(shell.teams).toHaveLength(1)
     expect(shell.teams[0]).toMatchObject({ name: 'Acme Rocket', key: 'AR', memberIds: [ana] })
-    expect(shell.members).toEqual([{ id: ana, name: 'ana@example.com' }])
+    expect(shell.members).toEqual([{ id: ana, name: 'ana@example.com', kind: 'human' }])
   })
 
   it('seeds the default workflow states in board order', async () => {
