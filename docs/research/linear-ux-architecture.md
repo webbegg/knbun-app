@@ -133,7 +133,14 @@ The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). 
 - Use-cases reuse the workspace repository port to resolve the team. Non-members get `not_found`. Statuses and assignees must belong to the issue's team.
 - Property updates are optimistic: the change is applied to every cached copy (team lists and detail) before the request, and only the patched fields roll back on error.
 - Shared issue UI state goes through `provideIssueContext` (team, members, `update`). `useIssueActions` contributes C/S/P/A/I to the registry, so the palette and keyboard stay in sync.
-- Board, display options, saved views, sub-issues, comments and the editor are still to come (slices 4–5).
+- Board, display options and saved views are still to come (slice 5).
+
+### As built (slice 4)
+- The issue page has an inline title, a self-saving markdown description (`UEditor`, saved one second after typing stops and on blur), sub-issues with a done/total count, and an activity timeline with comments.
+- Sub-issues are a same-team `parent_id`; the use-case rejects cycles. The page derives children and parent from the cached team list, so list edits and page edits stay in step.
+- Activity rows are written in the same `db.batch` as the update. Title, status, priority, assignee and parent are tracked; description edits are not. Creation comes from the issue row, not an activity row.
+- Comments are markdown, posted optimistically, and editable or deletable only by their author (403 otherwise). TipTap renders through its schema: raw HTML is dropped and `javascript:` links lose their href (checked in the browser).
+- Not yet: @-mentions, image uploads, reactions, setting the parent of an existing issue from the UI (the API supports it), and realtime updates (slice 6).
 
 ## 6. Proposed delivery slices
 

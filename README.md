@@ -15,7 +15,7 @@ Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-fur
 | `ui` | Design tokens, theme, `focus` layout, command palette and shortcut registry | core |
 | `auth` | Accounts, password login, sessions (`nuxt-auth-utils`) | core |
 | `workspace` | Workspaces, members, teams, workflow states, the app shell | core, ui, auth |
-| `issues` | Issues (`ENG-42` numbering), property pickers, the grouped team list, the issue page | core, ui, auth, workspace |
+| `issues` | Issues (`ENG-42` numbering), property pickers, the grouped team list, the issue page with sub-issues, comments and activity | core, ui, auth, workspace |
 
 Inside a domain layer:
 
@@ -47,6 +47,8 @@ Conventions:
 | `C` | New issue (`⌘/Ctrl Enter` creates it) |
 | `S` / `P` / `A` | Status / priority / assignee picker for the selection or focused issue; `1`–`9` pick an option |
 | `I` | Assign to me |
+
+On an issue page, the same `S`/`P`/`A`/`I`/`C` keys act on the open issue, `Esc` leaves an editor and then returns to the list, and `⌘/Ctrl Enter` posts a comment.
 
 ## Development
 
