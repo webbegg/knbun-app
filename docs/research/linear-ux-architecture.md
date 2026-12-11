@@ -173,6 +173,13 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
 - **The link is the secret:** the preview is `no-store`, and `/invite/**` is served with `Referrer-Policy: no-referrer`. Login and signup links keep `?redirect`, so a new person can sign up and land back on the invite.
 - Known limits: signup doesn't verify email ownership, so a leaked link can be used by whoever registers the invited address first (AR-14). Joining adds you to every team until teams can be chosen (AR-12). The members list, roles and removal come next (AR-11).
 
+### As built (slice 9b: members, roles and removal)
+- **Settings → Members** lists everyone (people with their email, agents) to any member. Owners manage everyone; admins manage admins and members but never owners and can't make owners; members can only leave. Agents keep the member role and are removed on the agents page. The rules are pure functions in `members/shared/members.ts`, used by both the API and the UI.
+- **A workspace always has an owner.** The "another owner exists" check sits inside the same UPDATE/DELETE statement, so two owners stepping down at once can't both succeed.
+- **Removal is one batch:** the guarded membership DELETE, then (only if they're really out) their team memberships, an `assignee` activity row per assigned issue (by whoever removed them), and the unassignment.
+- **Access ends live.** `core` has `membershipTopic(workspace, user)`; every SSE stream also listens on its owner's topic and closes when it fires. Removing someone (or leaving) publishes it, so a removed person stops getting events at once, and reconnecting gets 404.
+- Known limits: other open boards learn about the unassignments only when they next refetch, because removal publishes no team events. Removing an agent still leaves its issues assigned.
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
