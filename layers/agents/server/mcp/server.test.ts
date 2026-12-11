@@ -180,10 +180,11 @@ describe('knbun MCP server', () => {
 
     const titles = async (args: Record<string, unknown>) => (await call('list_issues', args)).json().issues.map((i: { title: string }) => i.title)
 
-    expect(await titles({})).toEqual(['Mine', 'Ana'])
+    // Sorted: creation times have second precision, so the order within a priority depends on the clock.
+    expect((await titles({})).sort()).toEqual(['Ana', 'Mine'])
     expect(await titles({ assignee: 'me' })).toEqual(['Mine'])
     expect(await titles({ status: ['Done'] })).toEqual(['Shipped'])
-    expect(await titles({ include_closed: true, assignee: 'me' })).toEqual(['Mine', 'Shipped'])
+    expect((await titles({ include_closed: true, assignee: 'me' })).sort()).toEqual(['Mine', 'Shipped'])
   })
 
   it('next_task resumes started work first, then the most urgent assigned issue', async () => {
