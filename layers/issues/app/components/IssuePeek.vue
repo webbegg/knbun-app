@@ -44,6 +44,12 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
         with-label
         @select="set('assignee', $event)"
       />
+      <IssuePropertyChip
+        kind="project"
+        :value="issue.projectId"
+        with-label
+        @select="set('project', $event)"
+      />
     </div>
     <p
       class="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap px-4 py-4 text-small"

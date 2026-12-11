@@ -1,7 +1,8 @@
 import type { ComputedRef, InjectionKey } from 'vue'
 import type { UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
-import type { Label, Member, TeamWithStates } from '#layers/workspace/shared/types'
+import type { Label, Member, Project, TeamWithStates } from '#layers/workspace/shared/types'
+import type { IssueOptionKind, PropertyOption } from '../utils/properties'
 
 /** One patch for every issue, or one per issue (null: leave that issue alone). */
 export type IssuePatch = UpdateIssueInput | ((issue: Issue) => UpdateIssueInput | null)
@@ -15,8 +16,13 @@ export interface IssueContext {
   /** The workspace's labels, by name. */
   labels: ComputedRef<Label[]>
   labelById: ComputedRef<Map<string, Label>>
+  /** The workspace's projects, by name. */
+  projects: ComputedRef<Project[]>
+  projectById: ComputedRef<Map<string, Project>>
+  /** The options a property can take for this team, e.g. for a picker or filter. */
+  optionsFor: (kind: IssueOptionKind) => PropertyOption[]
   /**
-   * Optimistic update. Property changes (status, priority, assignee, labels) can be undone
+   * Optimistic update. Property changes (status, priority, assignee, labels, project) can be undone
    * from a toast or ⌘/Ctrl Z; `title` overrides the toast's wording.
    */
   update: (issues: readonly Issue[], patch: IssuePatch, options?: { title?: string }) => void
@@ -39,6 +45,9 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
   const memberById = computed(() => new Map(members.value.map(m => [m.id, m])))
   const labels = computed(() => shell.value?.labels ?? [])
   const labelById = computed(() => new Map(labels.value.map(l => [l.id, l])))
+  const projects = computed(() => shell.value?.projects ?? [])
+  const projectById = computed(() => new Map(projects.value.map(p => [p.id, p])))
+  const optionsFor = (kind: IssueOptionKind) => propertyOptions(kind, team.value, members.value, labels.value, projects.value)
   const { mutate, mutateAsync } = useUpdateIssueMutation(slug)
   const trash = useTrashMutations(slug)
   const toast = useToast()
@@ -92,7 +101,7 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
       const landed = reverts.filter((_, index) => results[index]!.status === 'fulfilled')
       if (landed.length > 0) {
         offerUndo(
-          options.title ?? describeUpdate(landed.map(r => r.issue), changes[0]!.patch, team.value, members.value),
+          options.title ?? describeUpdate(landed.map(r => r.issue), changes[0]!.patch, team.value, members.value, projects.value),
           () => landed.forEach(revert => mutate(revert))
         )
       }
@@ -129,7 +138,7 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
     }]
   }))
 
-  const context: IssueContext = { slug, team, members, memberById, labels, labelById, update, remove, restore: trash.restore }
+  const context: IssueContext = { slug, team, members, memberById, labels, labelById, projects, projectById, optionsFor, update, remove, restore: trash.restore }
   provide(KEY, context)
   return context
 }

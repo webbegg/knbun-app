@@ -10,11 +10,11 @@ import type { IssueGroup } from '../utils/view'
 const props = defineProps<{ team: TeamWithStates }>()
 
 const context = provideIssueContext(computed(() => props.team))
-const { slug, members, labels } = context
+const { slug, members, labels, projects } = context
 const { data: issues, error, isPending } = useTeamIssuesQuery(slug, () => props.team.key)
 const view = useViewOptions(slug, () => props.team.key)
 
-const groups = computed(() => buildGroups(issues.value ?? [], view.value, props.team, members.value, labels.value))
+const groups = computed(() => buildGroups(issues.value ?? [], view.value, props.team, members.value, labels.value, projects.value))
 const isBoard = computed(() => view.value.layout === 'board')
 // Grouped by label, an issue with several labels shows in several groups: list it once.
 const visibleIssues = computed(() => [...new Map(groups.value.flatMap(g => g.issues).map(i => [i.id, i])).values()])
@@ -307,7 +307,7 @@ defineShortcuts(computed(() => overlayOpen.value
         >
           <span class="pe-2 text-small text-highlighted">{{ selectedCount }} selected</span>
           <UButton
-            v-for="kind in (['state', 'priority', 'assignee'] as const)"
+            v-for="kind in (['state', 'priority', 'assignee', 'project'] as const)"
             :key="kind"
             color="neutral"
             variant="ghost"
@@ -316,7 +316,11 @@ defineShortcuts(computed(() => overlayOpen.value
             @click="openPicker(kind)"
           >
             <template #trailing>
-              <UKbd :value="PROPERTY_META[kind].shortcut" />
+              <UKbd
+                v-for="key in shortcutToKbds(PROPERTY_META[kind].shortcut)"
+                :key="key"
+                :value="key"
+              />
             </template>
           </UButton>
           <UButton

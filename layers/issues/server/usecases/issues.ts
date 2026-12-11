@@ -105,6 +105,18 @@ async function workspaceLabels({ workspaces }: IssueDeps, userId: string, slug: 
   return labelIds.filter(id => known.has(id))
 }
 
+/** A project must be the workspace's own. */
+async function assertWorkspaceProject({ workspaces }: IssueDeps, userId: string, slug: string, projectId: string | null | undefined) {
+  if (!projectId) {
+    return
+  }
+  const membership = await workspaces.findMembership(slug, userId)
+  const projects = membership ? await workspaces.listProjects(membership.workspace.id) : []
+  if (!projects.some(project => project.id === projectId)) {
+    throw invalid('That project does not exist in this workspace')
+  }
+}
+
 const toIssue = (team: TeamWithStates, record: IssueRecord): Issue => ({
   ...record,
   identifier: issueIdentifier(team.key, record.number)
@@ -123,6 +135,7 @@ export async function createIssue(deps: IssueDeps, userId: string, slug: string,
   const id = crypto.randomUUID()
   await assertValidParent(deps, team, id, data.parentId)
   const labelIds = await workspaceLabels(deps, userId, slug, data.labelIds)
+  await assertWorkspaceProject(deps, userId, slug, data.projectId)
 
   const defaultState = team.states[0]
   if (!defaultState) {
@@ -138,6 +151,7 @@ export async function createIssue(deps: IssueDeps, userId: string, slug: string,
     assigneeId: data.assigneeId ?? null,
     parentId: data.parentId ?? null,
     labelIds: labelIds ?? [],
+    projectId: data.projectId ?? null,
     creatorId: userId
   })
   publish(deps, team, 'issue', record.number)
@@ -154,6 +168,7 @@ export async function updateIssue(deps: IssueDeps, userId: string, slug: string,
   const parsed = updateIssueSchema.parse(input)
   assertBelongsToTeam(team, parsed)
   await assertValidParent(deps, team, record.id, parsed.parentId)
+  await assertWorkspaceProject(deps, userId, slug, parsed.projectId)
   // Activity is worked out from what will really be set.
   const patch = { ...parsed, labelIds: await workspaceLabels(deps, userId, slug, parsed.labelIds) }
 
@@ -236,6 +251,24 @@ export async function restoreIssue(deps: IssueDeps, userId: string, slug: string
     publish(deps, team, 'issue', restored.number)
   }
   return toIssue(team, restored ?? record)
+}
+
+/** A project's issues, outside the trash, from every team the user is in. */
+export async function listProjectIssues(deps: IssueDeps, userId: string, slug: string, projectId: string): Promise<Issue[]> {
+  const membership = await deps.workspaces.findMembership(slug, userId)
+  if (!membership) {
+    throw notFound('Workspace not found')
+  }
+  const [projects, teams] = await Promise.all([
+    deps.workspaces.listProjects(membership.workspace.id),
+    deps.workspaces.listTeamsWithStates(membership.workspace.id, userId)
+  ])
+  if (!projects.some(project => project.id === projectId)) {
+    throw notFound('Project not found')
+  }
+  const teamById = new Map(teams.map(team => [team.id, team]))
+  const records = await deps.issues.listByProject(projectId, teams.map(team => team.id))
+  return records.map(record => toIssue(teamById.get(record.teamId)!, record))
 }
 
 /** The trash of every team the user is in, most recently deleted first. */

@@ -1,5 +1,5 @@
 import type { MemberRole, WorkflowStateTemplate } from '../../shared/domain'
-import type { Label, Member, Team, TeamWithStates, Workspace } from '../../shared/types'
+import type { Label, Member, Project, Team, TeamWithStates, Workspace } from '../../shared/types'
 
 export interface NewWorkspace {
   workspace: Workspace
@@ -19,4 +19,6 @@ export interface WorkspaceRepository {
   listMembers(workspaceId: string): Promise<Member[]>
   /** By name. */
   listLabels(workspaceId: string): Promise<Label[]>
+  /** By name. */
+  listProjects(workspaceId: string): Promise<Project[]>
 }

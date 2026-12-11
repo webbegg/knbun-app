@@ -1,10 +1,10 @@
 import { PRIORITIES } from '#layers/issues/shared/domain'
 import type { UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
-import type { Label, Member, TeamWithStates } from '#layers/workspace/shared/types'
+import type { Label, Member, Project, TeamWithStates } from '#layers/workspace/shared/types'
 
 /** The properties that share one picker, one shortcut and one inline chip each. */
-export type IssuePropertyKind = 'state' | 'priority' | 'assignee'
+export type IssuePropertyKind = 'state' | 'priority' | 'assignee' | 'project'
 /**
  * Everything issues can be filtered and grouped by: the single-valued properties, and
  * labels (several per issue, with their own picker).
@@ -20,12 +20,19 @@ export interface PropertyOption {
 export const PROPERTY_META: Record<IssuePropertyKind, { label: string, placeholder: string, shortcut: string }> = {
   state: { label: 'Change status', placeholder: 'Change status…', shortcut: 's' },
   priority: { label: 'Set priority', placeholder: 'Set priority…', shortcut: 'p' },
-  assignee: { label: 'Assign to', placeholder: 'Assign to…', shortcut: 'a' }
+  assignee: { label: 'Assign to', placeholder: 'Assign to…', shortcut: 'a' },
+  project: { label: 'Set project', placeholder: 'Set project…', shortcut: 'shift_p' }
 }
 
 export const LABEL_META = { label: 'Add labels', placeholder: 'Add labels…', shortcut: 'l' } as const
 
-export function propertyOptions(kind: IssueOptionKind, team: TeamWithStates, members: readonly Member[], labels: readonly Label[] = []): PropertyOption[] {
+export function propertyOptions(
+  kind: IssueOptionKind,
+  team: TeamWithStates,
+  members: readonly Member[],
+  labels: readonly Label[] = [],
+  projects: readonly Project[] = []
+): PropertyOption[] {
   switch (kind) {
     case 'state':
       return team.states.map(state => ({ kind, value: state.id, label: state.name }))
@@ -41,10 +48,15 @@ export function propertyOptions(kind: IssueOptionKind, team: TeamWithStates, mem
         { kind, value: null, label: 'No labels' },
         ...labels.map(l => ({ kind, value: l.id, label: l.name }))
       ]
+    case 'project':
+      return [
+        { kind, value: null, label: 'No project' },
+        ...projects.map(p => ({ kind, value: p.id, label: p.name }))
+      ]
   }
 }
 
-const FIELD = { state: 'stateId', priority: 'priority', assignee: 'assigneeId' } as const
+const FIELD = { state: 'stateId', priority: 'priority', assignee: 'assigneeId', project: 'projectId' } as const
 
 export function propertyValue(issue: Issue, kind: IssuePropertyKind): string | number | null {
   return issue[FIELD[kind]]

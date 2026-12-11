@@ -54,6 +54,22 @@ export const labels = sqliteTable('labels', {
   uniqueIndex('labels_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)
 ])
 
+/** Workspace-wide projects; an issue of any team can be in one (issues.project_id). */
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  status: text('status', { enum: ['backlog', 'planned', 'started', 'paused', 'completed', 'canceled'] }).notNull(),
+  leadId: text('lead_id').references(() => users.id, { onDelete: 'set null' }),
+  /** "YYYY-MM-DD". */
+  targetDate: text('target_date'),
+  createdAt: createdAt(),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull().default(sql`(unixepoch() * 1000)`)
+}, t => [
+  uniqueIndex('projects_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)
+])
+
 export const workflowStates = sqliteTable('workflow_states', {
   id: text('id').primaryKey(),
   teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' }),

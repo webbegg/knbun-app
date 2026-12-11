@@ -13,6 +13,7 @@ export interface IssueSummary {
   assignee: string | null
   parent: string | null
   labels: string[]
+  project: string | null
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -27,6 +28,7 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
   const memberName = new Map(shell.members.map(m => [m.id, m.name]))
   const stateName = new Map(shell.teams.flatMap(t => t.states.map(s => [s.id, s.name] as const)))
   const labelName = new Map(shell.labels.map(l => [l.id, l.name]))
+  const projectName = new Map(shell.projects.map(p => [p.id, p.name]))
   const teamMembers = (team: TeamWithStates) => shell.members.filter(m => team.memberIds.includes(m.id))
 
   return {
@@ -96,6 +98,18 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
       return [...new Set(ids)]
     },
 
+    /** A project by name (any case), or none (null, "none", "no project"). */
+    project(value: string | null): string | null {
+      if (value === null || same(value, 'none') || same(value, 'no project')) {
+        return null
+      }
+      const project = shell.projects.find(p => same(p.name, value))
+      if (!project) {
+        throw invalid(`Unknown project "${value.trim()}". Projects: ${shell.projects.length ? list(shell.projects.map(p => p.name)) : 'none yet; people create them on the Projects page'}`)
+      }
+      return project.id
+    },
+
     /** `identifiers` maps issue ids to identifiers, to name the parent. */
     describe(issue: Issue, identifiers: ReadonlyMap<string, string>): IssueSummary {
       return {
@@ -106,14 +120,17 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
         assignee: issue.assigneeId ? memberName.get(issue.assigneeId) ?? 'Former member' : null,
         parent: issue.parentId ? identifiers.get(issue.parentId) ?? null : null,
         // A label deleted since the issue was read is left out.
-        labels: issue.labelIds.flatMap(id => labelName.get(id) ?? [])
+        labels: issue.labelIds.flatMap(id => labelName.get(id) ?? []),
+        project: issue.projectId ? projectName.get(issue.projectId) ?? null : null
       }
     },
 
     memberName: (id: string) => memberName.get(id) ?? 'Former member',
     stateName: (id: string) => stateName.get(id) ?? 'Unknown',
     /** Undefined once the label is deleted. */
-    labelName: (id: string) => labelName.get(id)
+    labelName: (id: string) => labelName.get(id),
+    /** Undefined once the project is deleted. */
+    projectName: (id: string) => projectName.get(id)
   }
 }
 

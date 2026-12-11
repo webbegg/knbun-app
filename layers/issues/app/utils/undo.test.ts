@@ -27,6 +27,7 @@ const issue = (n: number, patch: Partial<Issue> = {}): Issue => ({
   assigneeId: null,
   parentId: null,
   labelIds: [],
+  projectId: null,
   creatorId: 'ana',
   createdAt: 0,
   updatedAt: 0,
@@ -40,6 +41,7 @@ describe('isUndoablePatch', () => {
     expect(isUndoablePatch({ stateId: 'doing' })).toBe(true)
     expect(isUndoablePatch({ priority: 2, assigneeId: null })).toBe(true)
     expect(isUndoablePatch({ labelIds: ['bug'] })).toBe(true)
+    expect(isUndoablePatch({ projectId: null })).toBe(true)
     expect(isUndoablePatch({ title: 'New' })).toBe(false)
     expect(isUndoablePatch({ description: 'x' })).toBe(false)
     expect(isUndoablePatch({ stateId: 'doing', title: 'New' })).toBe(false)
@@ -61,6 +63,9 @@ describe('describeUpdate', () => {
     expect(describeUpdate([issue(1)], { priority: 2 }, team, members)).toBe('ENG-1 priority set to High')
     expect(describeUpdate([issue(1)], { assigneeId: 'ana' }, team, members)).toBe('ENG-1 assigned to Ana')
     expect(describeUpdate([issue(1)], { assigneeId: null }, team, members)).toBe('ENG-1 unassigned')
+    const projects = [{ id: 'p1', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null }]
+    expect(describeUpdate([issue(1)], { projectId: 'p1' }, team, members, projects)).toBe('ENG-1 moved to Launch')
+    expect(describeUpdate([issue(1)], { projectId: null }, team, members, projects)).toBe('ENG-1 removed from its project')
   })
 
   it('counts several issues instead of listing them', () => {

@@ -6,7 +6,7 @@ import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
-import { labels } from '#layers/workspace/server/db/schema'
+import { labels, projects } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { createCommentRepository } from '#layers/issues/server/infrastructure/comment-repository'
@@ -37,6 +37,10 @@ describe('knbun MCP server', () => {
     await db.insert(labels).values([
       { id: 'l-bug', workspaceId: workspace.id, name: 'Bug', color: '#eb5757' },
       { id: 'l-ui', workspaceId: workspace.id, name: 'UI', color: '#4ea7fc' }
+    ])
+    await db.insert(projects).values([
+      { id: 'p-launch', workspaceId: workspace.id, name: 'Launch', status: 'started', leadId: 'ana', targetDate: '2027-03-31' },
+      { id: 'p-beta', workspaceId: workspace.id, name: 'Beta', status: 'planned' }
     ])
     const { agent } = await createAgent(
       { agents: createAgentRepository(db), workspaces, tokens: { tokens: createTokenRepository(db) } },
@@ -89,8 +93,32 @@ describe('knbun MCP server', () => {
       you: 'Claude',
       teams: [{ key: 'AR', name: 'Acme Rocket', statuses: expect.arrayContaining([{ name: 'In Progress', type: 'started' }]), members: ['Ana', 'Claude'] }],
       priorities: ['No priority', 'Urgent', 'High', 'Medium', 'Low'],
-      labels: ['Bug', 'UI']
+      labels: ['Bug', 'UI'],
+      projects: [
+        { name: 'Beta', status: 'Planned', lead: null, targetDate: null },
+        { name: 'Launch', status: 'In Progress', lead: 'Ana', targetDate: '2027-03-31' }
+      ]
     })
+  })
+
+  it('sets and clears the project by name, and filters by project', async () => {
+    const created = (await call('create_issue', { title: 'Landing page', project: 'launch', assignee: 'me', status: 'Todo' })).json()
+    expect(created.project).toBe('Launch')
+    await call('create_issue', { title: 'Other', assignee: 'me', status: 'Todo', priority: 'Urgent' })
+
+    expect((await call('update_issue', { identifier: 'AR-1', project: 'Beta' })).json().project).toBe('Beta')
+    expect((await call('update_issue', { identifier: 'AR-1', project: null })).json().project).toBeNull()
+    await call('update_issue', { identifier: 'AR-1', project: 'Launch' })
+
+    const titles = async (args: Record<string, unknown>) => (await call('list_issues', args)).json().issues.map((i: { title: string }) => i.title)
+    expect(await titles({ project: 'LAUNCH' })).toEqual(['Landing page'])
+    expect((await call('next_task', { project: 'Launch' })).json().title).toBe('Landing page')
+    expect((await call('next_task', { project: 'Beta' })).text).toContain('Nothing assigned to you is in the project Beta')
+    const timeline = (await call('get_issue', { identifier: 'AR-1' })).json().timeline.map((e: { text: string }) => e.text)
+    expect(timeline).toEqual(expect.arrayContaining(['moved it to the project Launch', 'removed it from the project Beta']))
+
+    const bad = await call('create_issue', { title: 'X', project: 'Gamma' })
+    expect(bad).toMatchObject({ isError: true, text: 'Unknown project "Gamma". Projects: Beta, Launch' })
   })
 
   it('sets, adds and removes labels by name, and filters by label', async () => {
@@ -122,7 +150,7 @@ describe('knbun MCP server', () => {
 
   it('creates, updates, comments and reads back an issue, all as the agent', async () => {
     const created = (await call('create_issue', { title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'me' })).json()
-    expect(created).toEqual({ identifier: 'AR-1', title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'Claude', parent: null, labels: [] })
+    expect(created).toEqual({ identifier: 'AR-1', title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'Claude', parent: null, labels: [], project: null })
 
     await call('update_issue', { identifier: 'ar-1', status: 'started' })
     await call('add_comment', { identifier: 'AR-1', body: 'Working on it.' })

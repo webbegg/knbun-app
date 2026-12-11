@@ -19,9 +19,7 @@ useWorkspaceCommands(shell, collapsed)
 
 const { needsVerification } = useEmailVerification()
 
-const mainLinks = computed<NavigationMenuItem[]>(() => [
-  { label: 'Home', icon: 'i-lucide-house', to: `/${slug.value}`, exact: true }
-])
+const mainLinks = useSidebarLinks(slug)
 
 const teamLinks = computed<NavigationMenuItem[]>(() => (shell.value?.teams ?? []).map(team => ({
   label: team.name,

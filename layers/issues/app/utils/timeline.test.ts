@@ -24,9 +24,10 @@ describe('describeActivity', () => {
     stateName: (id: string) => ({ s1: 'Backlog', s2: 'Todo' })[id],
     memberName: (id: string) => ({ u1: 'Ana' })[id],
     issueIdentifier: (id: string) => ({ i1: 'AR-1' })[id],
-    labelName: (id: string) => ({ l1: 'Bug' })[id]
+    labelName: (id: string) => ({ l1: 'Bug' })[id],
+    projectName: (id: string) => ({ p1: 'Launch' })[id]
   }
-  const entry = (field: 'title' | 'state' | 'priority' | 'assignee' | 'parent' | 'label', from: string | null, to: string | null) =>
+  const entry = (field: 'title' | 'state' | 'priority' | 'assignee' | 'parent' | 'label' | 'project', from: string | null, to: string | null) =>
     ({ field, from, to })
 
   it.each([
@@ -41,7 +42,10 @@ describe('describeActivity', () => {
     [entry('state', 'gone', 's2'), 'changed status from a deleted status to Todo'],
     [entry('label', null, 'l1'), 'added the label Bug'],
     [entry('label', 'l1', null), 'removed the label Bug'],
-    [entry('label', null, 'gone'), 'added a deleted label']
+    [entry('label', null, 'gone'), 'added a deleted label'],
+    [entry('project', null, 'p1'), 'moved the issue to the project Launch'],
+    [entry('project', 'p1', null), 'removed the issue from the project Launch'],
+    [entry('project', 'p1', 'gone'), 'moved the issue to a deleted project']
   ])('%j', (change, expected) => {
     expect(describeActivity(change, lookup)).toBe(expected)
   })

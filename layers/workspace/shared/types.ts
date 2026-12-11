@@ -1,4 +1,4 @@
-import type { MemberRole, WorkflowStateType } from './domain'
+import type { MemberRole, ProjectStatus, WorkflowStateType } from './domain'
 
 export interface Workspace {
   id: string
@@ -40,6 +40,17 @@ export interface Label {
   color: string
 }
 
+/** A workspace-wide project. Issues of any team can be in one, an issue in at most one. */
+export interface Project {
+  id: string
+  name: string
+  status: ProjectStatus
+  /** A workspace member, or null. */
+  leadId: string | null
+  /** "YYYY-MM-DD", or null. */
+  targetDate: string | null
+}
+
 /** Everything the app shell needs to render a workspace for the signed-in user. */
 export interface WorkspaceShell {
   workspace: Workspace
@@ -48,4 +59,6 @@ export interface WorkspaceShell {
   members: Member[]
   /** By name. */
   labels: Label[]
+  /** By name. */
+  projects: Project[]
 }

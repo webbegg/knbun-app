@@ -4,10 +4,10 @@ import type { IssuePropertyKind } from '../utils/properties'
 import type { IssueContext } from './useIssueContext'
 
 /** Properties a new issue starts with, e.g. those of the group it was created from. */
-export type IssueCreateDefaults = Pick<CreateIssueInput, 'stateId' | 'priority' | 'assigneeId' | 'labelIds'>
+export type IssueCreateDefaults = Pick<CreateIssueInput, 'stateId' | 'priority' | 'assigneeId' | 'labelIds' | 'projectId'>
 
 /**
- * Issue commands for the palette and keyboard (C, S, P, A, L, I, ⌘⌫). They act on
+ * Issue commands for the palette and keyboard (C, S, P, A, ⇧P, L, I, ⌘⌫). They act on
  * whatever `targets` returns: the selection or focused row in a list, or the open issue.
  * Takes the context explicitly because the caller is usually the component that provides it.
  */
@@ -53,10 +53,10 @@ export function useIssueActions({ update, remove }: IssueContext, targets: () =>
       order: 5,
       items: [
         { id: 'issue-create', label: 'Create new issue', icon: 'i-lucide-square-pen', shortcut: 'c', onSelect: () => openCreate() },
-        ...(['state', 'priority', 'assignee'] as const).map(kind => ({
+        ...(['state', 'priority', 'assignee', 'project'] as const).map(kind => ({
           id: `issue-${kind}`,
           label: `${PROPERTY_META[kind].label}…`,
-          icon: { state: 'i-lucide-circle-dot', priority: 'i-lucide-signal-high', assignee: 'i-lucide-user-round' }[kind],
+          icon: { state: 'i-lucide-circle-dot', priority: 'i-lucide-signal-high', assignee: 'i-lucide-user-round', project: 'i-lucide-box' }[kind],
           shortcut: PROPERTY_META[kind].shortcut,
           disabled: none,
           onSelect: () => openPicker(kind)
