@@ -5,6 +5,21 @@ import { createTokenRepository } from '#layers/auth/server/infrastructure/token-
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
 import { createEmailVerificationRepository } from '#layers/auth/server/infrastructure/email-verification-repository'
 import type { VerificationDeps } from '#layers/auth/server/usecases/verification'
+import { rateLimited } from '#layers/core/shared/errors'
+import type { RateLimiter } from '#layers/core/server/http/rate-limit'
+
+/** Signup attempts per IP address: each account created also sends an email. */
+export const SIGNUP_LIMIT = { max: 10, windowMs: 60 * 60 * 1000 }
+/** Failed logins per IP address, against password guessing. Successful logins don't count. */
+export const LOGIN_FAILURE_LIMIT = { max: 10, windowMs: 15 * 60 * 1000 }
+
+/** Throws a 429 if `key` is over `limiter`'s limit. */
+export function assertWithinLimit(limiter: RateLimiter, key: string, message: string): void {
+  const result = limiter.check(key)
+  if (!result.ok) {
+    throw rateLimited(message, result.retryAfterMs)
+  }
+}
 
 /** Composition root for the auth use-cases. */
 export function useAuthDeps(): AuthDeps {

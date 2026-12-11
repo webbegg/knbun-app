@@ -10,7 +10,8 @@ const STATUS: Record<DomainErrorCode, number> = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
-  unsupported_media_type: 415
+  unsupported_media_type: 415,
+  rate_limited: 429
 }
 
 /**
@@ -24,6 +25,9 @@ export function defineApiHandler<T>(handler: (event: H3Event) => Promise<T>): Ev
       return await handler(event)
     } catch (error) {
       if (error instanceof DomainError) {
+        if (error.retryAfterSeconds) {
+          setResponseHeader(event, 'retry-after', error.retryAfterSeconds)
+        }
         throw createError({ statusCode: STATUS[error.code], statusMessage: error.message, data: { code: error.code } })
       }
       if (error instanceof ZodError) {
