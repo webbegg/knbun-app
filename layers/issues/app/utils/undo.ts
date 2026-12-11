@@ -16,7 +16,7 @@ export function inversePatch(issue: Issue, patch: UpdateIssueInput): UpdateIssue
   return Object.fromEntries(Object.keys(patch).map(key => [key, issue[key as keyof Issue]])) as UpdateIssueInput
 }
 
-function describeChange(patch: UpdateIssueInput, team: TeamWithStates, members: readonly Member[], projects: readonly Project[]): string | null {
+function describeChange(patch: UpdateIssueInput, team: TeamWithStates, members: readonly Member[], projects: readonly Project[], several: boolean): string | null {
   const entries = Object.entries(patch)
   if (entries.length !== 1) {
     return null
@@ -40,7 +40,7 @@ function describeChange(patch: UpdateIssueInput, team: TeamWithStates, members: 
     }
     case 'projectId': {
       if (value === null) {
-        return 'removed from its project'
+        return several ? 'removed from their projects' : 'removed from its project'
       }
       const project = projects.find(p => p.id === value)
       return project ? `moved to ${project.name}` : null
@@ -53,5 +53,5 @@ function describeChange(patch: UpdateIssueInput, team: TeamWithStates, members: 
 /** The toast title for a change, e.g. "ENG-4 moved to Done" or "3 issues assigned to Ana". */
 export function describeUpdate(issues: readonly Issue[], patch: UpdateIssueInput, team: TeamWithStates, members: readonly Member[], projects: readonly Project[] = []): string {
   const subject = issues.length === 1 ? issues[0]!.identifier : `${issues.length} issues`
-  return `${subject} ${describeChange(patch, team, members, projects) ?? 'updated'}`
+  return `${subject} ${describeChange(patch, team, members, projects, issues.length > 1) ?? 'updated'}`
 }

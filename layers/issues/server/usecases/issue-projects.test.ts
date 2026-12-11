@@ -68,9 +68,12 @@ describe('issue projects', () => {
   it('never stores another workspace\'s project even if the use-case check is bypassed', async () => {
     const issue = await createIssue(deps, 'ana', 'acme-rocket', 'AR', { title: 'One', projectId: 'launch' })
 
-    await deps.issues.update(issue.id, { projectId: 'theirs' }, { actorId: 'ana', changes: [] })
+    await deps.issues.update(issue.id, { projectId: 'theirs' }, { actorId: 'ana', changes: [{ field: 'project', from: 'launch', to: 'theirs' }] })
 
     expect((await getIssue(deps, 'ana', 'acme-rocket', 'AR-1')).projectId).toBeNull()
+    // The activity says what was stored, not what was asked for.
+    const activity = (await getIssueTimeline(deps, 'ana', 'acme-rocket', 'AR-1')).filter(e => e.kind === 'activity')
+    expect(activity.map(e => e.kind === 'activity' && [e.field, e.from, e.to])).toEqual([['project', 'launch', null]])
   })
 
   it('takes issues out of a project when it is deleted', async () => {

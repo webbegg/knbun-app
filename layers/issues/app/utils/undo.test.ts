@@ -66,6 +66,7 @@ describe('describeUpdate', () => {
     const projects = [{ id: 'p1', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null }]
     expect(describeUpdate([issue(1)], { projectId: 'p1' }, team, members, projects)).toBe('ENG-1 moved to Launch')
     expect(describeUpdate([issue(1)], { projectId: null }, team, members, projects)).toBe('ENG-1 removed from its project')
+    expect(describeUpdate([issue(1), issue(2)], { projectId: null }, team, members, projects)).toBe('2 issues removed from their projects')
   })
 
   it('counts several issues instead of listing them', () => {

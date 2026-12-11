@@ -140,17 +140,22 @@ export function createIssueRepository(db: Db): IssueRepository {
             updatedAt: now
           })
           .where(and(eq(issues.id, id), isNull(issues.deletedAt)))
-          .returning({ id: issues.id })
+          .returning({ id: issues.id, projectId: issues.projectId })
         if (!row) {
           return false
         }
+        // A project that isn't the workspace's (say, deleted meanwhile) was stored as none:
+        // record that, not what was asked for.
+        const recorded = changes
+          .map(change => change.field === 'project' ? { ...change, to: row.projectId } : change)
+          .filter(change => change.field !== 'project' || change.from !== change.to)
         if (labelIds) {
           for (const statement of setLabels(tx, id, labelIds)) {
             await statement
           }
         }
-        if (changes.length) {
-          await tx.insert(issueActivity).values(changes.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))
+        if (recorded.length) {
+          await tx.insert(issueActivity).values(recorded.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))
         }
         return true
       })
