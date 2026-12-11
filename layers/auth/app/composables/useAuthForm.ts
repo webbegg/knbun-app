@@ -22,5 +22,11 @@ export function useAuthForm(endpoint: '/api/auth/login' | '/api/auth/signup') {
     }
   }
 
-  return { submit, pending, error }
+  /** A link to the other auth page that keeps the post-login target (e.g. an invite link). */
+  function keepRedirect(path: '/login' | '/signup') {
+    const redirect = safeRedirect(route.query.redirect)
+    return redirect === '/' ? path : { path, query: { redirect } }
+  }
+
+  return { submit, pending, error, keepRedirect }
 }

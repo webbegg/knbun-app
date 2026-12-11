@@ -5,7 +5,7 @@ definePageMeta({ layout: 'focus' })
 useHead({ title: 'Log in · knbun' })
 
 const state = reactive({ email: '', password: '' })
-const { submit, pending, error } = useAuthForm('/api/auth/login')
+const { submit, pending, error, keepRedirect } = useAuthForm('/api/auth/login')
 </script>
 
 <template>
@@ -59,7 +59,7 @@ const { submit, pending, error } = useAuthForm('/api/auth/login')
     <p class="text-center text-mini text-muted">
       No account?
       <ULink
-        to="/signup"
+        :to="keepRedirect('/signup')"
         class="text-highlighted"
       >
         Sign up
