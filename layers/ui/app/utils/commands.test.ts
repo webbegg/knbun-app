@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { collectShortcuts, shortcutToKbds, sortGroups } from './commands'
-import type { CommandGroup } from './commands'
+import { buildShortcutSheet, collectShortcuts, shortcutToKbds, sortGroups } from './commands'
+import type { CommandGroup, ShortcutHintGroup } from './commands'
 
 const group = (id: string, order: number, items: CommandGroup['items'] = []): CommandGroup => ({ id, label: id, order, items })
 
@@ -58,5 +58,56 @@ describe('collectShortcuts', () => {
     blocked = false
     shortcuts.s!()
     expect(run).toHaveBeenCalledOnce()
+  })
+})
+
+describe('buildShortcutSheet', () => {
+  const hints = (id: string, order: number, items: ShortcutHintGroup['hints']): ShortcutHintGroup => ({ id, label: id, order, hints: items })
+
+  it('lists command shortcuts and hints in group order, as display keys', () => {
+    const sheet = buildShortcutSheet(
+      [
+        group('nav', 10, [
+          { id: 'inbox', label: 'Go to inbox', shortcut: 'g-i' },
+          { id: 'plain', label: 'No shortcut' }
+        ]),
+        group('actions', 5, [{ id: 'new', label: 'Create issue', shortcut: 'c' }])
+      ],
+      [hints('list', 1, [{ label: 'Move down', keys: ['j', 'arrowdown'] }])]
+    )
+
+    expect(sheet).toEqual([
+      { id: 'list', label: 'list', rows: [{ label: 'Move down', keys: [['J'], ['arrowdown']] }] },
+      { id: 'actions', label: 'actions', rows: [{ label: 'Create issue', keys: [['C']] }] },
+      { id: 'nav', label: 'nav', rows: [{ label: 'Go to inbox', keys: [['G', 'I']] }] }
+    ])
+  })
+
+  it('shows a context-dependent (disabled) command too, since its key exists', () => {
+    const sheet = buildShortcutSheet([group('a', 1, [{ id: 's', label: 'Change status', shortcut: 's', disabled: true }])], [])
+
+    expect(sheet[0]!.rows).toEqual([{ label: 'Change status', keys: [['S']] }])
+  })
+
+  it('lists a key once, under whoever claims it first', () => {
+    const sheet = buildShortcutSheet(
+      [
+        group('a', 1, [{ id: 'one', label: 'One', shortcut: 'c' }]),
+        group('b', 2, [{ id: 'two', label: 'Two', shortcut: 'c' }, { id: 'three', label: 'Three', shortcut: 'd' }])
+      ],
+      [hints('h', 3, [{ label: 'Also c', keys: ['c', 'e'] }])]
+    )
+
+    expect(sheet.map(s => s.rows)).toEqual([
+      [{ label: 'One', keys: [['C']] }],
+      [{ label: 'Three', keys: [['D']] }],
+      [{ label: 'Also c', keys: [['E']] }]
+    ])
+  })
+
+  it('drops sections with nothing to show', () => {
+    const sheet = buildShortcutSheet([group('empty', 1, [{ id: 'x', label: 'X' }])], [hints('none', 2, [])])
+
+    expect(sheet).toEqual([])
   })
 })

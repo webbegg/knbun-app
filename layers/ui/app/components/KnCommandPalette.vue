@@ -76,6 +76,13 @@ const bindings = computed(() => {
 })
 
 defineShortcuts(bindings)
+
+registerShortcutHints('ui:general', {
+  id: 'ui:general',
+  label: 'General',
+  order: 0,
+  hints: [{ label: 'Open command palette', keys: ['meta_k'] }]
+})
 </script>
 
 <template>

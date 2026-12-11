@@ -130,6 +130,7 @@ const teamLinks = computed<NavigationMenuItem[]>(() => (shell.value?.teams ?? []
       v-model:open="paletteOpen"
       :memory-key="`knbun:palette-query:${slug}`"
     />
+    <KnShortcutHelp />
 
     <NuxtPage v-if="shell" />
     <UDashboardPanel

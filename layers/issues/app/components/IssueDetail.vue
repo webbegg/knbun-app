@@ -20,8 +20,15 @@ useHead({ title: () => `${props.issue.identifier} ${props.issue.title}` })
 
 const teamIssuesPath = computed(() => `/${slug.value}/team/${props.team.key}`)
 
-defineShortcuts({
-  escape: () => navigateTo(teamIssuesPath.value)
+// While the help sheet is open, Esc belongs to it.
+const helpOpen = useShortcutHelpOpen()
+defineShortcuts(computed(() => helpOpen.value ? {} : { escape: () => navigateTo(teamIssuesPath.value) }))
+
+registerShortcutHints('issues:detail', {
+  id: 'issues:detail',
+  label: 'Issue',
+  order: 4,
+  hints: [{ label: 'Back to the list', keys: ['escape'] }]
 })
 
 const properties = ['state', 'priority', 'assignee'] as const
