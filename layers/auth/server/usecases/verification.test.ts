@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import type { MailMessage } from '#layers/core/server/mail/mailer'
-import { RESEND_COOLDOWN_MS, VERIFY_TTL_MS } from '../../shared/verification'
+import { EMAILS_PER_DAY, RESEND_COOLDOWN_MS, VERIFY_TTL_MS } from '../../shared/verification'
 import { emailVerifications, users } from '../db/schema'
 import { createUserRepository } from '../infrastructure/user-repository'
 import { createEmailVerificationRepository } from '../infrastructure/email-verification-repository'
@@ -104,6 +104,23 @@ describe('email verification', () => {
     await sendVerificationEmail(deps, 'ana')
     expect(sent).toHaveLength(2)
     await expect(verifyEmail(deps, linkIn(sent[0]!))).resolves.toEqual({ userId: 'ana' })
+  })
+
+  it('sends one email when asked several times at once', async () => {
+    const results = await Promise.allSettled([1, 2, 3, 4, 5].map(() => sendVerificationEmail(deps, 'ana')))
+
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('stops after a few emails a day, so it can\'t be used to flood an inbox', async () => {
+    for (let i = 0; i < EMAILS_PER_DAY; i++) {
+      await sendVerificationEmail(deps, 'ana')
+      clock += RESEND_COOLDOWN_MS
+    }
+
+    await expect(sendVerificationEmail(deps, 'ana')).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('tomorrow') })
+    expect(sent).toHaveLength(EMAILS_PER_DAY)
   })
 
   it('lets the person retry at once when the email could not be sent', async () => {

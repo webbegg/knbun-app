@@ -1,12 +1,23 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
 import { emailVerifications, users } from '../db/schema'
 import type { EmailVerificationRepository } from '../domain/ports'
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
 export function createEmailVerificationRepository(db: Db): EmailVerificationRepository {
   return {
-    async create({ createdAt, expiresAt, ...link }) {
-      await db.insert(emailVerifications).values({ ...link, createdAt: new Date(createdAt), expiresAt: new Date(expiresAt) })
+    async create({ id, userId, email, tokenHash, createdAt, expiresAt }, { cooldownMs, perDay }) {
+      // One statement, so the limits are checked and the row written atomically.
+      const result = await db.run(sql`
+        INSERT INTO email_verifications (id, user_id, email, token_hash, created_at, expires_at)
+        SELECT ${id}, ${userId}, ${email}, ${tokenHash}, ${createdAt}, ${expiresAt}
+        WHERE NOT EXISTS (
+          SELECT 1 FROM email_verifications v WHERE v.user_id = ${userId} AND v.created_at > ${createdAt - cooldownMs}
+        ) AND (
+          SELECT count(*) FROM email_verifications v WHERE v.user_id = ${userId} AND v.created_at > ${createdAt - DAY_MS}
+        ) < ${perDay}`)
+      return result.rowsAffected > 0
     },
 
     async delete(id) {
@@ -22,39 +33,33 @@ export function createEmailVerificationRepository(db: Db): EmailVerificationRepo
       return row && { ...row, expiresAt: row.expiresAt.getTime(), usedAt: row.usedAt?.getTime() ?? null }
     },
 
-    async lastCreatedAt(userId) {
+    async recent(userId, since) {
       const [row] = await db
-        .select({ createdAt: emailVerifications.createdAt })
+        .select({ count: sql<number>`count(*)`, last: sql<number | null>`max(${emailVerifications.createdAt})` })
         .from(emailVerifications)
-        .where(eq(emailVerifications.userId, userId))
-        .orderBy(desc(emailVerifications.createdAt))
-        .limit(1)
-      return row?.createdAt.getTime()
+        .where(and(eq(emailVerifications.userId, userId), gt(emailVerifications.createdAt, new Date(since))))
+      return { count: row?.count ?? 0, last: row?.last ?? undefined }
     },
 
     async consume(id, at) {
       return db.transaction(async (tx) => {
-        const [link] = await tx.update(emailVerifications)
-          .set({ usedAt: new Date(at) })
-          .where(and(eq(emailVerifications.id, id), isNull(emailVerifications.usedAt)))
-          .returning({ userId: emailVerifications.userId, email: emailVerifications.email })
-        if (!link) {
-          return false
-        }
-        // Only while the account still has the address the link went to.
+        // Verify the account only while the link is unused and the account still has the
+        // address it went to. The subqueries spell out their table, because the UPDATE
+        // writes users' columns unqualified.
         const [user] = await tx.update(users)
           .set({ emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, ${at})` })
-          .where(and(eq(users.id, link.userId), eq(users.email, link.email)))
+          .where(and(
+            sql`${users.id} = (SELECT v.user_id FROM email_verifications v WHERE v.id = ${id} AND v.used_at IS NULL)`,
+            sql`${users.email} = (SELECT v.email FROM email_verifications v WHERE v.id = ${id})`
+          ))
           .returning({ id: users.id })
         if (!user) {
-          tx.rollback()
-        }
-        return true
-      }).catch((error: unknown) => {
-        if (error instanceof Error && error.name === 'TransactionRollbackError') {
           return false
         }
-        throw error
+        await tx.update(emailVerifications)
+          .set({ usedAt: new Date(at) })
+          .where(and(eq(emailVerifications.id, id), isNull(emailVerifications.usedAt)))
+        return true
       })
     }
   }

@@ -22,12 +22,19 @@ export interface UserRepository {
 }
 
 export interface EmailVerificationRepository {
-  create(link: { id: string, userId: string, email: string, tokenHash: string, createdAt: number, expiresAt: number }): Promise<void>
+  /**
+   * Creates the link unless the account had one within `cooldownMs`, or `perDay` in the
+   * last 24 hours. Atomic, so simultaneous requests can't get past the limits.
+   */
+  create(
+    link: { id: string, userId: string, email: string, tokenHash: string, createdAt: number, expiresAt: number },
+    limits: { cooldownMs: number, perDay: number }
+  ): Promise<boolean>
   /** Takes back a link whose email never went out. */
   delete(id: string): Promise<void>
   findByHash(tokenHash: string): Promise<{ id: string, userId: string, email: string, expiresAt: number, usedAt: number | null } | undefined>
-  /** When the account's latest link was made. */
-  lastCreatedAt(userId: string): Promise<number | undefined>
+  /** How many links the account got since `since`, and when the latest was made. */
+  recent(userId: string, since: number): Promise<{ count: number, last: number | undefined }>
   /**
    * Uses the link and verifies its account, in one transaction. False when the link
    * was already used or the account no longer has the address it was sent to.

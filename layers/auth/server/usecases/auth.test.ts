@@ -44,7 +44,7 @@ describe('auth use-cases', () => {
 
   it('reports on login whether the email is verified', async () => {
     await deps.users.create({ id: 'old', email: 'old@example.com', name: 'Old', passwordHash: 'hashed:pw' })
-    await createEmailVerificationRepository(db).create({ id: 'v', userId: 'old', email: 'old@example.com', tokenHash: 'h', createdAt: 1, expiresAt: Date.now() + 60_000 })
+    await createEmailVerificationRepository(db).create({ id: 'v', userId: 'old', email: 'old@example.com', tokenHash: 'h', createdAt: 1, expiresAt: Date.now() + 60_000 }, { cooldownMs: 0, perDay: 1 })
     await createEmailVerificationRepository(db).consume('v', 2)
 
     expect(await logIn(deps, { email: 'old@example.com', password: 'pw' })).toMatchObject({ emailVerified: true })

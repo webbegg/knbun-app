@@ -1,7 +1,7 @@
 import { conflict, notFound } from '#layers/core/shared/errors'
 import { escapeHtml } from '#layers/core/server/mail/mailer'
 import type { Mailer, MailMessage } from '#layers/core/server/mail/mailer'
-import { RESEND_COOLDOWN_MS, VERIFY_PREFIX, VERIFY_TTL_MS } from '../../shared/verification'
+import { EMAILS_PER_DAY, RESEND_COOLDOWN_MS, VERIFY_PREFIX, VERIFY_TTL_MS } from '../../shared/verification'
 import type { EmailVerificationRepository, UserRepository } from '../domain/ports'
 import { generateSecret, hashSecret, secretPattern } from './secrets'
 
@@ -16,6 +16,7 @@ export interface VerificationDeps {
 
 const VERIFY_PATTERN = secretPattern(VERIFY_PREFIX)
 const INVALID_LINK = 'This verification link is not valid'
+const DAY_MS = 24 * 60 * 60 * 1000
 
 function verificationEmail(name: string, link: string): Omit<MailMessage, 'to'> {
   return {
@@ -39,14 +40,18 @@ export async function sendVerificationEmail(deps: VerificationDeps, userId: stri
     return { sent: false }
   }
   const now = (deps.now ?? Date.now)()
-  const last = await deps.verifications.lastCreatedAt(userId)
-  if (last !== undefined && now - last < RESEND_COOLDOWN_MS) {
-    throw conflict('We just sent you an email. Wait a minute before asking for another.')
-  }
-
   const token = generateSecret(VERIFY_PREFIX)
   const id = crypto.randomUUID()
-  await deps.verifications.create({ id, userId, email: user.email, tokenHash: await hashSecret(token), createdAt: now, expiresAt: now + VERIFY_TTL_MS })
+  const created = await deps.verifications.create(
+    { id, userId, email: user.email, tokenHash: await hashSecret(token), createdAt: now, expiresAt: now + VERIFY_TTL_MS },
+    { cooldownMs: RESEND_COOLDOWN_MS, perDay: EMAILS_PER_DAY }
+  )
+  if (!created) {
+    const { count } = await deps.verifications.recent(userId, now - DAY_MS)
+    throw conflict(count >= EMAILS_PER_DAY
+      ? 'We\'ve sent you several emails today. Check your spam folder, or try again tomorrow.'
+      : 'We just sent you an email. Wait a minute before asking for another.')
+  }
   try {
     await deps.mailer.send({ to: user.email, ...verificationEmail(user.name, `${deps.appUrl}/verify-email/${token}`) })
   } catch (error) {
