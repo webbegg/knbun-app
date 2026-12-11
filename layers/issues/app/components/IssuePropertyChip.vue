@@ -10,9 +10,9 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [value: string | number | null] }>()
 
 const open = ref(false)
-const { team, members } = useIssueContext()
+const { optionsFor } = useIssueContext()
 
-const label = computed(() => propertyOptions(props.kind, team.value, members.value).find(o => o.value === props.value)?.label ?? '')
+const label = computed(() => optionsFor(props.kind).find(o => o.value === props.value)?.label ?? '')
 
 function select(value: string | number | null) {
   open.value = false

@@ -17,6 +17,14 @@ const columns = { ...getTableColumns(issues), parentId: liveParentId }
 
 type IssueRow = typeof issues.$inferSelect
 
+/**
+ * The project, if it belongs to the workspace of `teamId` (a value or the issues row's
+ * own column), else null. Spelled out because Drizzle renders columns unqualified.
+ */
+const workspaceProject = (projectId: string | null, teamId: string | ReturnType<typeof sql>) => projectId === null
+  ? null
+  : sql`(SELECT p.id FROM projects p JOIN teams t ON t.workspace_id = p.workspace_id WHERE p.id = ${projectId} AND t.id = ${teamId})`
+
 const toRecord = ({ createdAt, updatedAt, deletedAt, ...row }: IssueRow, labelIds: string[]): IssueRecord => ({
   ...row,
   labelIds,
@@ -72,6 +80,14 @@ export function createIssueRepository(db: Db): IssueRepository {
       return withLabels(await db.select(columns).from(issues).where(and(eq(issues.teamId, teamId), isNull(issues.deletedAt))))
     },
 
+    async listByProject(projectId, teamIds) {
+      if (teamIds.length === 0) {
+        return []
+      }
+      return withLabels(await db.select(columns).from(issues)
+        .where(and(eq(issues.projectId, projectId), inArray(issues.teamId, teamIds), isNull(issues.deletedAt))))
+    },
+
     async listDeleted(teamIds) {
       if (teamIds.length === 0) {
         return []
@@ -92,7 +108,7 @@ export function createIssueRepository(db: Db): IssueRepository {
       return record
     },
 
-    async create({ labelIds, ...input }) {
+    async create({ labelIds, projectId, ...input }) {
       // One transaction: bump the team's counter, then take it as the number. The counter
       // only grows, so numbers of deleted (even purged) issues are never handed out again.
       // It also never falls behind the numbers in use (say, rows written by older code),
@@ -103,6 +119,7 @@ export function createIssueRepository(db: Db): IssueRepository {
         }).where(eq(teams.id, input.teamId)),
         db.insert(issues).values({
           ...input,
+          projectId: workspaceProject(projectId, input.teamId),
           number: sql`(SELECT ${teams.issueCounter} FROM ${teams} WHERE ${teams.id} = ${input.teamId})`
         }),
         ...setLabels(db, input.id, labelIds)
@@ -110,26 +127,35 @@ export function createIssueRepository(db: Db): IssueRepository {
       return (await byId(input.id))!
     },
 
-    async update(id, { labelIds, ...patch }, { actorId, changes }) {
+    async update(id, { labelIds, projectId, ...patch }, { actorId, changes }) {
       // Explicit ms timestamps: the column default only has second precision.
       const now = new Date()
       // One transaction: the change and its activity land together, and only while the
       // issue is out of the trash (a delete may have landed since the use-case checked).
       const updated = await db.transaction(async (tx) => {
         const [row] = await tx.update(issues)
-          .set({ ...patch, updatedAt: now })
+          .set({
+            ...patch,
+            ...projectId !== undefined && { projectId: workspaceProject(projectId, sql`issues.team_id`) },
+            updatedAt: now
+          })
           .where(and(eq(issues.id, id), isNull(issues.deletedAt)))
-          .returning({ id: issues.id })
+          .returning({ id: issues.id, projectId: issues.projectId })
         if (!row) {
           return false
         }
+        // A project that isn't the workspace's (say, deleted meanwhile) was stored as none:
+        // record that, not what was asked for.
+        const recorded = changes
+          .map(change => change.field === 'project' ? { ...change, to: row.projectId } : change)
+          .filter(change => change.field !== 'project' || change.from !== change.to)
         if (labelIds) {
           for (const statement of setLabels(tx, id, labelIds)) {
             await statement
           }
         }
-        if (changes.length) {
-          await tx.insert(issueActivity).values(changes.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))
+        if (recorded.length) {
+          await tx.insert(issueActivity).values(recorded.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))
         }
         return true
       })

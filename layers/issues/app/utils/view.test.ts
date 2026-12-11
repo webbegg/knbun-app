@@ -43,6 +43,7 @@ function issue(patch: Partial<Issue> = {}): Issue {
     assigneeId: null,
     parentId: null,
     labelIds: [],
+    projectId: null,
     creatorId: 'ana',
     createdAt: seq,
     updatedAt: seq,
@@ -62,14 +63,18 @@ describe('parseViewOptions', () => {
   })
 
   it('keeps valid stored options, filters included', () => {
-    const stored = { ...DEFAULT_VIEW, layout: 'board', ordering: 'title', filters: { state: ['todo'], priority: [1], assignee: [null], label: ['bug', null] } }
+    const stored = { ...DEFAULT_VIEW, layout: 'board', ordering: 'title', filters: { state: ['todo'], priority: [1], assignee: [null], label: ['bug', null], project: ['p1', null] } }
     expect(parseViewOptions(stored)).toEqual(stored)
   })
 
   it('shows labels in views saved before labels existed, but respects hiding them later', () => {
     const old = { layout: 'list', properties: ['priority', 'identifier'], filters: { state: [], priority: [], assignee: [] } }
-    expect(parseViewOptions(old)).toMatchObject({ properties: ['priority', 'identifier', 'labels'], filters: { label: [] } })
+    expect(parseViewOptions(old)).toMatchObject({ properties: ['priority', 'identifier', 'labels', 'project'], filters: { label: [], project: [] } })
     expect(parseViewOptions({ ...DEFAULT_VIEW, properties: ['priority'] }).properties).toEqual(['priority'])
+  })
+
+  it('shows the project in views saved before projects existed', () => {
+    expect(parseViewOptions({ version: 2, properties: ['priority'] }).properties).toEqual(['priority', 'project'])
   })
 
   it('drops unknown display properties', () => {
@@ -92,7 +97,7 @@ describe('filterIssues', () => {
   })
 
   it('ANDs fields and ORs values within a field, matching "no assignee"', () => {
-    const view = { ...DEFAULT_VIEW, filters: { state: [], priority: [1, 2], assignee: [null, 'bob'], label: [] } }
+    const view = { ...DEFAULT_VIEW, filters: { ...DEFAULT_VIEW.filters, priority: [1, 2], assignee: [null, 'bob'] } }
     expect(filterIssues(all, view, team)).toEqual([b, c])
   })
 
@@ -104,6 +109,15 @@ describe('filterIssues', () => {
 
     expect(only(['bug'])).toEqual([bug])
     expect(only(['bug', 'ui'])).toEqual([bug, ui])
+    expect(only([null])).toEqual([bare])
+  })
+
+  it('matches issues in any of the chosen projects, or in none', () => {
+    const launch = issue({ projectId: 'launch' })
+    const bare = issue()
+    const only = (project: (string | null)[]) => filterIssues([launch, bare], { ...DEFAULT_VIEW, filters: { ...DEFAULT_VIEW.filters, project } }, team)
+
+    expect(only(['launch'])).toEqual([launch])
     expect(only([null])).toEqual([bare])
   })
 })
@@ -171,6 +185,15 @@ describe('buildGroups', () => {
     expect(groups.map(g => [g.label, g.value, g.issues])).toEqual([['No labels', null, [bare]], ['Bug', 'bug', [both]], ['UI', 'ui', [both]]])
   })
 
+  it('groups by project, "No project" first', () => {
+    const projects = [{ id: 'launch', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null }]
+    const inLaunch = issue({ projectId: 'launch' })
+    const bare = issue()
+    const groups = buildGroups([inLaunch, bare], { ...DEFAULT_VIEW, grouping: 'project' }, team, members, [], projects)
+
+    expect(groups.map(g => [g.label, g.value, g.issues])).toEqual([['No project', null, [bare]], ['Launch', 'launch', [inLaunch]]])
+  })
+
   it('puts everything in one group with grouping "none", sorted', () => {
     const groups = buildGroups([a, b], { ...DEFAULT_VIEW, grouping: 'none' }, team, members)
     expect(groups).toHaveLength(1)
@@ -183,6 +206,7 @@ describe('dropPatch', () => {
     expect(dropPatch('state', 'done')).toEqual({ stateId: 'done' })
     expect(dropPatch('priority', 2)).toEqual({ priority: 2 })
     expect(dropPatch('assignee', null)).toEqual({ assigneeId: null })
+    expect(dropPatch('project', 'launch')).toEqual({ projectId: 'launch' })
   })
 
   it('has nothing to change without grouping', () => {
@@ -241,12 +265,12 @@ describe('stepFocus2D', () => {
 describe('filter helpers', () => {
   it('counts the fields with an active filter', () => {
     expect(activeFilterCount(DEFAULT_VIEW.filters)).toBe(0)
-    expect(activeFilterCount({ state: ['a', 'b'], priority: [], assignee: [null], label: [] })).toBe(2)
+    expect(activeFilterCount({ ...DEFAULT_VIEW.filters, state: ['a', 'b'], assignee: [null] })).toBe(2)
   })
 
   it('toggles one value in one field without touching the others', () => {
     const once = toggleFilterValue(DEFAULT_VIEW.filters, 'assignee', null)
-    expect(once).toEqual({ state: [], priority: [], assignee: [null], label: [] })
+    expect(once).toEqual({ ...DEFAULT_VIEW.filters, assignee: [null] })
     expect(toggleFilterValue(once, 'assignee', null)).toEqual(DEFAULT_VIEW.filters)
   })
 })

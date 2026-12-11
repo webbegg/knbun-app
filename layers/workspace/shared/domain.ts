@@ -20,6 +20,18 @@ export const DEFAULT_WORKFLOW_STATES: readonly WorkflowStateTemplate[] = [
   { name: 'Canceled', type: 'canceled', color: '#95a2b3' }
 ]
 
+/** Where a project stands, in the order they are listed. Like Linear's. */
+export const PROJECT_STATUSES = [
+  { value: 'backlog', label: 'Backlog', color: '#bec2c8' },
+  { value: 'planned', label: 'Planned', color: '#e2e2e2' },
+  { value: 'started', label: 'In Progress', color: '#f2c94c' },
+  { value: 'paused', label: 'Paused', color: '#95a2b3' },
+  { value: 'completed', label: 'Completed', color: '#5e6ad2' },
+  { value: 'canceled', label: 'Canceled', color: '#95a2b3' }
+] as const
+export type ProjectStatus = typeof PROJECT_STATUSES[number]['value']
+export const PROJECT_STATUS_VALUES = PROJECT_STATUSES.map(s => s.value) as [ProjectStatus, ...ProjectStatus[]]
+
 export const MEMBER_ROLES = ['owner', 'admin', 'member'] as const
 export type MemberRole = typeof MEMBER_ROLES[number]
 

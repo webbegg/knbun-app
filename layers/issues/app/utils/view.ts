@@ -4,14 +4,14 @@ import { z } from 'zod'
 import { compareIssues } from '#layers/issues/shared/domain'
 import type { UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
-import type { Label, Member, TeamWithStates } from '#layers/workspace/shared/types'
+import type { Label, Member, Project, TeamWithStates } from '#layers/workspace/shared/types'
 import { propertyOptions, propertyPatch, propertyValue } from './properties'
 import type { IssueOptionKind } from './properties'
 
 export const LAYOUTS = ['list', 'board'] as const
-export const GROUPINGS = ['state', 'priority', 'assignee', 'label', 'none'] as const
+export const GROUPINGS = ['state', 'priority', 'assignee', 'project', 'label', 'none'] as const
 export const ORDERINGS = ['priority', 'created', 'updated', 'title'] as const
-export const DISPLAY_PROPERTIES = ['priority', 'identifier', 'state', 'labels', 'assignee', 'created'] as const
+export const DISPLAY_PROPERTIES = ['priority', 'identifier', 'state', 'labels', 'project', 'assignee', 'created'] as const
 
 export type ViewLayout = typeof LAYOUTS[number]
 export type ViewGrouping = typeof GROUPINGS[number]
@@ -25,13 +25,19 @@ export interface IssueFilters {
   assignee: (string | null)[]
   /** Issues with any of these labels; null = issues with none. */
   label: (string | null)[]
+  /** null = issues in no project. */
+  project: (string | null)[]
 }
 export type FilterField = keyof IssueFilters
 
-export const NO_FILTERS: IssueFilters = { state: [], priority: [], assignee: [], label: [] }
+export const NO_FILTERS: IssueFilters = { state: [], priority: [], assignee: [], label: [], project: [] }
 
-/** Bumped when a stored view needs upgrading (2: labels became a display property). */
-const VIEW_VERSION = 2
+/** Bumped when a stored view needs upgrading. Each version added a display property. */
+const VIEW_VERSION = 3
+const ADDED_IN: { version: number, property: DisplayProperty }[] = [
+  { version: 2, property: 'labels' },
+  { version: 3, property: 'project' }
+]
 
 export interface ViewOptions {
   version: number
@@ -69,7 +75,8 @@ const viewSchema = z.object({
     state: z.array(id).max(50).catch(() => []),
     priority: z.array(z.number().int().min(0).max(4)).max(5).catch(() => []),
     assignee: z.array(id.nullable()).max(200).catch(() => []),
-    label: z.array(id.nullable()).max(200).catch(() => [])
+    label: z.array(id.nullable()).max(200).catch(() => []),
+    project: z.array(id.nullable()).max(200).catch(() => [])
   }).catch(() => ({ ...NO_FILTERS }))
 })
 
@@ -77,9 +84,12 @@ const viewSchema = z.object({
 export function parseViewOptions(raw: unknown): ViewOptions {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
   const view = viewSchema.parse(input) as ViewOptions
-  // Views saved before labels existed show them, like new views do.
-  if (input.version === undefined && !view.properties.includes('labels')) {
-    view.properties = [...view.properties, 'labels']
+  // Views saved before a property existed show it, like new views do (version 1 had none).
+  const saved = typeof input.version === 'number' ? input.version : Object.keys(input).length > 0 ? 1 : VIEW_VERSION
+  for (const { version, property } of ADDED_IN) {
+    if (saved < version && !view.properties.includes(property)) {
+      view.properties = [...view.properties, property]
+    }
   }
   return view
 }
@@ -90,13 +100,14 @@ export function filterIssues(issues: readonly Issue[], view: ViewOptions, team: 
   const hidden = view.showCompleted
     ? new Set<string>()
     : new Set(team.states.filter(s => COMPLETED_TYPES.has(s.type)).map(s => s.id))
-  const { state, priority, assignee, label } = view.filters
+  const { state, priority, assignee, label, project } = view.filters
   return issues.filter(issue =>
     !hidden.has(issue.stateId)
     && (state.length === 0 || state.includes(issue.stateId))
     && (priority.length === 0 || priority.includes(issue.priority))
     && (assignee.length === 0 || assignee.includes(issue.assigneeId))
     && (label.length === 0 || (issue.labelIds.length === 0 ? label.includes(null) : issue.labelIds.some(l => label.includes(l))))
+    && (project.length === 0 || project.includes(issue.projectId))
   )
 }
 
@@ -132,7 +143,14 @@ function groupValues(issue: Issue, kind: IssueOptionKind): (string | number | nu
 }
 
 /** Filtered issues → ordered groups. Every issue lands in one group, or with labels in one per label. */
-export function buildGroups(issues: readonly Issue[], view: ViewOptions, team: TeamWithStates, members: readonly Member[], labels: readonly Label[] = []): IssueGroup[] {
+export function buildGroups(
+  issues: readonly Issue[],
+  view: ViewOptions,
+  team: TeamWithStates,
+  members: readonly Member[],
+  labels: readonly Label[] = [],
+  projects: readonly Project[] = []
+): IssueGroup[] {
   const visible = sortIssues(filterIssues(issues, view, team), view.ordering)
   if (view.grouping === 'none') {
     return [{ key: 'all', label: 'All issues', kind: null, value: null, stale: false, issues: visible }]
@@ -140,7 +158,7 @@ export function buildGroups(issues: readonly Issue[], view: ViewOptions, team: T
 
   const kind = view.grouping
   const groups = new Map<string | number | null, IssueGroup>()
-  for (const option of propertyOptions(kind, team, members, labels)) {
+  for (const option of propertyOptions(kind, team, members, labels, projects)) {
     groups.set(option.value, { key: String(option.value), label: option.label, kind, value: option.value, stale: false, issues: [] })
   }
   for (const issue of visible) {

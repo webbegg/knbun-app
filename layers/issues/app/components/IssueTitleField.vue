@@ -2,7 +2,7 @@
 import { TITLE_MAX } from '#layers/issues/shared/domain'
 
 // Click-to-edit title. Enter or blur saves; Esc or an empty title reverts.
-const props = defineProps<{ title: string }>()
+const props = withDefaults(defineProps<{ title: string, label?: string, maxlength?: number }>(), { label: 'Issue title', maxlength: TITLE_MAX })
 const emit = defineEmits<{ save: [title: string] }>()
 
 const draft = ref(props.title)
@@ -28,12 +28,12 @@ function revert(event: KeyboardEvent) {
 <template>
   <UTextarea
     v-model="draft"
-    aria-label="Issue title"
-    placeholder="Issue title"
+    :aria-label="label"
+    :placeholder="label"
     variant="none"
     autoresize
     :rows="1"
-    :maxlength="TITLE_MAX"
+    :maxlength="maxlength"
     :ui="{ base: 'p-0 text-2xl md:text-2xl font-semibold text-highlighted resize-none' }"
     class="w-full"
     @keydown.enter.prevent="($event.target as HTMLElement).blur()"

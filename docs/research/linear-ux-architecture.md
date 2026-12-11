@@ -234,6 +234,33 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
   - Labels can't be created inline from the picker yet.
   - A label deleted between the check and the write can leave an "added a deleted label" activity row.
 
+### As built (slice 10b: projects)
+- **Projects belong to the workspace**, like labels, so issues of any team can be in one. An issue is in at most one project (`issues.project_id`).
+  - A project has a name (unique per workspace in any case), a Markdown summary, a status, an optional lead and an optional target date.
+  - The statuses are Backlog, Planned, In Progress, Paused, Completed and Canceled.
+  - The lead must be a member of the workspace. The target date must be a real `YYYY-MM-DD` day.
+  - A workspace can have up to 500 projects.
+  - The `projects` table is in `workspace`, and the workspace shell lists the projects.
+- **The `projects` layer** owns the Projects page (in the sidebar, or G then P), the project page and their API.
+  - Anyone creates and edits projects. Only owners and admins delete one; its issues stay, out of any project (`ON DELETE SET NULL`, hand-edited into migration 0008 because drizzle-kit leaves it out of `ADD COLUMN`).
+  - The project page lists the project's issues grouped by team. Each team gets its own issue context, so the rows can be edited in place, with undo.
+- **Progress** is the completed issues out of all but the canceled ones. It only counts issues of the viewer's teams, because issues of other teams aren't visible to them. The project page works it out from the issues on screen, so it follows changes at once.
+- **An issue's project** is a property like the assignee:
+  - `Shift P` sets it for the focused issue or the selection, with undo.
+  - It shows as a chip on rows, cards, the issue page, peek and the create modal. A sub-issue starts in its parent's project.
+  - You can filter and group by project. Board drags move issues between projects.
+  - Views saved before projects existed (version 2) are upgraded to show the project.
+  - The project must be the workspace's: the use case refuses others (400), and the repository stores only a project of the issue's workspace. If the project is gone by the time of the write, the issue gets none, and the activity says so.
+- **Sidebar links:** layers can now add workspace-wide sidebar links through `registerSidebarLink` (workspace layer), the way they add commands.
+- **MCP:**
+  - `get_workspace` lists the projects with their status, lead and target date.
+  - `create_issue` and `update_issue` take a `project` by name, or null for none.
+  - `list_issues` and `next_task` take a `project`.
+- **Known limits:**
+  - Project changes reach other people's apps only on their next refetch, because no event is published.
+  - The 500-project cap is checked before the insert, not atomically.
+  - There are no project milestones, members or updates yet.
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).

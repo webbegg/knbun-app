@@ -18,7 +18,9 @@ const blank = () => ({
   stateId: props.initial?.stateId ?? team.value.states[0]?.id ?? '',
   priority: props.initial?.priority ?? 0,
   assigneeId: (props.initial?.assigneeId ?? null) as string | null,
-  labelIds: [...props.initial?.labelIds ?? []]
+  labelIds: [...props.initial?.labelIds ?? []],
+  // A sub-issue starts in its parent's project.
+  projectId: (props.initial?.projectId ?? props.parent?.projectId ?? null) as string | null
 })
 const form = reactive(blank())
 
@@ -51,6 +53,7 @@ function submit() {
     assigneeId: form.assigneeId,
     parentId: props.parent?.id ?? null,
     labelIds: [...form.labelIds],
+    projectId: form.projectId,
     creatorId: user.value.id,
     createdAt: now,
     updatedAt: now,
@@ -127,6 +130,12 @@ function submit() {
             :value="form.assigneeId"
             with-label
             @select="form.assigneeId = $event === null ? null : String($event)"
+          />
+          <IssuePropertyChip
+            kind="project"
+            :value="form.projectId"
+            with-label
+            @select="form.projectId = $event === null ? null : String($event)"
           />
           <IssueLabels
             :label-ids="form.labelIds"

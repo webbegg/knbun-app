@@ -13,6 +13,7 @@ const GROUPING_ITEMS: { value: ViewGrouping, label: string }[] = [
   { value: 'state', label: 'Status' },
   { value: 'priority', label: 'Priority' },
   { value: 'assignee', label: 'Assignee' },
+  { value: 'project', label: 'Project' },
   { value: 'label', label: 'Label' },
   { value: 'none', label: 'No grouping' }
 ]
@@ -27,6 +28,7 @@ const PROPERTY_LABELS: Record<DisplayProperty, string> = {
   identifier: 'ID',
   state: 'Status',
   labels: 'Labels',
+  project: 'Project',
   assignee: 'Assignee',
   created: 'Created'
 }

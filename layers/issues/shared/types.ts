@@ -13,6 +13,8 @@ export interface Issue {
   parentId: string | null
   /** Workspace labels, by name. */
   labelIds: string[]
+  /** A workspace project, or null. */
+  projectId: string | null
   creatorId: string
   /** Epoch milliseconds. */
   createdAt: number
@@ -22,7 +24,7 @@ export interface Issue {
   deletedBy: string | null
 }
 
-export type ActivityField = 'title' | 'state' | 'priority' | 'assignee' | 'parent' | 'label'
+export type ActivityField = 'title' | 'state' | 'priority' | 'assignee' | 'parent' | 'label' | 'project'
 
 /**
  * One property change. `from`/`to` are raw values (ids, priority numbers); the UI resolves names.

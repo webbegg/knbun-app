@@ -83,8 +83,8 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
     />
 
     <div
-      v-if="show('priority') || show('created')"
-      class="flex items-center gap-1.5"
+      v-if="show('priority') || show('created') || (show('project') && issue.projectId)"
+      class="flex min-w-0 items-center gap-1.5"
     >
       <IssuePropertyChip
         v-if="show('priority')"
@@ -92,6 +92,14 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
         :value="issue.priority"
         with-label
         @select="set('priority', $event)"
+      />
+      <IssuePropertyChip
+        v-if="show('project') && issue.projectId"
+        kind="project"
+        :value="issue.projectId"
+        with-label
+        class="min-w-0"
+        @select="set('project', $event)"
       />
       <span
         v-if="show('created')"

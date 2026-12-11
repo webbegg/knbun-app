@@ -15,6 +15,7 @@ export interface IssueRecord {
   parentId: string | null
   /** By label name. */
   labelIds: string[]
+  projectId: string | null
   creatorId: string
   createdAt: number
   updatedAt: number
@@ -33,6 +34,7 @@ export interface NewIssue {
   assigneeId: string | null
   parentId: string | null
   labelIds: string[]
+  projectId: string | null
   creatorId: string
 }
 
@@ -49,6 +51,8 @@ export interface ActivityChange {
 export interface IssueRepository {
   /** The team's issues that are not in the trash. */
   listByTeam(teamId: string): Promise<IssueRecord[]>
+  /** The project's issues in these teams that are not in the trash. */
+  listByProject(projectId: string, teamIds: string[]): Promise<IssueRecord[]>
   /** The trashed issues of these teams, most recently deleted first. */
   listDeleted(teamIds: string[]): Promise<IssueRecord[]>
   /** Every issue of the team with its stored parent, trashed ones too, for cycle checks. */

@@ -9,9 +9,9 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ select: [value: string | number | null] }>()
 
-const { team, members } = useIssueContext()
+const { optionsFor } = useIssueContext()
 
-const items = computed(() => propertyOptions(props.kind, team.value, members.value).map((option, index) => ({
+const items = computed(() => optionsFor(props.kind).map((option, index) => ({
   ...option,
   // Number keys pick an option, like in Linear: 1 = first.
   kbds: index < 9 ? [String(index + 1)] : undefined,

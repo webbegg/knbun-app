@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildTimeline, commentInputSchema, createsParentCycle, issueChanges } from './detail'
 
-const before = { title: 'Old', description: 'd', stateId: 's1', priority: 0, assigneeId: null, parentId: null, labelIds: ['bug'] }
+const before = { title: 'Old', description: 'd', stateId: 's1', priority: 0, assigneeId: null, parentId: null, projectId: null, labelIds: ['bug'] }
 
 describe('issueChanges', () => {
   it('records each label added or removed, and nothing for the same set reordered', () => {
@@ -25,6 +25,11 @@ describe('issueChanges', () => {
       { field: 'priority', from: '0', to: '2' },
       { field: 'parent', from: null, to: 'p1' }
     ])
+  })
+
+  it('records project moves', () => {
+    expect(issueChanges(before, { projectId: 'p1' })).toEqual([{ field: 'project', from: null, to: 'p1' }])
+    expect(issueChanges({ ...before, projectId: 'p1' }, { projectId: null })).toEqual([{ field: 'project', from: 'p1', to: null }])
   })
 
   it('is empty when nothing changes', () => {

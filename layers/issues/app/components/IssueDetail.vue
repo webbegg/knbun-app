@@ -51,8 +51,8 @@ registerShortcutHints('issues:detail', {
   hints: [{ label: 'Back to the list', keys: ['escape'] }]
 })
 
-const properties = ['state', 'priority', 'assignee'] as const
-const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
+const properties = ['state', 'priority', 'assignee', 'project'] as const
+const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', project: 'Project' }
 </script>
 
 <template>

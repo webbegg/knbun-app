@@ -1,0 +1,68 @@
+import type { MaybeRefOrGetter } from 'vue'
+import type { Issue } from '#layers/issues/shared/types'
+import type { CreateProjectInput, ProjectSummary, UpdateProjectInput } from '#layers/projects/shared/projects'
+import { issueKeys } from '#layers/issues/app/composables/useIssueQueries'
+import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
+
+export const projectKeys = {
+  root: (slug: string) => ['projects', slug] as const,
+  list: (slug: string) => [...projectKeys.root(slug), 'list'] as const,
+  detail: (slug: string, id: string) => [...projectKeys.root(slug), 'detail', id] as const,
+  /** Under the issue keys, so issue edits anywhere patch it in place too. */
+  issues: (slug: string, id: string) => [...issueKeys.workspace(slug), 'project', id] as const
+}
+
+const api = (slug: string) => `/api/workspaces/${encodeURIComponent(slug)}/projects`
+
+export function useProjectsQuery(slug: MaybeRefOrGetter<string>) {
+  return useQuery({
+    key: () => projectKeys.list(toValue(slug)),
+    query: () => $fetch<ProjectSummary[]>(api(toValue(slug)))
+  })
+}
+
+export function useProjectQuery(slug: MaybeRefOrGetter<string>, id: MaybeRefOrGetter<string>) {
+  return useQuery({
+    key: () => projectKeys.detail(toValue(slug), toValue(id)),
+    query: () => $fetch<ProjectSummary>(`${api(toValue(slug))}/${encodeURIComponent(toValue(id))}`)
+  })
+}
+
+/** The project's issues from the teams you are in. */
+export function useProjectIssuesQuery(slug: MaybeRefOrGetter<string>, id: MaybeRefOrGetter<string>) {
+  return useQuery({
+    key: () => projectKeys.issues(toValue(slug), toValue(id)),
+    query: () => $fetch<Issue[]>(`${api(toValue(slug))}/${encodeURIComponent(toValue(id))}/issues`)
+  })
+}
+
+/**
+ * Create, edit and delete. Changes refresh the projects pages and the shell, where issue
+ * views read project names from; deleting also refreshes issues (it takes them out).
+ */
+export function useProjectMutations(slug: MaybeRefOrGetter<string>) {
+  const queryCache = useQueryCache()
+  const refresh = () => Promise.all([
+    queryCache.invalidateQueries({ key: projectKeys.root(toValue(slug)) }),
+    queryCache.invalidateQueries({ key: workspaceKeys.shell(toValue(slug)) })
+  ])
+  const url = (id: string) => `${api(toValue(slug))}/${encodeURIComponent(id)}`
+
+  const create = useMutation({
+    mutation: (input: CreateProjectInput) => $fetch<ProjectSummary>(api(toValue(slug)), { method: 'POST', body: input }),
+    onSettled: refresh
+  })
+
+  const update = useMutation({
+    mutation: ({ id, patch }: { id: string, patch: UpdateProjectInput }) => $fetch<ProjectSummary>(url(id), { method: 'PATCH', body: patch }),
+    onSuccess: saved => queryCache.setQueryData(projectKeys.detail(toValue(slug), saved.id), saved),
+    onSettled: refresh
+  })
+
+  const remove = useMutation({
+    mutation: (id: string) => $fetch(url(id), { method: 'DELETE' }),
+    onSettled: () => Promise.all([refresh(), queryCache.invalidateQueries({ key: issueKeys.workspace(toValue(slug)) })])
+  })
+
+  return { create, update, remove }
+}

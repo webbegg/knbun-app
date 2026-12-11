@@ -2,16 +2,17 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { FilterField, IssueFilters } from '../utils/view'
 
-// Filter (F): Status / Priority / Assignee / Labels submenus of checkboxes. Values OR within a field.
+// Filter (F): Status / Priority / Assignee / Project / Labels submenus of checkboxes. Values OR within a field.
 const filters = defineModel<IssueFilters>('filters', { required: true })
 const open = defineModel<boolean>('open', { default: false })
 
-const { team, members, labels } = useIssueContext()
+const { optionsFor } = useIssueContext()
 
 const FIELDS: { field: FilterField, label: string, icon: string }[] = [
   { field: 'state', label: 'Status', icon: 'i-lucide-circle-dot' },
   { field: 'priority', label: 'Priority', icon: 'i-lucide-signal-high' },
   { field: 'assignee', label: 'Assignee', icon: 'i-lucide-user-round' },
+  { field: 'project', label: 'Project', icon: 'i-lucide-box' },
   { field: 'label', label: 'Labels', icon: 'i-lucide-tag' }
 ]
 
@@ -23,7 +24,7 @@ const count = computed(() => activeFilterCount(filters.value))
 const items = computed<DropdownMenuItem[]>(() => FIELDS.map(({ field, label, icon }) => ({
   label,
   icon,
-  children: propertyOptions(field, team.value, members.value, labels.value).map(option => ({
+  children: optionsFor(field).map(option => ({
     label: option.label,
     type: 'checkbox' as const,
     kind: field,

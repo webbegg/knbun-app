@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { createTestDb } from '#layers/core/server/db/testing'
+import type { Db } from '#layers/core/server/db/client'
+import { users } from '#layers/auth/server/db/schema'
+import { teamMembers, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
+import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
+import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
+import { issues } from '#layers/issues/server/db/schema'
+import { createProjectRepository } from '../infrastructure/project-repository'
+import { createProject, deleteProject, getProject, listProjects, updateProject } from './projects'
+import type { ProjectDeps } from './projects'
+
+describe('projects', () => {
+  let db: Db
+  let deps: ProjectDeps
+  let workspaceId: string
+
+  beforeEach(async () => {
+    db = await createTestDb()
+    deps = { projects: createProjectRepository(db), workspaces: createWorkspaceRepository(db) }
+    await db.insert(users).values([
+      { id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' },
+      { id: 'mia', email: 'mia@example.com', name: 'Mia', passwordHash: 'x' },
+      { id: 'eve', email: 'eve@example.com', name: 'Eve', passwordHash: 'x' }
+    ])
+    const { workspace } = await createWorkspace({ workspaces: createWorkspaceRepository(db) }, 'ana', { name: 'Acme', slug: 'acme' })
+    workspaceId = workspace.id
+    await createWorkspace({ workspaces: createWorkspaceRepository(db) }, 'eve', { name: 'Evil', slug: 'evil' })
+    await db.insert(workspaceMembers).values({ workspaceId, userId: 'mia', role: 'member' })
+  })
+
+  it('lets any member create projects, listed by name', async () => {
+    await createProject(deps, 'mia', 'acme', { name: 'Website' })
+    const launch = await createProject(deps, 'ana', 'acme', { name: '  Launch ', status: 'started', leadId: 'mia', targetDate: '2027-03-31', description: 'Ship it' })
+
+    expect(launch).toMatchObject({
+      name: 'Launch', status: 'started', leadId: 'mia', targetDate: '2027-03-31', description: 'Ship it', progress: { completed: 0, total: 0 }
+    })
+    expect((await listProjects(deps, 'mia', 'acme')).map(p => [p.name, p.status])).toEqual([['Launch', 'started'], ['Website', 'planned']])
+  })
+
+  it('puts the projects in the workspace shell', async () => {
+    const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch' })
+
+    const shell = await getWorkspaceShell({ workspaces: createWorkspaceRepository(db) }, 'mia', 'acme')
+    expect(shell.projects).toEqual([{ id: launch.id, name: 'Launch', status: 'planned', leadId: null, targetDate: null }])
+  })
+
+  it('refuses a name already used in the workspace, whatever its case', async () => {
+    await createProject(deps, 'ana', 'acme', { name: 'Launch' })
+    const site = await createProject(deps, 'ana', 'acme', { name: 'Website' })
+
+    await expect(createProject(deps, 'ana', 'acme', { name: 'launch' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(updateProject(deps, 'ana', 'acme', site.id, { name: 'LAUNCH' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(createProject(deps, 'eve', 'evil', { name: 'Launch' })).resolves.toMatchObject({ name: 'Launch' })
+  })
+
+  it('caps how many projects a workspace can have', async () => {
+    const capped = { ...deps, maxProjects: 1 }
+    await createProject(capped, 'mia', 'acme', { name: 'One' })
+
+    await expect(createProject(capped, 'mia', 'acme', { name: 'Two' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('1 projects') })
+  })
+
+  it('takes only a workspace member as lead, and only real dates', async () => {
+    await expect(createProject(deps, 'ana', 'acme', { name: 'X', leadId: 'eve' })).rejects.toMatchObject({ code: 'invalid' })
+    await expect(createProject(deps, 'ana', 'acme', { name: 'X', targetDate: '2027-02-30' })).rejects.toThrow()
+    await expect(createProject(deps, 'ana', 'acme', { name: 'X', status: 'nope' as never })).rejects.toThrow()
+  })
+
+  it('lets any member edit a project, and clear its lead and date', async () => {
+    const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch', leadId: 'ana', targetDate: '2027-01-01' })
+
+    expect(await updateProject(deps, 'mia', 'acme', launch.id, { name: 'Liftoff', status: 'paused', description: '# Plan' }))
+      .toMatchObject({ name: 'Liftoff', status: 'paused', description: '# Plan', leadId: 'ana' })
+    expect(await updateProject(deps, 'mia', 'acme', launch.id, { leadId: null, targetDate: null }))
+      .toMatchObject({ leadId: null, targetDate: null })
+    await expect(updateProject(deps, 'mia', 'acme', launch.id, { leadId: 'eve' })).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  it('counts progress over the live, not canceled issues of the viewer\'s teams', async () => {
+    const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch' })
+    const [team] = await db.select().from(teams).where(eq(teams.workspaceId, workspaceId))
+    const states = await db.select().from(workflowStates).where(eq(workflowStates.teamId, team!.id))
+    const state = (type: string) => states.find(s => s.type === type)!.id
+    const issue = (n: number, type: string, extra: object = {}) =>
+      ({ id: `i${n}`, teamId: team!.id, number: n, title: 'x', stateId: state(type), creatorId: 'ana', projectId: launch.id, ...extra })
+    await db.insert(issues).values([
+      issue(1, 'completed'), issue(2, 'completed'), issue(3, 'started'), issue(4, 'canceled'),
+      issue(5, 'completed', { deletedAt: new Date() }), issue(6, 'backlog', { projectId: null })
+    ])
+
+    expect((await getProject(deps, 'ana', 'acme', launch.id)).progress).toEqual({ completed: 2, total: 3 })
+    // Mia isn't in the team: she sees the project, not its issues.
+    expect((await getProject(deps, 'mia', 'acme', launch.id)).progress).toEqual({ completed: 0, total: 0 })
+    await db.insert(teamMembers).values({ teamId: team!.id, userId: 'mia' })
+    expect((await listProjects(deps, 'mia', 'acme'))[0]!.progress).toEqual({ completed: 2, total: 3 })
+  })
+
+  it('lets only owners and admins delete a project; its issues stay, out of it', async () => {
+    const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch' })
+    const [team] = await db.select().from(teams).where(eq(teams.workspaceId, workspaceId))
+    const [state] = await db.select().from(workflowStates).where(eq(workflowStates.teamId, team!.id)).limit(1)
+    await db.insert(issues).values({ id: 'i1', teamId: team!.id, number: 1, title: 'x', stateId: state!.id, creatorId: 'ana', projectId: launch.id })
+
+    await expect(deleteProject(deps, 'mia', 'acme', launch.id)).rejects.toMatchObject({ code: 'forbidden' })
+    await deleteProject(deps, 'ana', 'acme', launch.id)
+
+    expect(await listProjects(deps, 'ana', 'acme')).toEqual([])
+    expect((await db.select().from(issues))[0]).toMatchObject({ id: 'i1', projectId: null })
+  })
+
+  it('hides workspaces and their projects from outsiders', async () => {
+    const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch' })
+
+    await expect(listProjects(deps, 'eve', 'acme')).rejects.toMatchObject({ code: 'not_found' })
+    await expect(createProject(deps, 'eve', 'acme', { name: 'X' })).rejects.toMatchObject({ code: 'not_found' })
+    await expect(getProject(deps, 'eve', 'evil', launch.id)).rejects.toMatchObject({ code: 'not_found' })
+    await expect(updateProject(deps, 'eve', 'evil', launch.id, { name: 'Mine' })).rejects.toMatchObject({ code: 'not_found' })
+    await expect(deleteProject(deps, 'eve', 'evil', launch.id)).rejects.toMatchObject({ code: 'not_found' })
+  })
+})
