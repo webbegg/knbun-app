@@ -1,0 +1,15 @@
+import { verifyEmailSchema } from '#layers/auth/shared/verification'
+import { verifyEmail } from '#layers/auth/server/usecases/verification'
+
+// No session needed: the link is the proof, and it may be opened in another browser.
+// It never signs anyone in; it only updates the session of the account it verified.
+export default defineApiHandler(async (event) => {
+  const { token } = await readValidated(event, verifyEmailSchema)
+  const { userId } = await verifyEmail(useVerificationDeps(event), token)
+  const session = await getUserSession(event)
+  const signedIn = session.user?.id === userId
+  if (signedIn) {
+    await setUserSession(event, { user: { ...session.user!, emailVerified: true } })
+  }
+  return { verified: true, signedIn }
+})

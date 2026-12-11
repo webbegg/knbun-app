@@ -36,6 +36,8 @@ export interface InvitePreview {
   status: 'pending' | 'expired' | 'accepted' | 'revoked'
   /** Whether the signed-in account is the one invited. */
   forYou: boolean
+  /** Whether the signed-in account has verified its email, which accepting needs. */
+  verified: boolean
   /** Whether the signed-in account already belongs to the workspace. */
   alreadyMember: boolean
 }

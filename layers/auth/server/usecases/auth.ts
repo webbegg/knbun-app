@@ -37,5 +37,5 @@ export async function logIn({ users, hasher }: AuthDeps, input: LoginInput): Pro
   if (!await hasher.verify(user.passwordHash, input.password)) {
     throw unauthorized(INVALID_CREDENTIALS)
   }
-  return { id: user.id, email: user.email, name: user.name }
+  return { id: user.id, email: user.email, name: user.name, emailVerified: user.emailVerified }
 }

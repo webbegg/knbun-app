@@ -21,4 +21,6 @@ export interface PublicUser {
   id: string
   email: string
   name: string
+  /** Whether they proved they own `email`. Accepting invites needs it. */
+  emailVerified: boolean
 }

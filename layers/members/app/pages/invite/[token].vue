@@ -97,6 +97,12 @@ const roleLabel = (role: InvitePreview['role']) => role === 'admin' ? 'an admin'
         />
       </template>
 
+      <VerifyEmailNotice
+        v-else-if="!invite.verified"
+        compact
+        reason="to join"
+      />
+
       <template v-else>
         <UAlert
           v-if="acceptError"

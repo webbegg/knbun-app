@@ -17,6 +17,8 @@ useHead({ title: () => shell.value?.workspace.name ?? 'knbun' })
 
 useWorkspaceCommands(shell, collapsed)
 
+const { needsVerification } = useEmailVerification()
+
 const mainLinks = computed<NavigationMenuItem[]>(() => [
   { label: 'Home', icon: 'i-lucide-house', to: `/${slug.value}`, exact: true }
 ])
@@ -135,7 +137,13 @@ const teamLinks = computed<NavigationMenuItem[]>(() => (shell.value?.teams ?? []
       </template>
 
       <template #footer="{ collapsed: isCollapsed }">
-        <UserMenu :collapsed="isCollapsed" />
+        <div class="flex w-full min-w-0 flex-col gap-2">
+          <VerifyEmailNotice
+            v-if="needsVerification && !isCollapsed"
+            compact
+          />
+          <UserMenu :collapsed="isCollapsed" />
+        </div>
       </template>
     </UDashboardSidebar>
 
