@@ -4,6 +4,10 @@ const GUEST_ONLY = new Set(['/login', '/signup'])
 export default defineNuxtRouteMiddleware((to) => {
   const { loggedIn } = useUserSession()
 
+  // Verification links work signed in or not: they may open in another browser.
+  if (to.path.startsWith('/verify-email/')) {
+    return
+  }
   if (GUEST_ONLY.has(to.path)) {
     return loggedIn.value ? navigateTo('/') : undefined
   }

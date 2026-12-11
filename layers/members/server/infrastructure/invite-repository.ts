@@ -102,8 +102,8 @@ export function createInviteRepository(db: Db): InviteRepository {
     },
 
     async findUser(userId) {
-      const [row] = await db.select({ email: users.email, kind: users.kind }).from(users).where(eq(users.id, userId)).limit(1)
-      return row
+      const [row] = await db.select({ email: users.email, kind: users.kind, emailVerifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, userId)).limit(1)
+      return row && { email: row.email, kind: row.kind, emailVerified: row.emailVerifiedAt !== null }
     }
   }
 }

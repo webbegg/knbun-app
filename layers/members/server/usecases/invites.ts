@@ -85,6 +85,7 @@ export async function previewInvite(deps: InviteDeps, userId: string, token: str
     role: invite.role,
     status: statusOf(invite, (deps.now ?? Date.now)()),
     forYou: user?.kind === 'human' && user.email === invite.email,
+    verified: user?.emailVerified ?? false,
     alreadyMember
   }
 }
@@ -95,6 +96,10 @@ export async function acceptInvite(deps: InviteDeps, userId: string, token: stri
   const user = await deps.invites.findUser(userId)
   if (user?.kind !== 'human' || user.email !== invite.email) {
     throw forbidden(`This invite is for ${invite.email}. Log in with that email to accept it.`)
+  }
+  // Signing up with the invited address proves nothing on its own: they must own it.
+  if (!user.emailVerified) {
+    throw forbidden(`Verify your email address first: we sent a link to ${invite.email}.`)
   }
   const slug = invite.workspace.slug
   const now = (deps.now ?? Date.now)()

@@ -8,8 +8,24 @@ export const users = sqliteTable('users', {
   passwordHash: text('password_hash').notNull(),
   /** Agents never log in with a password; they authenticate with API tokens. */
   kind: text('kind', { enum: ['human', 'agent'] }).notNull().default('human'),
+  /** When the person proved they own `email` (null: not yet). Agents never verify. */
+  emailVerifiedAt: integer('email_verified_at', { mode: 'timestamp_ms' }),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().default(sql`(unixepoch() * 1000)`)
 })
+
+/** Single-use links that prove someone owns an email address. Only a SHA-256 of the secret is stored. */
+export const emailVerifications = sqliteTable('email_verifications', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  /** The address the link was sent to; it only verifies the account while it still has it. */
+  email: text('email').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+  usedAt: integer('used_at', { mode: 'timestamp_ms' })
+}, t => [
+  index('email_verifications_user_idx').on(t.userId)
+])
 
 /** Bearer tokens. Only a SHA-256 of the secret is stored; the secret is shown once. */
 export const apiTokens = sqliteTable('api_tokens', {

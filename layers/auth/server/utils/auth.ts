@@ -3,12 +3,25 @@ import type { AuthDeps } from '#layers/auth/server/usecases/auth'
 import { createUserRepository } from '#layers/auth/server/infrastructure/user-repository'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
+import { createEmailVerificationRepository } from '#layers/auth/server/infrastructure/email-verification-repository'
+import type { VerificationDeps } from '#layers/auth/server/usecases/verification'
 
 /** Composition root for the auth use-cases. */
 export function useAuthDeps(): AuthDeps {
   return {
     users: createUserRepository(useDb()),
     hasher: { hash: hashPassword, verify: verifyPassword }
+  }
+}
+
+/** Composition root for email verification. */
+export function useVerificationDeps(event: H3Event): VerificationDeps {
+  const db = useDb()
+  return {
+    users: createUserRepository(db),
+    verifications: createEmailVerificationRepository(db),
+    mailer: useMailer(),
+    appUrl: useAppUrl(event)
   }
 }
 

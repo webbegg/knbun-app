@@ -95,6 +95,16 @@ pnpm typecheck
 
 `nuxt-auth-utils` seals sessions with `NUXT_SESSION_PASSWORD`, which must be at least 32 characters. Dev writes one into `.env`; set it explicitly in production.
 
+### Email
+
+Signup mails a link that verifies the address, and accepting an invite needs a verified address. Email goes through [Resend](https://resend.com)'s HTTP API.
+
+- `NUXT_MAIL_RESEND_API_KEY`: your Resend API key.
+- `NUXT_MAIL_FROM`: the sender, on a domain you verified with Resend, e.g. `knbun <hello@example.com>`.
+- `NUXT_APP_URL`: the public origin links point at, e.g. `https://knbun.example.com`. Required in production: it is never taken from the request's Host header.
+
+Without an API key, dev prints each email (with its link) to the server log, and production refuses to send. Accounts that existed before verification count as verified.
+
 ### Live updates
 
 Each open tab keeps one server-sent event stream (`/api/workspaces/:slug/events`). Two things follow:

@@ -12,10 +12,13 @@ const token = computed(() => String(route.params.token ?? ''))
 const { user, clear } = useUserSession()
 const queryCache = useQueryCache()
 
-const { data: invite, error, isLoading } = useQuery({
+const { data: invite, error, isLoading, refetch } = useQuery({
   key: () => ['invite', token.value],
-  query: () => $fetch<InvitePreview>(`/api/invites/${encodeURIComponent(token.value)}`)
+  query: () => $fetch<InvitePreview>(`/api/invites/${encodeURIComponent(token.value)}`),
+  // They may verify their email in another tab, then come back here.
+  refetchOnWindowFocus: 'always'
 })
+watch(() => user.value?.emailVerified, () => refetch())
 
 const notFound = computed(() => (error.value as { statusCode?: number } | null)?.statusCode === 404)
 const accepting = ref(false)
@@ -96,6 +99,12 @@ const roleLabel = (role: InvitePreview['role']) => role === 'admin' ? 'an admin'
           @click="switchAccount"
         />
       </template>
+
+      <VerifyEmailNotice
+        v-else-if="!invite.verified"
+        compact
+        reason="to join"
+      />
 
       <template v-else>
         <UAlert

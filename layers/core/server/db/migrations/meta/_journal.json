@@ -43,6 +43,13 @@
       "when": 1796984546735,
       "tag": "0005_issue_trash",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796998619579,
+      "tag": "0006_email_verification",
+      "breakpoints": true
     }
   ]
 }

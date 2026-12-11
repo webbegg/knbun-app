@@ -39,8 +39,8 @@ export interface InviteRepository {
    */
   accept(inviteId: string, userId: string, at: number): Promise<boolean>
   isMemberByEmail(workspaceId: string, email: string): Promise<boolean>
-  /** The account's email and whether it is a human (agents never accept invites). */
-  findUser(userId: string): Promise<{ email: string, kind: 'human' | 'agent' } | undefined>
+  /** The account's email, whether it is a human (agents never accept invites), and whether its email is verified. */
+  findUser(userId: string): Promise<{ email: string, kind: 'human' | 'agent', emailVerified: boolean } | undefined>
 }
 
 export interface MemberRepository {

@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createTestDb } from '#layers/core/server/db/testing'
 import { DomainError } from '#layers/core/shared/errors'
+import type { Db } from '#layers/core/server/db/client'
 import { createUserRepository } from '../infrastructure/user-repository'
+import { createEmailVerificationRepository } from '../infrastructure/email-verification-repository'
 import type { PasswordHasher } from '../domain/ports'
 import { logIn, signUp } from './auth'
 
@@ -13,15 +15,17 @@ const fakeHasher: PasswordHasher = {
 
 describe('auth use-cases', () => {
   let deps: Parameters<typeof signUp>[0]
+  let db: Db
 
   beforeEach(async () => {
-    deps = { users: createUserRepository(await createTestDb()), hasher: fakeHasher }
+    db = await createTestDb()
+    deps = { users: createUserRepository(db), hasher: fakeHasher }
   })
 
   it('signs up a user and returns only public fields', async () => {
     const user = await signUp(deps, { email: 'ana@example.com', name: 'Ana', password: 'correct horse' })
 
-    expect(user).toEqual({ id: expect.any(String), email: 'ana@example.com', name: 'Ana' })
+    expect(user).toEqual({ id: expect.any(String), email: 'ana@example.com', name: 'Ana', emailVerified: false })
     expect(user).not.toHaveProperty('passwordHash')
   })
 
@@ -36,6 +40,14 @@ describe('auth use-cases', () => {
     const created = await signUp(deps, { email: 'ana@example.com', name: 'Ana', password: 'correct horse' })
 
     await expect(logIn(deps, { email: 'ana@example.com', password: 'correct horse' })).resolves.toEqual(created)
+  })
+
+  it('reports on login whether the email is verified', async () => {
+    await deps.users.create({ id: 'old', email: 'old@example.com', name: 'Old', passwordHash: 'hashed:pw' })
+    await createEmailVerificationRepository(db).create({ id: 'v', userId: 'old', email: 'old@example.com', tokenHash: 'h', createdAt: 1, expiresAt: Date.now() + 60_000 }, { cooldownMs: 0, perDay: 1 })
+    await createEmailVerificationRepository(db).consume('v', 2)
+
+    expect(await logIn(deps, { email: 'old@example.com', password: 'pw' })).toMatchObject({ emailVerified: true })
   })
 
   it('gives the same error for a wrong password and an unknown email', async () => {

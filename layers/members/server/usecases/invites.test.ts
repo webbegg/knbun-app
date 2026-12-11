@@ -24,11 +24,12 @@ describe('invites', () => {
     db = await createTestDb()
     clock = Date.UTC(2026, 11, 11)
     deps = { invites: createInviteRepository(db), workspaces: workspaces(), now: () => clock }
+    const verified = new Date(clock)
     await db.insert(users).values([
-      { id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' },
-      { id: 'mia', email: 'mia@example.com', name: 'Mia', passwordHash: 'x' },
-      { id: 'bob', email: 'bob@example.com', name: 'Bob', passwordHash: 'x' },
-      { id: 'eve', email: 'eve@example.com', name: 'Eve', passwordHash: 'x' },
+      { id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x', emailVerifiedAt: verified },
+      { id: 'mia', email: 'mia@example.com', name: 'Mia', passwordHash: 'x', emailVerifiedAt: verified },
+      { id: 'bob', email: 'bob@example.com', name: 'Bob', passwordHash: 'x', emailVerifiedAt: verified },
+      { id: 'eve', email: 'eve@example.com', name: 'Eve', passwordHash: 'x', emailVerifiedAt: verified },
       { id: 'bot', email: 'bot@agents.knbun.invalid', name: 'Bot', passwordHash: '', kind: 'agent' }
     ])
     const { workspace } = await createWorkspace({ workspaces: workspaces() }, 'ana', { name: 'Acme', slug: 'acme' })
@@ -126,6 +127,16 @@ describe('invites', () => {
       expect(await workspaces().findMembership('acme', 'eve')).toBeUndefined()
     })
 
+    it('asks the invitee to verify their email first', async () => {
+      // Holding the link and signing up with its address is not enough: they must own the address.
+      await db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, 'bob'))
+      const { token } = await createInvite(deps, 'ana', 'acme', { email: 'bob@example.com' })
+
+      await expect(acceptInvite(deps, 'bob', token)).rejects.toMatchObject({ code: 'forbidden', message: expect.stringContaining('Verify your email') })
+      expect(await workspaces().findMembership('acme', 'bob')).toBeUndefined()
+      expect(await previewInvite(deps, 'bob', token)).toMatchObject({ forYou: true, verified: false })
+    })
+
     it('refuses an agent account', async () => {
       await db.update(users).set({ email: 'agent@example.com' }).where(eq(users.id, 'bot'))
       const { token } = await createInvite(deps, 'ana', 'acme', { email: 'agent@example.com' })
@@ -154,7 +165,7 @@ describe('invites', () => {
     })
 
     it('keeps the role of someone who is already a member', async () => {
-      await db.insert(users).values({ id: 'zoe', email: 'zoe@example.com', name: 'Zoe', passwordHash: 'x' })
+      await db.insert(users).values({ id: 'zoe', email: 'zoe@example.com', name: 'Zoe', passwordHash: 'x', emailVerifiedAt: new Date(clock) })
       const { token } = await createInvite(deps, 'ana', 'acme', { email: 'zoe@example.com', role: 'admin' })
       await db.insert(workspaceMembers).values({ workspaceId, userId: 'zoe', role: 'member' })
 
@@ -174,6 +185,7 @@ describe('invites', () => {
         role: 'member',
         status: 'pending',
         forYou: true,
+        verified: true,
         alreadyMember: false
       })
       expect(await previewInvite(deps, 'eve', token)).toMatchObject({ forYou: false })
