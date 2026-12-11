@@ -166,6 +166,13 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
 - **Names, not ids.** `mcp/vocabulary.ts` (pure, unit-tested) translates team keys, status names or kinds, priority labels and member names (or "me") to ids and back. Errors list the valid options, so a model can correct itself in one turn. `next_task` resumes started work before unstarted, then goes by priority.
 - Known limits: no per-token scopes (a token is its agent), no rate limiting, `list_issues` filters in memory over the unbounded team list, and agents can't delete or edit comments over MCP.
 
+### As built (slice 9a: invite links)
+- **A `members` layer** owns how people get into a workspace: `workspace_invites` (migration 0004), its repository and use-cases, the API, `/<workspace>/settings/members` and `/invite/<link>`. It depends on `auth` (users, secrets) and `workspace` (memberships, teams); the shell reaches it only through the palette ("Invite people").
+- **Single-use links, no email sending.** Owners and admins invite one email (normalised like signup) as admin or member. The link is `knbun_inv_` plus 32 random bytes, shown once; only its SHA-256 is stored (the helpers in `auth/server/usecases/secrets.ts` also back API tokens). A new invite to the same email revokes the pending one; inviting a current member is refused.
+- **Atomic accept.** One `db.batch` runs a guarded UPDATE that claims the invite (open, unexpired) and two `INSERT … SELECT … ON CONFLICT DO NOTHING` that only match if that UPDATE claimed it for this user at this instant. So a link works once, a lost race adds nobody, and an existing member keeps their role. Only the signed-in human account with the invited email can accept.
+- **The link is the secret:** the preview is `no-store`, and `/invite/**` is served with `Referrer-Policy: no-referrer`. Login and signup links keep `?redirect`, so a new person can sign up and land back on the invite.
+- Known limits: signup doesn't verify email ownership, so a leaked link can be used by whoever registers the invited address first (AR-14). Joining adds you to every team until teams can be chosen (AR-12). The members list, roles and removal come next (AR-11).
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
