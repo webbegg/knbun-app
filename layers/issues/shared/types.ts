@@ -15,6 +15,9 @@ export interface Issue {
   /** Epoch milliseconds. */
   createdAt: number
   updatedAt: number
+  /** Epoch ms while the issue is in the trash (read-only, restorable), else null. */
+  deletedAt: number | null
+  deletedBy: string | null
 }
 
 export type ActivityField = 'title' | 'state' | 'priority' | 'assignee' | 'parent'

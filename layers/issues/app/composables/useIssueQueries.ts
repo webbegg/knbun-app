@@ -9,7 +9,9 @@ export const issueKeys = {
   root: ['issues'] as const,
   workspace: (slug: string) => [...issueKeys.root, slug] as const,
   team: (slug: string, teamKey: string) => [...issueKeys.workspace(slug), 'team', teamKey] as const,
-  detail: (slug: string, identifier: string) => [...issueKeys.workspace(slug), 'detail', identifier.toUpperCase()] as const
+  detail: (slug: string, identifier: string) => [...issueKeys.workspace(slug), 'detail', identifier.toUpperCase()] as const,
+  /** Deleted issues of every team you're in. */
+  trash: (slug: string) => [...issueKeys.workspace(slug), 'trash'] as const
 }
 
 /** Kept outside issueKeys so issue patches (which walk every issueKeys entry) never touch timelines. */
@@ -58,6 +60,8 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
       if (event.scope === 'issue') {
         refresh(issueKeys.team(current, event.teamKey))
         refresh(issueKeys.detail(current, event.identifier))
+        // A delete or restore moves it in or out of the trash.
+        refresh(issueKeys.trash(current))
       }
       refresh(timelineKey(current, event.identifier))
     },
@@ -88,6 +92,13 @@ export function useIssueQuery(slug: MaybeRefOrGetter<string>, identifier: MaybeR
   })
 }
 
+export function useTrashQuery(slug: MaybeRefOrGetter<string>) {
+  return useQuery({
+    key: () => issueKeys.trash(toValue(slug)),
+    query: () => $fetch<Issue[]>(`${api(toValue(slug))}/trash`)
+  })
+}
+
 export function useIssueTimelineQuery(slug: MaybeRefOrGetter<string>, identifier: MaybeRefOrGetter<string>) {
   return useQuery({
     key: () => timelineKey(toValue(slug), toValue(identifier)),
@@ -103,6 +114,16 @@ function patchCachedIssue(queryCache: ReturnType<typeof useQueryCache>, slug: st
     }
     return cached?.id === id ? { ...cached, ...patch } : cached
   })
+}
+
+/** Patches every cached issue for which `patchFor` returns a patch. */
+function patchCachedIssues(queryCache: ReturnType<typeof useQueryCache>, slug: string, patchFor: (issue: Issue) => Partial<Issue> | undefined) {
+  const apply = (issue: Issue) => {
+    const patch = patchFor(issue)
+    return patch ? { ...issue, ...patch } : issue
+  }
+  queryCache.setQueriesData<Issue[] | Issue | undefined>({ key: issueKeys.workspace(slug) }, cached =>
+    Array.isArray(cached) ? cached.map(apply) : cached && apply(cached))
 }
 
 function errorMessage(error: unknown) {
@@ -143,6 +164,54 @@ export function useUpdateIssueMutation(slug: MaybeRefOrGetter<string>) {
       toast.add({ title: `Couldn't update ${issue.identifier}`, description: errorMessage(error), color: 'error' })
     }
   })
+}
+
+/**
+ * Delete (to the trash) and restore. Deleting leaves the team lists at once and marks
+ * an open issue page as deleted; restoring refetches, since the issue may be in no cache.
+ */
+export function useTrashMutations(slug: MaybeRefOrGetter<string>) {
+  const queryCache = useQueryCache()
+  const toast = useToast()
+  const url = (issue: Issue, path = '') => `${api(toValue(slug))}/issues/${encodeURIComponent(issue.identifier)}${path}`
+  const teamLists = () => [...issueKeys.workspace(toValue(slug)), 'team']
+  const settle = (done?: () => void) => {
+    done?.()
+    queryCache.invalidateQueries({ key: issueKeys.trash(toValue(slug)) })
+  }
+
+  const remove = useMutation({
+    mutation: (issue: Issue) => $fetch<Issue>(url(issue), { method: 'DELETE' }),
+    onMutate: (issue) => {
+      const done = beginWrite(queryCache, issueKeys.workspace(toValue(slug)))
+      queryCache.setQueriesData<Issue[] | undefined>({ key: teamLists() }, list => list?.filter(i => i.id !== issue.id))
+      // Sub-issues read as top-level while their parent is in the trash, as the server says.
+      patchCachedIssues(queryCache, toValue(slug), i => i.parentId === issue.id ? { parentId: null } : undefined)
+      patchCachedIssue(queryCache, toValue(slug), issue.id, { deletedAt: Date.now() })
+      return { done }
+    },
+    onSuccess: saved => patchCachedIssue(queryCache, toValue(slug), saved.id, saved),
+    onSettled: (_data, _error, _issue, context) => settle(context?.done),
+    onError: (error, issue) => {
+      queryCache.invalidateQueries({ key: issueKeys.workspace(toValue(slug)) })
+      toast.add({ title: `Couldn't delete ${issue.identifier}`, description: errorMessage(error), color: 'error' })
+    }
+  })
+
+  const restore = useMutation({
+    mutation: (issue: Issue) => $fetch<Issue>(url(issue, '/restore'), { method: 'POST' }),
+    onMutate: () => ({ done: writes.begin() }),
+    onSuccess: (saved) => {
+      patchCachedIssue(queryCache, toValue(slug), saved.id, saved)
+      queryCache.invalidateQueries({ key: teamLists() })
+    },
+    onSettled: (_data, _error, _issue, context) => settle(context?.done),
+    onError: (error, issue) => {
+      toast.add({ title: `Couldn't restore ${issue.identifier}`, description: errorMessage(error), color: 'error' })
+    }
+  })
+
+  return { remove: remove.mutateAsync, restore: restore.mutateAsync }
 }
 
 type CommentEntry = Extract<TimelineEntry, { kind: 'comment' }>

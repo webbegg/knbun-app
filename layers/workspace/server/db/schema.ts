@@ -27,6 +27,8 @@ export const teams = sqliteTable('teams', {
   workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   key: text('key').notNull(),
+  /** The last issue number handed out. Only ever grows, so a deleted issue's number is never reused. */
+  issueCounter: integer('issue_counter').notNull().default(0),
   createdAt: createdAt()
 }, t => [
   uniqueIndex('teams_workspace_key_idx').on(t.workspaceId, t.key)

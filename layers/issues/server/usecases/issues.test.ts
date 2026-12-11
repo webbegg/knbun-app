@@ -7,9 +7,10 @@ import { eq } from 'drizzle-orm'
 import { teamMembers, teams, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import { createCommentRepository } from '../infrastructure/comment-repository'
+import { issueActivity, issueComments, issues } from '../db/schema'
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
 import { createIssueRepository } from '../infrastructure/issue-repository'
-import { addComment, createIssue, deleteComment, getIssue, getIssueTimeline, listEventTopics, listTeamIssues, updateComment, updateIssue } from './issues'
+import { addComment, createIssue, deleteComment, deleteIssue, getIssue, getIssueTimeline, listDeletedIssues, listEventTopics, listTeamIssues, purgeDeletedIssues, restoreIssue, TRASH_DAYS, updateComment, updateIssue } from './issues'
 import type { IssueChange } from '../../shared/events'
 import type { IssueDeps } from './issues'
 
@@ -204,6 +205,162 @@ describe('issue use-cases', () => {
 
     await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { assigneeId: bob })).rejects.toMatchObject({ code: 'invalid' })
     expect(await updateIssue(deps, ana, 'acme-rocket', 'AR-1', { assigneeId: null })).toMatchObject({ assigneeId: null })
+  })
+
+  describe('trash', () => {
+    const titles = async () => (await listTeamIssues(deps, ana, 'acme-rocket', 'AR')).map(i => i.identifier)
+
+    it('moves a deleted issue out of the list, and never hands its number out again', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Two' })
+
+      const deleted = await deleteIssue(deps, ana, 'acme-rocket', 'AR-2')
+
+      expect(deleted).toMatchObject({ identifier: 'AR-2', deletedBy: ana })
+      expect(deleted.deletedAt).toEqual(expect.any(Number))
+      expect(await titles()).toEqual(['AR-1'])
+      expect((await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Three' })).identifier).toBe('AR-3')
+    })
+
+    it('catches up if the counter is ever behind the numbers in use, instead of failing', async () => {
+      // E.g. an instance still on the old code created issues after the backfill ran.
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Two' })
+      await db.update(teams).set({ issueCounter: 0 })
+
+      expect((await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Three' })).identifier).toBe('AR-3')
+      expect((await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Four' })).identifier).toBe('AR-4')
+    })
+
+    it('never writes to an issue that went to the trash after it was checked', async () => {
+      const issue = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      await deps.issues.trash(issue.id, ana) // A racing delete, after updateIssue's check.
+
+      expect(await deps.issues.update(issue.id, { title: 'Late' }, { actorId: ana, changes: [{ field: 'title', from: 'One', to: 'Late' }] })).toBeUndefined()
+
+      expect(await getIssue(deps, ana, 'acme-rocket', 'AR-1')).toMatchObject({ title: 'One' })
+      expect(await db.select().from(issueActivity)).toEqual([])
+    })
+
+    it('says so when the chosen parent is in the trash', async () => {
+      const parent = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Parent' })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      await expect(createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'x', parentId: parent.id })).rejects.toThrow('AR-1 is deleted')
+    })
+
+    it('keeps numbers unique after the trash is purged', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      expect(await purgeDeletedIssues(deps.issues, Date.now() + (TRASH_DAYS + 1) * 86_400_000)).toBe(1)
+
+      await expect(getIssue(deps, ana, 'acme-rocket', 'AR-1')).rejects.toMatchObject({ code: 'not_found' })
+      expect((await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Two' })).identifier).toBe('AR-2')
+    })
+
+    it('purges only what has been in the trash long enough, with its comments', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Old' })
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Kept' })
+      await addComment(deps, ana, 'acme-rocket', 'AR-1', { body: 'Bye' })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      expect(await purgeDeletedIssues(deps.issues, Date.now() + (TRASH_DAYS - 1) * 86_400_000)).toBe(0)
+      expect(await purgeDeletedIssues(deps.issues, Date.now() + (TRASH_DAYS + 1) * 86_400_000)).toBe(1)
+
+      expect(await titles()).toEqual(['AR-2'])
+      expect(await db.select().from(issueComments)).toEqual([])
+    })
+
+    it('still shows a deleted issue by its identifier, but refuses changes until it is restored', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      const comment = await addComment(deps, ana, 'acme-rocket', 'AR-1', { body: 'Hi' })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      expect(await getIssue(deps, ana, 'acme-rocket', 'AR-1')).toMatchObject({ title: 'One', deletedBy: ana })
+      expect(await getIssueTimeline(deps, ana, 'acme-rocket', 'AR-1')).toHaveLength(2)
+      await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { priority: 1 })).rejects.toMatchObject({ code: 'conflict' })
+      await expect(addComment(deps, ana, 'acme-rocket', 'AR-1', { body: 'x' })).rejects.toMatchObject({ code: 'conflict' })
+      await expect(updateComment(deps, ana, 'acme-rocket', 'AR-1', comment.id, { body: 'x' })).rejects.toMatchObject({ code: 'conflict' })
+      await expect(deleteComment(deps, ana, 'acme-rocket', 'AR-1', comment.id)).rejects.toMatchObject({ code: 'conflict' })
+
+      const restored = await restoreIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      expect(restored).toMatchObject({ identifier: 'AR-1', deletedAt: null, deletedBy: null })
+      expect(await titles()).toEqual(['AR-1'])
+      expect(await updateIssue(deps, ana, 'acme-rocket', 'AR-1', { priority: 1 })).toMatchObject({ priority: 1 })
+    })
+
+    it('treats deleting or restoring twice as done', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      const first = await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+      published = []
+
+      expect(await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')).toMatchObject({ deletedAt: first.deletedAt })
+      await restoreIssue(deps, ana, 'acme-rocket', 'AR-1')
+      await restoreIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      expect(published).toHaveLength(1)
+    })
+
+    it('lists the trash of your own teams, newest first', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Two' })
+      await createIssue(deps, bob, 'bobco', 'BOB', { title: 'Bob’s' })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-2')
+      await deleteIssue(deps, bob, 'bobco', 'BOB-1')
+      // Same millisecond is possible: make the order explicit.
+      await db.update(issues).set({ deletedAt: new Date(1_000) }).where(eq(issues.number, 1))
+
+      expect((await listDeletedIssues(deps, ana, 'acme-rocket')).map(i => i.identifier)).toEqual(['AR-2', 'AR-1'])
+      await expect(listDeletedIssues(deps, bob, 'acme-rocket')).rejects.toMatchObject({ code: 'not_found' })
+    })
+
+    it('hides deletion from people outside the team', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+
+      await expect(deleteIssue(deps, bob, 'acme-rocket', 'AR-1')).rejects.toMatchObject({ code: 'not_found' })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+      await expect(restoreIssue(deps, bob, 'acme-rocket', 'AR-1')).rejects.toMatchObject({ code: 'not_found' })
+    })
+
+    it('detaches sub-issues while their parent is deleted, and reattaches them on restore', async () => {
+      const parent = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Parent' })
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Child', parentId: parent.id })
+
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      expect(await getIssue(deps, ana, 'acme-rocket', 'AR-2')).toMatchObject({ parentId: null })
+      expect((await listTeamIssues(deps, ana, 'acme-rocket', 'AR'))[0]).toMatchObject({ parentId: null })
+      await expect(createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'x', parentId: parent.id })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-2', { parentId: parent.id })).rejects.toMatchObject({ code: 'invalid' })
+
+      await restoreIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      expect(await getIssue(deps, ana, 'acme-rocket', 'AR-2')).toMatchObject({ parentId: parent.id })
+    })
+
+    it('refuses a parent change that would close a loop through a deleted issue', async () => {
+      // A <- B <- C, then B is deleted; making A a sub-issue of C would loop once B is back.
+      const a = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'A' })
+      const b = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'B', parentId: a.id })
+      const c = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'C', parentId: b.id })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-2')
+
+      await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { parentId: c.id })).rejects.toMatchObject({ code: 'invalid' })
+    })
+
+    it('publishes deleting and restoring to the team', async () => {
+      const issue = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      published = []
+
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+      await restoreIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      const change = { topic: `team:${issue.teamId}`, change: { scope: 'issue', teamKey: 'AR', identifier: 'AR-1' } }
+      expect(published).toEqual([change, change])
+    })
   })
 
   describe('change events', () => {

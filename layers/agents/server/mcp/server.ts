@@ -4,7 +4,7 @@ import { z, ZodError } from 'zod'
 import { DomainError, invalid } from '#layers/core/shared/errors'
 import { PRIORITIES, compareIssues } from '#layers/issues/shared/domain'
 import type { Issue, IssueActivity, TimelineEntry } from '#layers/issues/shared/types'
-import { addComment, createIssue, getIssue, getIssueTimeline, listTeamIssues, updateIssue } from '#layers/issues/server/usecases/issues'
+import { addComment, createIssue, deleteIssue, getIssue, getIssueTimeline, listTeamIssues, restoreIssue, TRASH_DAYS, updateIssue } from '#layers/issues/server/usecases/issues'
 import type { IssueDeps } from '#layers/issues/server/usecases/issues'
 import { getWorkspaceShell, listMyWorkspaces } from '#layers/workspace/server/usecases/workspace'
 import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
@@ -114,6 +114,9 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
     ])
     return {
       ...vocab.describe(issue, identifiers),
+      ...issue.deletedAt === null
+        ? {}
+        : { deleted: true, deletedAt: new Date(issue.deletedAt).toISOString(), deletedBy: issue.deletedBy ? vocab.memberName(issue.deletedBy) : null },
       team: team.key,
       description: issue.description,
       subIssues: all.filter(i => i.parentId === issue.id).map(i => vocab.describe(i, identifiers)),
@@ -267,6 +270,32 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
       parentId: await parentId(slug, team, args.parent)
     })
     return vocab.describe(updated, (await teamIssues(slug, team)).identifiers)
+  }))
+
+  server.registerTool('delete_issue', {
+    title: 'Delete an issue',
+    description: `Moves an issue to the trash: it leaves every list and can't be changed, but restore_issue brings it back for ${TRASH_DAYS} days. Its number is never reused.`,
+    inputSchema: { identifier: z.string() },
+    annotations: { destructiveHint: true, idempotentHint: true }
+  }, ({ identifier }) => answer(async () => {
+    const { shell, vocab, slug } = await load()
+    const id = identifier.trim().toUpperCase()
+    const team = teamOf(shell, id)
+    const deleted = await deleteIssue(issues, userId, slug, id)
+    return { ...vocab.describe(deleted, (await teamIssues(slug, team)).identifiers), deleted: true }
+  }))
+
+  server.registerTool('restore_issue', {
+    title: 'Restore a deleted issue',
+    description: 'Takes an issue out of the trash, with its sub-issues and history as they were.',
+    inputSchema: { identifier: z.string() },
+    annotations: { idempotentHint: true }
+  }, ({ identifier }) => answer(async () => {
+    const { shell, vocab, slug } = await load()
+    const id = identifier.trim().toUpperCase()
+    const team = teamOf(shell, id)
+    const restored = await restoreIssue(issues, userId, slug, id)
+    return { ...vocab.describe(restored, (await teamIssues(slug, team)).identifiers), deleted: false }
   }))
 
   server.registerTool('add_comment', {
