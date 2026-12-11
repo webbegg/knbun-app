@@ -113,6 +113,10 @@ export async function acceptInvite(deps: InviteDeps, userId: string, token: stri
   }
 
   if (!await deps.invites.accept(invite.id, userId, now)) {
+    // Lost the claim: usually to this person's own double submit, which already let them in.
+    if (await deps.workspaces.findMembership(slug, userId)) {
+      return { slug }
+    }
     throw conflict('This invite has already been used')
   }
   return { slug }

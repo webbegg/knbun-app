@@ -11,7 +11,8 @@ export function generateSecret(prefix: string): string {
 
 /** Matches exactly what `generateSecret(prefix)` produces. */
 export function secretPattern(prefix: string): RegExp {
-  return new RegExp(`^${prefix}[\\w-]{43}$`)
+  const literal = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`^${literal}[\\w-]{43}$`)
 }
 
 export async function hashSecret(secret: string): Promise<string> {

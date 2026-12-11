@@ -11,6 +11,7 @@ import { workspaceInvites } from '../db/schema'
 import { createInviteRepository } from '../infrastructure/invite-repository'
 import { acceptInvite, createInvite, listInvites, previewInvite, revokeInvite } from './invites'
 import type { InviteDeps } from './invites'
+import { hashSecret as hashOf } from '#layers/auth/server/usecases/secrets'
 
 describe('invites', () => {
   let db: Db
@@ -104,6 +105,18 @@ describe('invites', () => {
       const results = await Promise.all([deps.invites.accept(invite.id, 'bob', clock), deps.invites.accept(invite.id, 'bob', clock + 1)])
 
       expect(results.filter(Boolean)).toHaveLength(1)
+    })
+
+    it('lets a double-submitted accept by the invitee land in the workspace', async () => {
+      const { token } = await createInvite(deps, 'ana', 'acme', { email: 'bob@example.com' })
+
+      // The second request read the invite while it was still pending, then lost the claim.
+      const invites = deps.invites
+      const stale = await invites.findByTokenHash(await hashOf(token))
+      await acceptInvite(deps, 'bob', token)
+      const racing = { ...deps, invites: { ...invites, findByTokenHash: async () => stale } }
+
+      expect(await acceptInvite(racing, 'bob', token)).toEqual({ slug: 'acme' })
     })
 
     it('refuses a different account, naming the invited email', async () => {
