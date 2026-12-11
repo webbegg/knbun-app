@@ -188,6 +188,16 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
 - **Palette actions follow the role:** `useCachedRole()` reads the cached shell, so plugins hide "Create team" and "Invite people" from members.
 - **Known limits:** a rename reaches other people's sidebars only on their next shell refetch. There is no team deletion or archiving yet.
 
+### As built (slice 9d: trash)
+- **Deleting goes to a trash, like Linear.** `issues.deleted_at` and `deleted_by` mark it. Trashed issues leave every list (team lists, MCP `list_issues` and `next_task`) but still open by identifier, read-only behind a banner with Restore. Changes and comments get 409, and the repository's update re-checks the trash inside its transaction, so a racing delete wins. **Recently deleted** (`/:workspace/trash`, or the palette) lists your teams' trash. An hourly in-process job purges anything older than `TRASH_DAYS` (30), and comments and activity cascade.
+- **Numbers are never reused.** `teams.issue_counter` is bumped in the same transaction as the insert, never below the highest number in use, so it can't get stuck. Migration 0005 backfills it from each team's highest number.
+- **Sub-issues of a trashed parent** read as top-level (a SQL `CASE` over the stored link), and restoring the parent brings the link back. Parent checks still walk trashed issues, so a restore can't close a loop.
+- **UI:** Delete issue (⌘/Ctrl ⌫, or the palette) acts on the selection, the focused row or the open issue, and its toast's Undo restores it. MCP has `delete_issue` and `restore_issue`.
+- **Known limits:**
+  - A comment racing a delete can still land on the trashed issue.
+  - Clearing the parent of a sub-issue whose parent is trashed drops the stored link without an activity row.
+  - Purging happens per server process.
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
