@@ -73,6 +73,9 @@ export async function addTeamMember(deps: TeamDeps, actorId: string, slug: strin
   if (refusal) {
     throw forbidden(refusal)
   }
+  if (team.memberIds.includes(userId)) {
+    return // Already in: nothing changes, so their live updates needn't reconnect.
+  }
   if (!await deps.teams.addMember(workspace.id, team.id, userId)) {
     throw notFound('Member not found')
   }

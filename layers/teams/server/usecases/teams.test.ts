@@ -124,10 +124,12 @@ describe('teams', () => {
     it('lets an admin add anyone in the workspace, once', async () => {
       await createTeam(deps, 'max', 'acme', { name: 'Design', key: 'DES' })
 
+      revoked = []
       await addTeamMember(deps, 'max', 'acme', 'DES', 'ana')
       await addTeamMember(deps, 'max', 'acme', 'DES', 'ana')
 
       expect(await membersOf('DES')).toEqual(['ana', 'max'])
+      expect(revoked).toEqual([membershipTopic(workspaceId, 'ana')])
     })
 
     it('refuses members adding others, and people outside the workspace', async () => {
@@ -165,6 +167,18 @@ describe('teams', () => {
 
       expect(await membersOf('ACM')).toEqual([])
       expect((await listTeams(deps, 'mia', 'acme')).map(t => t.key)).toEqual(['ACM'])
+    })
+
+    it('changes nothing for someone who is not in the team, even if issues there are still theirs', async () => {
+      // E.g. an agent deleted on the agents page: off every team, still the assignee.
+      await addIssue('ACM', 'i1', 'max')
+      await db.delete(teamMembers).where(and(eq(teamMembers.teamId, await teamId('ACM')), eq(teamMembers.userId, 'max')))
+
+      await expect(removeTeamMember(deps, 'ana', 'acme', 'ACM', 'max')).rejects.toMatchObject({ code: 'not_found' })
+
+      expect(await assigneeOf('i1')).toBe('max')
+      expect(await db.select().from(issueActivity)).toEqual([])
+      expect(revoked).toEqual([])
     })
 
     it('refuses members removing others, and people not in the team', async () => {

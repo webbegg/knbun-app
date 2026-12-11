@@ -65,19 +65,20 @@ export function createTeamRepository(db: Db): TeamRepository {
     },
 
     async removeMember(teamId, userId, actorId, at) {
-      // The unassignment only applies once they are really off the team (an assignee must
-      // be in the issue's team). `gone` means "not in the team", so a second, racing call
-      // finds nothing left to unassign. All of it is one transaction.
-      const gone = sql`NOT EXISTS (SELECT 1 FROM team_members WHERE team_id = ${teamId} AND user_id = ${userId})`
-      const [removed] = await db.batch([
-        db.run(sql`DELETE FROM team_members WHERE team_id = ${teamId} AND user_id = ${userId}`),
+      // An assignee must be in the issue's team, so their issues there are unassigned, but
+      // only if this call takes them off it: each statement checks they are still in the
+      // team, and the DELETE runs last. Someone already off it (e.g. a deleted agent still
+      // assigned) is left alone. One transaction, so a racing second call finds them gone.
+      const inTeam = sql`EXISTS (SELECT 1 FROM team_members WHERE team_id = ${teamId} AND user_id = ${userId})`
+      const results = await db.batch([
         db.run(sql`INSERT INTO issue_activity (id, issue_id, actor_id, field, from_value, to_value, created_at)
           SELECT lower(hex(randomblob(16))), id, ${actorId}, 'assignee', ${userId}, NULL, ${at}
-          FROM issues WHERE team_id = ${teamId} AND assignee_id = ${userId} AND ${gone}`),
+          FROM issues WHERE team_id = ${teamId} AND assignee_id = ${userId} AND ${inTeam}`),
         db.run(sql`UPDATE issues SET assignee_id = NULL, updated_at = ${at}
-          WHERE team_id = ${teamId} AND assignee_id = ${userId} AND ${gone}`)
+          WHERE team_id = ${teamId} AND assignee_id = ${userId} AND ${inTeam}`),
+        db.run(sql`DELETE FROM team_members WHERE team_id = ${teamId} AND user_id = ${userId}`)
       ])
-      return removed.rowsAffected > 0
+      return results[2].rowsAffected > 0
     }
   }
 }
