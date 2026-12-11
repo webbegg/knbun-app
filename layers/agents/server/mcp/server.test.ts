@@ -52,7 +52,25 @@ describe('knbun MCP server', () => {
   it('offers the issue tools', async () => {
     const { tools } = await client.listTools()
 
-    expect(tools.map(t => t.name).sort()).toEqual(['add_comment', 'create_issue', 'get_issue', 'get_workspace', 'list_issues', 'next_task', 'update_issue'])
+    expect(tools.map(t => t.name).sort()).toEqual(['add_comment', 'create_issue', 'delete_issue', 'get_issue', 'get_workspace', 'list_issues', 'next_task', 'restore_issue', 'update_issue'])
+  })
+
+  it('deletes an issue to the trash and restores it', async () => {
+    await call('create_issue', { title: 'Oops', assignee: 'me' })
+
+    const deleted = (await call('delete_issue', { identifier: 'ar-1' })).json()
+
+    expect(deleted).toMatchObject({ identifier: 'AR-1', deleted: true })
+    expect((await call('list_issues')).json().issues).toEqual([])
+    expect((await call('next_task')).text).toContain('Nothing is assigned to you')
+    expect((await call('get_issue', { identifier: 'AR-1' })).json()).toMatchObject({ deleted: true })
+    const refused = await call('update_issue', { identifier: 'AR-1', title: 'x' })
+    expect(refused).toMatchObject({ isError: true, text: 'AR-1 is deleted. Restore it first.' })
+    expect((await call('create_issue', { title: 'Next' })).json().identifier).toBe('AR-2')
+
+    expect((await call('restore_issue', { identifier: 'AR-1' })).json()).toMatchObject({ identifier: 'AR-1', deleted: false })
+    expect((await call('list_issues')).json().issues.map((i: { identifier: string }) => i.identifier).sort()).toEqual(['AR-1', 'AR-2'])
+    expect(published).toContain('issue:AR-1')
   })
 
   it('describes the workspace in names an agent can use', async () => {

@@ -1,8 +1,8 @@
-import { forbidden, invalid, notFound } from '#layers/core/shared/errors'
+import { conflict, forbidden, invalid, notFound } from '#layers/core/shared/errors'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
-import { createIssueSchema, issueIdentifier, parseIssueIdentifier, updateIssueSchema } from '../../shared/domain'
+import { createIssueSchema, issueIdentifier, parseIssueIdentifier, TRASH_DAYS, updateIssueSchema } from '../../shared/domain'
 import type { CreateIssueInput, UpdateIssueInput } from '../../shared/domain'
 import { buildTimeline, commentInputSchema, createsParentCycle, issueChanges } from '../../shared/detail'
 import type { CommentInput } from '../../shared/detail'
@@ -53,6 +53,15 @@ async function requireIssue(deps: IssueDeps, userId: string, slug: string, ident
   return { team, record }
 }
 
+/** Like requireIssue, for changes: an issue in the trash is read-only until restored. */
+async function requireLiveIssue(deps: IssueDeps, userId: string, slug: string, identifier: string) {
+  const found = await requireIssue(deps, userId, slug, identifier)
+  if (found.record.deletedAt !== null) {
+    throw conflict(`${issueIdentifier(found.team.key, found.record.number)} is deleted. Restore it first.`)
+  }
+  return found
+}
+
 function assertBelongsToTeam(team: TeamWithStates, patch: { stateId?: string, assigneeId?: string | null }) {
   if (patch.stateId !== undefined && !team.states.some(s => s.id === patch.stateId)) {
     throw invalid('That status does not belong to this team')
@@ -67,9 +76,10 @@ async function assertValidParent(deps: IssueDeps, team: TeamWithStates, issueId:
   if (!parentId) {
     return
   }
+  // Trashed issues stay in the map: restoring one must not close a loop.
   const links = await deps.issues.listParentLinks(team.id)
   const parentOf = new Map(links.map(link => [link.id, link.parentId]))
-  if (!parentOf.has(parentId)) {
+  if (!links.some(link => link.id === parentId && !link.deleted)) {
     throw invalid('The parent issue must belong to this team')
   }
   if (createsParentCycle(issueId, parentId, parentOf)) {
@@ -120,7 +130,7 @@ export async function getIssue(deps: IssueDeps, userId: string, slug: string, id
 }
 
 export async function updateIssue(deps: IssueDeps, userId: string, slug: string, identifier: string, input: UpdateIssueInput): Promise<Issue> {
-  const { team, record } = await requireIssue(deps, userId, slug, identifier)
+  const { team, record } = await requireLiveIssue(deps, userId, slug, identifier)
   const patch = updateIssueSchema.parse(input)
   assertBelongsToTeam(team, patch)
   await assertValidParent(deps, team, record.id, patch.parentId)
@@ -143,7 +153,7 @@ export async function getIssueTimeline(deps: IssueDeps, userId: string, slug: st
 }
 
 export async function addComment(deps: IssueDeps, userId: string, slug: string, identifier: string, input: CommentInput): Promise<IssueComment> {
-  const { team, record } = await requireIssue(deps, userId, slug, identifier)
+  const { team, record } = await requireLiveIssue(deps, userId, slug, identifier)
   const { body } = commentInputSchema.parse(input)
   const comment = await deps.comments.create({ id: crypto.randomUUID(), issueId: record.id, authorId: userId, body })
   publish(deps, team, 'timeline', record.number)
@@ -152,7 +162,7 @@ export async function addComment(deps: IssueDeps, userId: string, slug: string, 
 
 /** The comment, if it is on this issue and written by the user. */
 async function requireOwnComment(deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string) {
-  const { team, record } = await requireIssue(deps, userId, slug, identifier)
+  const { team, record } = await requireLiveIssue(deps, userId, slug, identifier)
   const comment = await deps.comments.find(record.id, commentId)
   if (!comment) {
     throw notFound('Comment not found')
@@ -178,6 +188,48 @@ export async function deleteComment(deps: IssueDeps, userId: string, slug: strin
   const { team, record, comment } = await requireOwnComment(deps, userId, slug, identifier, commentId)
   await deps.comments.delete(comment.id)
   publish(deps, team, 'timeline', record.number)
+}
+
+export { TRASH_DAYS }
+
+/**
+ * Moves an issue to the trash. Any team member may, as with every other change.
+ * Deleting one that is already there returns it unchanged.
+ */
+export async function deleteIssue(deps: IssueDeps, userId: string, slug: string, identifier: string): Promise<Issue> {
+  const { team, record } = await requireIssue(deps, userId, slug, identifier)
+  const trashed = record.deletedAt === null ? await deps.issues.trash(record.id, userId) : undefined
+  if (trashed) {
+    publish(deps, team, 'issue', trashed.number)
+  }
+  return toIssue(team, trashed ?? record)
+}
+
+/** Takes an issue out of the trash, sub-issues and all. Restoring one that isn't there returns it unchanged. */
+export async function restoreIssue(deps: IssueDeps, userId: string, slug: string, identifier: string): Promise<Issue> {
+  const { team, record } = await requireIssue(deps, userId, slug, identifier)
+  const restored = record.deletedAt === null ? undefined : await deps.issues.restore(record.id)
+  if (restored) {
+    publish(deps, team, 'issue', restored.number)
+  }
+  return toIssue(team, restored ?? record)
+}
+
+/** The trash of every team the user is in, most recently deleted first. */
+export async function listDeletedIssues(deps: IssueDeps, userId: string, slug: string): Promise<Issue[]> {
+  const membership = await deps.workspaces.findMembership(slug, userId)
+  if (!membership) {
+    throw notFound('Workspace not found')
+  }
+  const teams = await deps.workspaces.listTeamsWithStates(membership.workspace.id, userId)
+  const teamById = new Map(teams.map(team => [team.id, team]))
+  const records = await deps.issues.listDeleted(teams.map(team => team.id))
+  return records.map(record => toIssue(teamById.get(record.teamId)!, record))
+}
+
+/** Deletes for good what has been in the trash longer than TRASH_DAYS. Their numbers stay used. */
+export function purgeDeletedIssues(issues: IssueRepository, now = Date.now()): Promise<number> {
+  return issues.purgeDeletedBefore(now - TRASH_DAYS * 86_400_000)
 }
 
 /** The topics a member may follow in a workspace: one per team they belong to. Non-members get not_found. */

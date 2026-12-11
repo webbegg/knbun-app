@@ -47,7 +47,9 @@ function submit() {
     parentId: props.parent?.id ?? null,
     creatorId: user.value.id,
     createdAt: now,
-    updatedAt: now
+    updatedAt: now,
+    deletedAt: null,
+    deletedBy: null
   }
   mutate({ teamKey: team.value.key, input: { ...form, title: draft.title, parentId: draft.parentId }, draft })
   open.value = false

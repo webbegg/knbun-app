@@ -74,7 +74,7 @@ describe('MCP vocabulary', () => {
   it('describes an issue with names instead of ids', () => {
     const issue: Issue = {
       id: 'i1', teamId: 't-ar', number: 2, identifier: 'AR-2', title: 'Fix', description: 'Body', stateId: 's-doing',
-      priority: 2, assigneeId: 'ana', parentId: 'i0', creatorId: 'bot', createdAt: 0, updatedAt: 0
+      priority: 2, assigneeId: 'ana', parentId: 'i0', creatorId: 'bot', createdAt: 0, updatedAt: 0, deletedAt: null, deletedBy: null
     }
 
     expect(vocab.describe(issue, new Map([['i0', 'AR-1']]))).toEqual({

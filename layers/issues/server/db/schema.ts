@@ -21,9 +21,13 @@ export const issues = sqliteTable('issues', {
   parentId: text('parent_id').references((): AnySQLiteColumn => issues.id, { onDelete: 'set null' }),
   creatorId: text('creator_id').notNull().references(() => users.id),
   createdAt: timestamp('created_at'),
-  updatedAt: timestamp('updated_at')
+  updatedAt: timestamp('updated_at'),
+  /** Set while the issue is in the trash; it is purged for good some days later. */
+  deletedAt: integer('deleted_at', { mode: 'timestamp_ms' }),
+  deletedBy: text('deleted_by').references(() => users.id, { onDelete: 'set null' })
 }, t => [
   uniqueIndex('issues_team_number_idx').on(t.teamId, t.number),
+  index('issues_deleted_idx').on(t.deletedAt),
   index('issues_state_idx').on(t.stateId),
   index('issues_assignee_idx').on(t.assigneeId),
   index('issues_parent_idx').on(t.parentId)

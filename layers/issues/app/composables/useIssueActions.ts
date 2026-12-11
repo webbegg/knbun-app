@@ -7,11 +7,11 @@ import type { IssueContext } from './useIssueContext'
 export type IssueCreateDefaults = Pick<CreateIssueInput, 'stateId' | 'priority' | 'assigneeId'>
 
 /**
- * Issue commands for the palette and keyboard (C, S, P, A, I). They act on
+ * Issue commands for the palette and keyboard (C, S, P, A, I, ⌘⌫). They act on
  * whatever `targets` returns: the selection or focused row in a list, or the open issue.
  * Takes the context explicitly because the caller is usually the component that provides it.
  */
-export function useIssueActions({ update }: IssueContext, targets: () => Issue[]) {
+export function useIssueActions({ update, remove }: IssueContext, targets: () => Issue[]) {
   const { user } = useUserSession()
 
   const picker = reactive({ open: false, kind: 'state' as IssuePropertyKind, targets: [] as Issue[] })
@@ -53,7 +53,8 @@ export function useIssueActions({ update }: IssueContext, targets: () => Issue[]
           disabled: none,
           onSelect: () => openPicker(kind)
         })),
-        { id: 'issue-assign-me', label: 'Assign to me', icon: 'i-lucide-user-round-check', shortcut: 'i', disabled: none, onSelect: assignToMe }
+        { id: 'issue-assign-me', label: 'Assign to me', icon: 'i-lucide-user-round-check', shortcut: 'i', disabled: none, onSelect: assignToMe },
+        { id: 'issue-delete', label: 'Delete issue', icon: 'i-lucide-trash-2', shortcut: 'meta_backspace', disabled: none, onSelect: () => remove(targets()) }
       ]
     }
   })

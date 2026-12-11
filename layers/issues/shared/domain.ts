@@ -13,6 +13,9 @@ export type Priority = typeof PRIORITIES[number]['value']
 export const TITLE_MAX = 255
 export const DESCRIPTION_MAX = 10_000
 
+/** How long a deleted issue stays in the trash (restorable) before it is purged for good. */
+export const TRASH_DAYS = 30
+
 export function issueIdentifier(teamKey: string, number: number): string {
   return `${teamKey}-${number}`
 }

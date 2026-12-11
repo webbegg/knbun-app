@@ -11,6 +11,9 @@ export interface IssueContext {
   memberById: ComputedRef<Map<string, Member>>
   /** Optimistic update. Property changes (status, priority, assignee) can be undone from a toast or ⌘/Ctrl Z. */
   update: (issues: readonly Issue[], patch: UpdateIssueInput) => void
+  /** Moves issues to the trash, with Undo (restore) on the toast and ⌘/Ctrl Z. */
+  remove: (issues: readonly Issue[]) => void
+  restore: (issue: Issue) => Promise<unknown>
 }
 
 const KEY: InjectionKey<IssueContext> = Symbol('issue-context')
@@ -26,9 +29,10 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
   const members = computed(() => shell.value?.members ?? [])
   const memberById = computed(() => new Map(members.value.map(m => [m.id, m])))
   const { mutate, mutateAsync } = useUpdateIssueMutation(slug)
+  const trash = useTrashMutations(slug)
   const toast = useToast()
 
-  function offerUndo(title: string, revert: () => void) {
+  function offerUndo(title: string, revert: () => void, icon?: string) {
     let toastId: string | number = ''
     const entry = {
       run: () => {
@@ -45,6 +49,7 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
     }, UNDO_MS)
     toastId = toast.add({
       title,
+      icon,
       'duration': UNDO_MS,
       'actions': [{ label: 'Undo', color: 'neutral', variant: 'outline', onClick: entry.run }],
       'onUpdate:open': (open: boolean) => {
@@ -80,6 +85,21 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
     })
   }
 
+  function remove(issues: readonly Issue[]) {
+    // Drafts (number 0) are not saved yet; trashed ones are already gone.
+    const targets = issues.filter(i => i.number > 0 && i.deletedAt === null)
+    if (targets.length === 0) {
+      return
+    }
+    void Promise.allSettled(targets.map(issue => trash.remove(issue))).then((results) => {
+      const landed = targets.filter((_, index) => results[index]!.status === 'fulfilled')
+      if (landed.length > 0) {
+        const title = landed.length === 1 ? `Deleted ${landed[0]!.identifier}` : `Deleted ${landed.length} issues`
+        offerUndo(title, () => landed.forEach(issue => void trash.restore(issue)), 'i-lucide-trash-2')
+      }
+    })
+  }
+
   registerCommands('issues:undo', () => ({
     id: 'issues:undo',
     label: 'Edit',
@@ -94,7 +114,7 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
     }]
   }))
 
-  const context: IssueContext = { slug, team, members, memberById, update }
+  const context: IssueContext = { slug, team, members, memberById, update, remove, restore: trash.restore }
   provide(KEY, context)
   return context
 }

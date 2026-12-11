@@ -16,6 +16,9 @@ export interface IssueRecord {
   creatorId: string
   createdAt: number
   updatedAt: number
+  /** Epoch ms while the issue is in the trash, else null. */
+  deletedAt: number | null
+  deletedBy: string | null
 }
 
 export interface NewIssue {
@@ -36,13 +39,27 @@ export interface ActivityChange {
   to: string | null
 }
 
+/**
+ * Issues in the trash are left out of lists, and a sub-issue whose parent is in the
+ * trash reads as having no parent (the link comes back on restore).
+ */
 export interface IssueRepository {
+  /** The team's issues that are not in the trash. */
   listByTeam(teamId: string): Promise<IssueRecord[]>
-  /** Every issue of the team with its parent, for cycle checks. */
-  listParentLinks(teamId: string): Promise<{ id: string, parentId: string | null }[]>
+  /** The trashed issues of these teams, most recently deleted first. */
+  listDeleted(teamIds: string[]): Promise<IssueRecord[]>
+  /** Every issue of the team with its stored parent, trashed ones too, for cycle checks. */
+  listParentLinks(teamId: string): Promise<{ id: string, parentId: string | null, deleted: boolean }[]>
+  /** Also finds trashed issues. */
   findByNumber(teamId: string, number: number): Promise<IssueRecord | undefined>
-  /** Inserts with the next number in the team's sequence. */
+  /** Inserts with the next number of the team's counter, which never goes back. */
   create(input: NewIssue): Promise<IssueRecord>
+  /** Moves it to the trash; undefined if it was already there. */
+  trash(id: string, actorId: string): Promise<IssueRecord | undefined>
+  /** Takes it out of the trash; undefined if it was not there. */
+  restore(id: string): Promise<IssueRecord | undefined>
+  /** Deletes for good what went to the trash before `cutoff` (epoch ms). Returns how many. */
+  purgeDeletedBefore(cutoff: number): Promise<number>
   /** Applies the patch and records the changes as activity, atomically. */
   update(id: string, patch: UpdateIssueInput, activity: { actorId: string, changes: ActivityChange[] }): Promise<IssueRecord | undefined>
   listActivity(issueId: string): Promise<IssueActivity[]>

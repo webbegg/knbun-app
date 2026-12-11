@@ -44,6 +44,8 @@ function issue(patch: Partial<Issue> = {}): Issue {
     creatorId: 'ana',
     createdAt: seq,
     updatedAt: seq,
+    deletedAt: null,
+    deletedBy: null,
     ...patch
   }
 }

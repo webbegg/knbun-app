@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { TRASH_DAYS } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 
@@ -8,8 +9,27 @@ const props = defineProps<{
 }>()
 
 const context = provideIssueContext(computed(() => props.team))
-const { slug, update } = context
-const { picker, creator, openCreate } = useIssueActions(context, () => [props.issue])
+const { slug, update, memberById } = context
+// A deleted issue is read-only: no command acts on it until it's restored.
+const deleted = computed(() => props.issue.deletedAt !== null)
+const { picker, creator, openCreate } = useIssueActions(context, () => deleted.value ? [] : [props.issue])
+
+const restoring = ref(false)
+async function restore() {
+  restoring.value = true
+  await context.restore(props.issue).catch(() => {}).finally(() => (restoring.value = false))
+}
+const deletedBy = computed(() => props.issue.deletedBy ? memberById.value.get(props.issue.deletedBy)?.name ?? 'a former member' : 'someone')
+const deletedOn = computed(() => props.issue.deletedAt ? new Date(props.issue.deletedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '')
+
+registerCommands('issues:trash', () => ({
+  id: 'issues:trash',
+  label: 'Issue',
+  order: 6,
+  items: deleted.value
+    ? [{ id: 'issue-restore', label: `Restore ${props.issue.identifier}`, icon: 'i-lucide-archive-restore', onSelect: restore }]
+    : []
+}))
 
 // Sub-issues and the parent come from the team list, so they stay in step with every list edit.
 const { data: teamIssues } = useTeamIssuesQuery(slug, () => props.team.key)
@@ -60,7 +80,21 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
 
     <template #body>
       <article class="min-w-0 flex-1 overflow-y-auto px-6 py-8">
-        <div class="mx-auto max-w-[780px] space-y-8">
+        <UAlert
+          v-if="deleted"
+          class="mx-auto mb-6 max-w-[780px]"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-trash-2"
+          :title="`Deleted by ${deletedBy} on ${deletedOn}`"
+          :description="`It stays in Recently deleted for ${TRASH_DAYS} days, then it's gone for good. Its number won't be reused.`"
+          :actions="[{ label: 'Restore', color: 'neutral', variant: 'outline', icon: 'i-lucide-archive-restore', loading: restoring, onClick: restore }]"
+        />
+        <div
+          class="mx-auto max-w-[780px] space-y-8"
+          :inert="deleted"
+          :class="{ 'opacity-60': deleted }"
+        >
           <div class="space-y-3">
             <NuxtLink
               v-if="parent"
@@ -104,6 +138,8 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
 
       <aside
         class="shrink-0 border-default p-4 lg:w-72 lg:border-s"
+        :class="{ 'opacity-60': deleted }"
+        :inert="deleted"
         aria-label="Properties"
       >
         <p class="pb-2 text-mini font-medium text-dimmed">

@@ -29,6 +29,8 @@ const issue = (n: number, patch: Partial<Issue> = {}): Issue => ({
   creatorId: 'ana',
   createdAt: 0,
   updatedAt: 0,
+  deletedAt: null,
+  deletedBy: null,
   ...patch
 })
 
