@@ -10,15 +10,31 @@ import type { RateLimiter } from '#layers/core/server/http/rate-limit'
 
 /** Signup attempts per IP address: each account created also sends an email. */
 export const SIGNUP_LIMIT = { max: 10, windowMs: 60 * 60 * 1000 }
-/** Failed logins per IP address, against password guessing. Successful logins don't count. */
-export const LOGIN_FAILURE_LIMIT = { max: 10, windowMs: 15 * 60 * 1000 }
+/**
+ * Failed logins, against password guessing; successful logins don't count. Per account and
+ * address, so someone sharing your network can't lock you out with a few wrong passwords,
+ * plus a looser cap per address, so one machine can't try many accounts.
+ */
+export const LOGIN_FAILURES_PER_ACCOUNT = { max: 10, windowMs: 15 * 60 * 1000 }
+export const LOGIN_FAILURES_PER_IP = { max: 50, windowMs: 15 * 60 * 1000 }
 
-/** Throws a 429 if `key` is over `limiter`'s limit. */
-export function assertWithinLimit(limiter: RateLimiter, key: string, message: string): void {
-  const result = limiter.check(key)
-  if (!result.ok) {
-    throw rateLimited(message, result.retryAfterMs)
+/**
+ * Counts an attempt against every `[limiter, key]`, or throws a 429 (counting none) if any is
+ * over its limit. Returns a function that takes the attempt back.
+ */
+export function consumeLimits(limits: Array<[RateLimiter, string]>, message: string): () => void {
+  const taken: Array<[RateLimiter, string]> = []
+  // Safe to call twice: what was taken back is forgotten.
+  const release = () => taken.splice(0).forEach(([limiter, key]) => limiter.release(key))
+  for (const [limiter, key] of limits) {
+    const result = limiter.consume(key)
+    if (!result.ok) {
+      release()
+      throw rateLimited(message, result.retryAfterMs)
+    }
+    taken.push([limiter, key])
   }
+  return release
 }
 
 /** Composition root for the auth use-cases. */

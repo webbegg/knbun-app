@@ -5,10 +5,7 @@ import { sendVerificationEmail } from '#layers/auth/server/usecases/verification
 export default defineApiHandler(async (event) => {
   const input = await readValidated(event, signupSchema)
   // Every well-formed attempt counts, failed ones too (they probe which emails have accounts).
-  const ip = requestIp(event)
-  const limiter = useRateLimiter('signup', SIGNUP_LIMIT)
-  assertWithinLimit(limiter, ip, 'Too many sign-ups from your network. Try again later.')
-  limiter.hit(ip)
+  consumeLimits([[useRateLimiter('signup', SIGNUP_LIMIT), requestIp(event)]], 'Too many sign-ups from your network. Try again later.')
   const user = await signUp(useAuthDeps(), input)
   // Replace, don't merge, any previous session.
   await replaceUserSession(event, { user })

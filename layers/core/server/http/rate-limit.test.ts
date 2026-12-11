@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { clientIp, createRateLimiter } from './rate-limit'
 
 describe('createRateLimiter', () => {
-  function limiter(max = 3, windowMs = 1000) {
+  function limiter(max = 3, windowMs = 1000, maxKeys?: number) {
     let now = 0
-    const limit = createRateLimiter({ max, windowMs, now: () => now })
+    const limit = createRateLimiter({ max, windowMs, maxKeys, now: () => now })
     const tick = (ms: number) => {
       now += ms
     }
@@ -33,6 +33,28 @@ describe('createRateLimiter', () => {
     expect(limit.check('a').ok).toBe(true)
   })
 
+  it('consume checks and counts in one step, so parallel requests can\'t all slip through', () => {
+    const { limit } = limiter(2)
+    expect([limit.consume('a').ok, limit.consume('a').ok, limit.consume('a').ok]).toEqual([true, true, false])
+  })
+
+  it('release gives back a consumed hit (say, the login succeeded)', () => {
+    const { limit } = limiter(1)
+    limit.consume('a')
+    limit.release('a')
+    expect(limit.consume('a').ok).toBe(true)
+  })
+
+  it('tracks at most maxKeys keys, dropping the oldest', () => {
+    const { limit } = limiter(1, 1000, 3)
+    for (const key of ['a', 'b', 'c', 'd']) {
+      limit.hit(key)
+    }
+    expect(limit.size()).toBe(3)
+    expect(limit.check('a').ok).toBe(true)
+    expect(limit.check('d').ok).toBe(false)
+  })
+
   it('forgets keys whose hits have all expired', () => {
     const { limit, tick } = limiter(1, 1000)
     for (let i = 0; i < 100; i++) {
@@ -54,6 +76,14 @@ describe('clientIp', () => {
     // The client can send any X-Forwarded-For; only the entry our proxy added is trustworthy.
     expect(clientIp({ remote: '10.0.0.1', forwardedFor: 'spoofed, 1.2.3.4', trustProxy: true })).toBe('1.2.3.4')
     expect(clientIp({ remote: '10.0.0.1', forwardedFor: undefined, trustProxy: true })).toBe('10.0.0.1')
+  })
+
+  it('groups IPv6 addresses by their /64, the block one customer usually gets', () => {
+    expect(clientIp({ remote: '2001:db8:1:2:aaaa::1', forwardedFor: undefined, trustProxy: false })).toBe('2001:db8:1:2::/64')
+    expect(clientIp({ remote: '2001:db8:1:2:bbbb:cccc:dddd:eeee', forwardedFor: undefined, trustProxy: false })).toBe('2001:db8:1:2::/64')
+    expect(clientIp({ remote: '2001:db8::1', forwardedFor: undefined, trustProxy: false })).toBe('2001:db8:0:0::/64')
+    expect(clientIp({ remote: '::1', forwardedFor: undefined, trustProxy: false })).toBe('0:0:0:0::/64')
+    expect(clientIp({ remote: '2001:DB8:1:2::1%eth0', forwardedFor: undefined, trustProxy: false })).toBe('2001:db8:1:2::/64')
   })
 
   it('writes IPv4-mapped IPv6 addresses as IPv4, and falls back to "unknown"', () => {
