@@ -11,6 +11,8 @@ export interface Issue {
   assigneeId: string | null
   /** Parent issue in the same team; children are the sub-issues. */
   parentId: string | null
+  /** Workspace labels, by name. */
+  labelIds: string[]
   creatorId: string
   /** Epoch milliseconds. */
   createdAt: number
@@ -20,9 +22,12 @@ export interface Issue {
   deletedBy: string | null
 }
 
-export type ActivityField = 'title' | 'state' | 'priority' | 'assignee' | 'parent'
+export type ActivityField = 'title' | 'state' | 'priority' | 'assignee' | 'parent' | 'label'
 
-/** One property change. `from`/`to` are raw values (ids, priority numbers); the UI resolves names. */
+/**
+ * One property change. `from`/`to` are raw values (ids, priority numbers); the UI resolves names.
+ * A label added has its id in `to`; one removed, in `from`.
+ */
 export interface IssueActivity {
   id: string
   actorId: string

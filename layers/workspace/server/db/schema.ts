@@ -41,6 +41,19 @@ export const teamMembers = sqliteTable('team_members', {
   primaryKey({ columns: [t.teamId, t.userId] })
 ])
 
+/** Workspace-wide labels; an issue can have several (see issues' issue_labels). */
+export const labels = sqliteTable('labels', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** "#rrggbb". */
+  color: text('color').notNull(),
+  createdAt: createdAt()
+}, t => [
+  // Names are unique per workspace whatever their case: "Bug" and "bug" would be confusing.
+  uniqueIndex('labels_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)
+])
+
 export const workflowStates = sqliteTable('workflow_states', {
   id: text('id').primaryKey(),
   teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' }),

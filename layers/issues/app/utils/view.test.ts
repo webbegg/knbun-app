@@ -7,6 +7,7 @@ import {
   buildGroups,
   dropPatch,
   filterIssues,
+  movePatch,
   parseViewOptions,
   sortIssues,
   stepFocus2D,
@@ -41,6 +42,7 @@ function issue(patch: Partial<Issue> = {}): Issue {
     priority: 0,
     assigneeId: null,
     parentId: null,
+    labelIds: [],
     creatorId: 'ana',
     createdAt: seq,
     updatedAt: seq,
@@ -60,8 +62,14 @@ describe('parseViewOptions', () => {
   })
 
   it('keeps valid stored options, filters included', () => {
-    const stored = { ...DEFAULT_VIEW, layout: 'board', ordering: 'title', filters: { state: ['todo'], priority: [1], assignee: [null] } }
+    const stored = { ...DEFAULT_VIEW, layout: 'board', ordering: 'title', filters: { state: ['todo'], priority: [1], assignee: [null], label: ['bug', null] } }
     expect(parseViewOptions(stored)).toEqual(stored)
+  })
+
+  it('shows labels in views saved before labels existed, but respects hiding them later', () => {
+    const old = { layout: 'list', properties: ['priority', 'identifier'], filters: { state: [], priority: [], assignee: [] } }
+    expect(parseViewOptions(old)).toMatchObject({ properties: ['priority', 'identifier', 'labels'], filters: { label: [] } })
+    expect(parseViewOptions({ ...DEFAULT_VIEW, properties: ['priority'] }).properties).toEqual(['priority'])
   })
 
   it('drops unknown display properties', () => {
@@ -84,8 +92,19 @@ describe('filterIssues', () => {
   })
 
   it('ANDs fields and ORs values within a field, matching "no assignee"', () => {
-    const view = { ...DEFAULT_VIEW, filters: { state: [], priority: [1, 2], assignee: [null, 'bob'] } }
+    const view = { ...DEFAULT_VIEW, filters: { state: [], priority: [1, 2], assignee: [null, 'bob'], label: [] } }
     expect(filterIssues(all, view, team)).toEqual([b, c])
+  })
+
+  it('matches issues with any of the chosen labels, or none at all', () => {
+    const bug = issue({ labelIds: ['bug', 'ui'] })
+    const ui = issue({ labelIds: ['ui'] })
+    const bare = issue()
+    const only = (label: (string | null)[]) => filterIssues([bug, ui, bare], { ...DEFAULT_VIEW, filters: { ...DEFAULT_VIEW.filters, label } }, team)
+
+    expect(only(['bug'])).toEqual([bug])
+    expect(only(['bug', 'ui'])).toEqual([bug, ui])
+    expect(only([null])).toEqual([bare])
   })
 })
 
@@ -143,6 +162,15 @@ describe('buildGroups', () => {
     expect(buildGroups([a, b], DEFAULT_VIEW, team, members).every(g => !g.stale)).toBe(true)
   })
 
+  it('groups by label, an issue under each of its labels, by label name', () => {
+    const labels = [{ id: 'bug', name: 'Bug', color: '#f00' }, { id: 'ui', name: 'UI', color: '#00f' }]
+    const both = issue({ labelIds: ['bug', 'ui'] })
+    const bare = issue()
+    const groups = buildGroups([both, bare], { ...DEFAULT_VIEW, grouping: 'label' }, team, members, labels)
+
+    expect(groups.map(g => [g.label, g.value, g.issues])).toEqual([['No labels', null, [bare]], ['Bug', 'bug', [both]], ['UI', 'ui', [both]]])
+  })
+
   it('puts everything in one group with grouping "none", sorted', () => {
     const groups = buildGroups([a, b], { ...DEFAULT_VIEW, grouping: 'none' }, team, members)
     expect(groups).toHaveLength(1)
@@ -159,6 +187,29 @@ describe('dropPatch', () => {
 
   it('has nothing to change without grouping', () => {
     expect(dropPatch('none', null)).toBeNull()
+  })
+
+  it('gives an issue created in a label group that label', () => {
+    expect(dropPatch('label', 'bug')).toEqual({ labelIds: ['bug'] })
+    expect(dropPatch('label', null)).toEqual({ labelIds: [] })
+  })
+})
+
+describe('movePatch', () => {
+  it('sets the column\'s value, or nothing if the issue already has it', () => {
+    expect(movePatch('state', issue({ stateId: 'todo' }), 'todo', 'done')).toEqual({ stateId: 'done' })
+    expect(movePatch('state', issue({ stateId: 'done' }), 'todo', 'done')).toBeNull()
+  })
+
+  it('swaps the label of the column it left for the one it joined', () => {
+    const both = issue({ labelIds: ['bug', 'ui'] })
+
+    expect(movePatch('label', issue({ labelIds: ['bug'] }), 'bug', 'ui')).toEqual({ labelIds: ['ui'] })
+    expect(movePatch('label', both, 'bug', 'api')).toEqual({ labelIds: ['ui', 'api'] })
+    expect(movePatch('label', both, 'bug', 'ui')).toEqual({ labelIds: ['ui'] })
+    expect(movePatch('label', issue(), null, 'bug')).toEqual({ labelIds: ['bug'] })
+    expect(movePatch('label', both, 'bug', null)).toEqual({ labelIds: ['ui'] })
+    expect(movePatch('label', both, 'bug', 'bug')).toBeNull()
   })
 })
 
@@ -189,12 +240,12 @@ describe('stepFocus2D', () => {
 describe('filter helpers', () => {
   it('counts the fields with an active filter', () => {
     expect(activeFilterCount(DEFAULT_VIEW.filters)).toBe(0)
-    expect(activeFilterCount({ state: ['a', 'b'], priority: [], assignee: [null] })).toBe(2)
+    expect(activeFilterCount({ state: ['a', 'b'], priority: [], assignee: [null], label: [] })).toBe(2)
   })
 
   it('toggles one value in one field without touching the others', () => {
     const once = toggleFilterValue(DEFAULT_VIEW.filters, 'assignee', null)
-    expect(once).toEqual({ state: [], priority: [], assignee: [null] })
+    expect(once).toEqual({ state: [], priority: [], assignee: [null], label: [] })
     expect(toggleFilterValue(once, 'assignee', null)).toEqual(DEFAULT_VIEW.filters)
   })
 })

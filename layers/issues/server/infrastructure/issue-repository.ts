@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
-import { teams } from '../../../workspace/server/db/schema'
-import { issueActivity, issues } from '../db/schema'
+import { labels, teams } from '../../../workspace/server/db/schema'
+import { issueActivity, issueLabels, issues } from '../db/schema'
 import type { IssueRecord, IssueRepository } from '../domain/ports'
 
 /**
@@ -17,34 +17,61 @@ const columns = { ...getTableColumns(issues), parentId: liveParentId }
 
 type IssueRow = typeof issues.$inferSelect
 
-const toRecord = ({ createdAt, updatedAt, deletedAt, ...row }: IssueRow): IssueRecord => ({
+const toRecord = ({ createdAt, updatedAt, deletedAt, ...row }: IssueRow, labelIds: string[]): IssueRecord => ({
   ...row,
+  labelIds,
   createdAt: createdAt.getTime(),
   updatedAt: updatedAt.getTime(),
   deletedAt: deletedAt?.getTime() ?? null
 })
 
 export function createIssueRepository(db: Db): IssueRepository {
+  /** The rows as records, each with its label ids in label-name order. */
+  async function withLabels(rows: IssueRow[]): Promise<IssueRecord[]> {
+    if (rows.length === 0) {
+      return []
+    }
+    const links = await db.select({ issueId: issueLabels.issueId, labelId: issueLabels.labelId })
+      .from(issueLabels)
+      .innerJoin(labels, eq(labels.id, issueLabels.labelId))
+      .where(inArray(issueLabels.issueId, rows.map(row => row.id)))
+      .orderBy(sql`lower(${labels.name})`, asc(labels.id))
+    const byIssue = new Map<string, string[]>()
+    for (const { issueId, labelId } of links) {
+      byIssue.set(issueId, [...byIssue.get(issueId) ?? [], labelId])
+    }
+    return rows.map(row => toRecord(row, byIssue.get(row.id) ?? []))
+  }
+
   /** Re-reads one issue through `columns`, so writes return the same shape as reads. */
   async function byId(id: string) {
-    const [row] = await db.select(columns).from(issues).where(eq(issues.id, id)).limit(1)
-    return row && toRecord(row)
+    const [record] = await withLabels(await db.select(columns).from(issues).where(eq(issues.id, id)).limit(1))
+    return record
   }
+
+  /**
+   * Statements that set exactly these labels on the issue. Labels are copied from the
+   * labels table, so one deleted meanwhile is skipped rather than failing the write.
+   */
+  const setLabels = (tx: Pick<Db, 'delete' | 'insert' | 'select'>, issueId: string, labelIds: readonly string[]) => [
+    tx.delete(issueLabels).where(eq(issueLabels.issueId, issueId)),
+    ...labelIds.length > 0
+      ? [tx.insert(issueLabels).select(tx.select({ issueId: sql<string>`${issueId}`.as('issue_id'), labelId: labels.id }).from(labels).where(inArray(labels.id, [...labelIds])))]
+      : []
+  ]
 
   return {
     async listByTeam(teamId) {
-      const rows = await db.select(columns).from(issues).where(and(eq(issues.teamId, teamId), isNull(issues.deletedAt)))
-      return rows.map(toRecord)
+      return withLabels(await db.select(columns).from(issues).where(and(eq(issues.teamId, teamId), isNull(issues.deletedAt))))
     },
 
     async listDeleted(teamIds) {
       if (teamIds.length === 0) {
         return []
       }
-      const rows = await db.select(columns).from(issues)
+      return withLabels(await db.select(columns).from(issues)
         .where(and(inArray(issues.teamId, teamIds), isNotNull(issues.deletedAt)))
-        .orderBy(desc(issues.deletedAt), desc(issues.number))
-      return rows.map(toRecord)
+        .orderBy(desc(issues.deletedAt), desc(issues.number)))
     },
 
     async listParentLinks(teamId) {
@@ -54,11 +81,11 @@ export function createIssueRepository(db: Db): IssueRepository {
     },
 
     async findByNumber(teamId, number) {
-      const [row] = await db.select(columns).from(issues).where(and(eq(issues.teamId, teamId), eq(issues.number, number))).limit(1)
-      return row && toRecord(row)
+      const [record] = await withLabels(await db.select(columns).from(issues).where(and(eq(issues.teamId, teamId), eq(issues.number, number))).limit(1))
+      return record
     },
 
-    async create(input) {
+    async create({ labelIds, ...input }) {
       // One transaction: bump the team's counter, then take it as the number. The counter
       // only grows, so numbers of deleted (even purged) issues are never handed out again.
       // It also never falls behind the numbers in use (say, rows written by older code),
@@ -70,12 +97,13 @@ export function createIssueRepository(db: Db): IssueRepository {
         db.insert(issues).values({
           ...input,
           number: sql`(SELECT ${teams.issueCounter} FROM ${teams} WHERE ${teams.id} = ${input.teamId})`
-        })
+        }),
+        ...setLabels(db, input.id, labelIds)
       ])
       return (await byId(input.id))!
     },
 
-    async update(id, patch, { actorId, changes }) {
+    async update(id, { labelIds, ...patch }, { actorId, changes }) {
       // Explicit ms timestamps: the column default only has second precision.
       const now = new Date()
       // One transaction: the change and its activity land together, and only while the
@@ -85,10 +113,18 @@ export function createIssueRepository(db: Db): IssueRepository {
           .set({ ...patch, updatedAt: now })
           .where(and(eq(issues.id, id), isNull(issues.deletedAt)))
           .returning({ id: issues.id })
-        if (row && changes.length) {
+        if (!row) {
+          return false
+        }
+        if (labelIds) {
+          for (const statement of setLabels(tx, id, labelIds)) {
+            await statement
+          }
+        }
+        if (changes.length) {
           await tx.insert(issueActivity).values(changes.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))
         }
-        return !!row
+        return true
       })
       return updated ? byId(id) : undefined
     },
@@ -110,7 +146,7 @@ export function createIssueRepository(db: Db): IssueRepository {
     },
 
     async purgeDeletedBefore(cutoff) {
-      // Comments and activity go with it (ON DELETE CASCADE); sub-issues lose the parent.
+      // Comments, activity and labels go with it (ON DELETE CASCADE); sub-issues lose the parent.
       const rows = await db.delete(issues)
         .where(and(isNotNull(issues.deletedAt), lt(issues.deletedAt, new Date(cutoff))))
         .returning({ id: issues.id })

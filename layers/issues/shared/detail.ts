@@ -14,9 +14,12 @@ interface TrackedFields {
   priority: number
   assigneeId: string | null
   parentId: string | null
+  labelIds: readonly string[]
 }
 
-const TRACKED: [keyof TrackedFields, ActivityField][] = [
+type ScalarField = Exclude<keyof TrackedFields, 'labelIds'>
+
+const TRACKED: [ScalarField, ActivityField][] = [
   ['title', 'title'],
   ['stateId', 'state'],
   ['priority', 'priority'],
@@ -31,9 +34,19 @@ const asText = (value: string | number | null | undefined) => value === null || 
  * tracked: they happen in many small saves and would drown the timeline.
  */
 export function issueChanges(before: TrackedFields, patch: Partial<TrackedFields & { description: string }>): { field: ActivityField, from: string | null, to: string | null }[] {
-  return TRACKED
+  const changes = TRACKED
     .filter(([key]) => patch[key] !== undefined && patch[key] !== before[key])
     .map(([key, field]) => ({ field, from: asText(before[key]), to: asText(patch[key]) }))
+  if (patch.labelIds) {
+    // One entry per label added (in `to`) or removed (in `from`).
+    const had = new Set(before.labelIds)
+    const has = new Set(patch.labelIds)
+    changes.push(
+      ...patch.labelIds.filter(id => !had.has(id)).map(id => ({ field: 'label' as const, from: null, to: id })),
+      ...before.labelIds.filter(id => !has.has(id)).map(id => ({ field: 'label' as const, from: id, to: null }))
+    )
+  }
+  return changes
 }
 
 /**

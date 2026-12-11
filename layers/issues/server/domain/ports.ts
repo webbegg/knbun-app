@@ -13,6 +13,8 @@ export interface IssueRecord {
   priority: number
   assigneeId: string | null
   parentId: string | null
+  /** By label name. */
+  labelIds: string[]
   creatorId: string
   createdAt: number
   updatedAt: number
@@ -30,6 +32,7 @@ export interface NewIssue {
   priority: number
   assigneeId: string | null
   parentId: string | null
+  labelIds: string[]
   creatorId: string
 }
 
@@ -60,7 +63,10 @@ export interface IssueRepository {
   restore(id: string): Promise<IssueRecord | undefined>
   /** Deletes for good what went to the trash before `cutoff` (epoch ms). Returns how many. */
   purgeDeletedBefore(cutoff: number): Promise<number>
-  /** Applies the patch and records the changes as activity, atomically; undefined if missing or in the trash. */
+  /**
+   * Applies the patch (`labelIds` replaces the whole set) and records the changes as
+   * activity, atomically; undefined if missing or in the trash.
+   */
   update(id: string, patch: UpdateIssueInput, activity: { actorId: string, changes: ActivityChange[] }): Promise<IssueRecord | undefined>
   listActivity(issueId: string): Promise<IssueActivity[]>
 }

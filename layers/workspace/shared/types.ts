@@ -32,10 +32,20 @@ export interface Member {
   kind: 'human' | 'agent'
 }
 
+/** A workspace-wide label. Issues of any team can have several. */
+export interface Label {
+  id: string
+  name: string
+  /** "#rrggbb". */
+  color: string
+}
+
 /** Everything the app shell needs to render a workspace for the signed-in user. */
 export interface WorkspaceShell {
   workspace: Workspace
   role: MemberRole
   teams: TeamWithStates[]
   members: Member[]
+  /** By name. */
+  labels: Label[]
 }

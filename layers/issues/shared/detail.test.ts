@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { buildTimeline, commentInputSchema, createsParentCycle, issueChanges } from './detail'
 
-const before = { title: 'Old', description: 'd', stateId: 's1', priority: 0, assigneeId: null, parentId: null }
+const before = { title: 'Old', description: 'd', stateId: 's1', priority: 0, assigneeId: null, parentId: null, labelIds: ['bug'] }
 
 describe('issueChanges', () => {
+  it('records each label added or removed, and nothing for the same set reordered', () => {
+    expect(issueChanges(before, { labelIds: ['ui'] })).toEqual([
+      { field: 'label', from: null, to: 'ui' },
+      { field: 'label', from: 'bug', to: null }
+    ])
+    expect(issueChanges({ ...before, labelIds: ['bug', 'ui'] }, { labelIds: ['ui', 'bug'] })).toEqual([])
+  })
+
   it('lists only the tracked fields that actually change', () => {
     expect(issueChanges(before, { stateId: 's2', priority: 0, assigneeId: 'u1', description: 'new' })).toEqual([
       { field: 'state', from: 's1', to: 's2' },

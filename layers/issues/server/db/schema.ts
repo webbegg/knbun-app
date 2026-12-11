@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm'
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 // Relative imports on purpose: drizzle-kit loads schema files without Nuxt aliases.
 import { users } from '../../../auth/server/db/schema'
-import { teams, workflowStates } from '../../../workspace/server/db/schema'
+import { labels, teams, workflowStates } from '../../../workspace/server/db/schema'
 
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' }).notNull().default(sql`(unixepoch() * 1000)`)
 
@@ -33,6 +33,15 @@ export const issues = sqliteTable('issues', {
   index('issues_parent_idx').on(t.parentId)
 ])
 
+/** Which labels an issue has. Deleting a label takes it off every issue. */
+export const issueLabels = sqliteTable('issue_labels', {
+  issueId: text('issue_id').notNull().references(() => issues.id, { onDelete: 'cascade' }),
+  labelId: text('label_id').notNull().references(() => labels.id, { onDelete: 'cascade' })
+}, t => [
+  primaryKey({ columns: [t.issueId, t.labelId] }),
+  index('issue_labels_label_idx').on(t.labelId)
+])
+
 export const issueComments = sqliteTable('issue_comments', {
   id: text('id').primaryKey(),
   issueId: text('issue_id').notNull().references(() => issues.id, { onDelete: 'cascade' }),
@@ -49,7 +58,8 @@ export const issueActivity = sqliteTable('issue_activity', {
   id: text('id').primaryKey(),
   issueId: text('issue_id').notNull().references(() => issues.id, { onDelete: 'cascade' }),
   actorId: text('actor_id').notNull().references(() => users.id),
-  field: text('field', { enum: ['title', 'state', 'priority', 'assignee', 'parent'] }).notNull(),
+  /** "label" rows have the label id in `to` when it was added, in `from` when removed. */
+  field: text('field', { enum: ['title', 'state', 'priority', 'assignee', 'parent', 'label'] }).notNull(),
   from: text('from_value'),
   to: text('to_value'),
   createdAt: timestamp('created_at')

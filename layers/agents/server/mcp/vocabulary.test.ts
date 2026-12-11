@@ -22,6 +22,10 @@ const shell: WorkspaceShell = {
     { id: 'ana', name: 'Ana Lopez', kind: 'human' },
     { id: 'ann', name: 'Ann', kind: 'human' },
     { id: 'out', name: 'Outsider', kind: 'human' }
+  ],
+  labels: [
+    { id: 'l-bug', name: 'Bug', color: '#eb5757' },
+    { id: 'l-ui', name: 'UI', color: '#4ea7fc' }
   ]
 }
 
@@ -71,14 +75,19 @@ describe('MCP vocabulary', () => {
     expect(() => twins.assignee(twins.team('AR'), 'Ana Lopez')).toThrow(/2 members of AR are called "Ana Lopez"/)
   })
 
+  it('reads label names in any case, without repeats', () => {
+    expect(vocab.labels(['ui', ' BUG ', 'Ui'])).toEqual(['l-ui', 'l-bug'])
+    expect(() => vocab.labels(['Bug', 'Nope'])).toThrow('Unknown label "Nope". Labels: Bug, UI')
+  })
+
   it('describes an issue with names instead of ids', () => {
     const issue: Issue = {
       id: 'i1', teamId: 't-ar', number: 2, identifier: 'AR-2', title: 'Fix', description: 'Body', stateId: 's-doing',
-      priority: 2, assigneeId: 'ana', parentId: 'i0', creatorId: 'bot', createdAt: 0, updatedAt: 0, deletedAt: null, deletedBy: null
+      priority: 2, assigneeId: 'ana', parentId: 'i0', labelIds: ['l-bug', 'l-gone'], creatorId: 'bot', createdAt: 0, updatedAt: 0, deletedAt: null, deletedBy: null
     }
 
     expect(vocab.describe(issue, new Map([['i0', 'AR-1']]))).toEqual({
-      identifier: 'AR-2', title: 'Fix', status: 'In Progress', priority: 'High', assignee: 'Ana Lopez', parent: 'AR-1'
+      identifier: 'AR-2', title: 'Fix', status: 'In Progress', priority: 'High', assignee: 'Ana Lopez', parent: 'AR-1', labels: ['Bug']
     })
     expect(vocab.describe({ ...issue, assigneeId: null, parentId: null, priority: 0 }, new Map())).toMatchObject({ assignee: null, parent: null, priority: 'No priority' })
   })

@@ -91,6 +91,18 @@ async function assertValidParent(deps: IssueDeps, team: TeamWithStates, issueId:
   }
 }
 
+/** Labels must be the workspace's own. */
+async function assertWorkspaceLabels({ workspaces }: IssueDeps, userId: string, slug: string, labelIds: readonly string[] | undefined) {
+  if (!labelIds?.length) {
+    return
+  }
+  const membership = await workspaces.findMembership(slug, userId)
+  const known = new Set(membership ? (await workspaces.listLabels(membership.workspace.id)).map(label => label.id) : [])
+  if (!labelIds.every(id => known.has(id))) {
+    throw invalid('Labels must belong to this workspace')
+  }
+}
+
 const toIssue = (team: TeamWithStates, record: IssueRecord): Issue => ({
   ...record,
   identifier: issueIdentifier(team.key, record.number)
@@ -108,6 +120,7 @@ export async function createIssue(deps: IssueDeps, userId: string, slug: string,
   assertBelongsToTeam(team, data)
   const id = crypto.randomUUID()
   await assertValidParent(deps, team, id, data.parentId)
+  await assertWorkspaceLabels(deps, userId, slug, data.labelIds)
 
   const defaultState = team.states[0]
   if (!defaultState) {
@@ -122,6 +135,7 @@ export async function createIssue(deps: IssueDeps, userId: string, slug: string,
     priority: data.priority,
     assigneeId: data.assigneeId ?? null,
     parentId: data.parentId ?? null,
+    labelIds: data.labelIds ?? [],
     creatorId: userId
   })
   publish(deps, team, 'issue', record.number)
@@ -138,6 +152,7 @@ export async function updateIssue(deps: IssueDeps, userId: string, slug: string,
   const patch = updateIssueSchema.parse(input)
   assertBelongsToTeam(team, patch)
   await assertValidParent(deps, team, record.id, patch.parentId)
+  await assertWorkspaceLabels(deps, userId, slug, patch.labelIds)
 
   const updated = await deps.issues.update(record.id, patch, { actorId: userId, changes: issueChanges(record, patch) })
   if (!updated) {

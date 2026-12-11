@@ -50,6 +50,13 @@
       "when": 1796998619579,
       "tag": "0006_email_verification",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797001402222,
+      "tag": "0007_labels",
+      "breakpoints": true
     }
   ]
 }
