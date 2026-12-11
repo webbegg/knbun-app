@@ -209,6 +209,31 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
   - Concurrent uses of the same link can hit SQLITE_BUSY (a 500) for the losers.
   - There is no way to change your email yet.
 
+### As built (slice 10a: labels)
+- **Labels belong to the workspace.** Any team's issues can use them, and an issue can have up to 20. The `labels` table is in `workspace`, next to teams, and the workspace shell lists the labels. `issue_labels` is in `issues`.
+  - Names are unique per workspace in any case (ASCII only, because of SQLite's `lower()`).
+  - Colors must be `#rrggbb`, since they end up in inline styles.
+  - A workspace can have up to 250 labels.
+- **The `labels` layer** owns Settings → Labels and its API. Anyone creates, renames and recolors labels; only owners and admins delete them, which takes the label off every issue (cascade).
+- **An issue's labels are one set.** Create and update take the whole `labelIds`:
+  - Ids that aren't the workspace's labels are dropped rather than refused, so a label deleted under a stale client doesn't fail the rest of the change.
+  - The repository only attaches labels from the issue's own workspace.
+  - Each label added or removed is an activity row (`field: 'label'`).
+- **UI:**
+  - `L` opens a multi-select picker for the focused issue or the selection. A label only some of the targets have shows a dash, and every toggle can be undone.
+  - Pills appear on rows, cards, the issue page and the create modal.
+  - You can filter by label (any of the chosen labels, or none) and group by label. An issue shows under each of its labels. Dragging between label columns swaps the label, and dropping on "No labels" clears them all.
+  - Views saved before labels existed (version 1) are upgraded to show them.
+  - Pickers that stay open close on Esc themselves, otherwise the undo toast would take the Esc.
+- **MCP:**
+  - `get_workspace` lists the labels.
+  - `create_issue` and `update_issue` take `labels`, `add_labels` and `remove_labels` by name.
+  - `list_issues` and `next_task` take a `label`.
+- **Known limits:**
+  - Label changes reach other people's apps only on their next refetch, because no event is published.
+  - Labels can't be created inline from the picker yet.
+  - A label deleted between the check and the write can leave an "added a deleted label" activity row.
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
