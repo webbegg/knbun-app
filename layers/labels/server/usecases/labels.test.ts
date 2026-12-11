@@ -55,6 +55,14 @@ describe('labels', () => {
     await expect(createLabel(deps, 'eve', 'evil', { name: 'Bug', color: '#eb5757' })).resolves.toMatchObject({ name: 'Bug' })
   })
 
+  it('caps how many labels a workspace can have', async () => {
+    const capped = { ...deps, maxLabels: 2 }
+    await createLabel(capped, 'mia', 'acme', { name: 'One', color: '#eb5757' })
+    await createLabel(capped, 'mia', 'acme', { name: 'Two', color: '#eb5757' })
+
+    await expect(createLabel(capped, 'mia', 'acme', { name: 'Three', color: '#eb5757' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('2 labels') })
+  })
+
   it('rejects colors that are not hex', async () => {
     await expect(createLabel(deps, 'ana', 'acme', { name: 'Bug', color: 'red; background:url(x)' })).rejects.toThrow()
   })

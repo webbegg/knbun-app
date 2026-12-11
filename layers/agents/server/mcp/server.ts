@@ -92,8 +92,10 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
         return `renamed it to "${entry.to}"`
       case 'parent':
         return entry.to ? `made it a sub-issue of ${identifiers.get(entry.to) ?? 'another issue'}` : 'removed the parent issue'
-      case 'label':
-        return entry.to ? `added the label ${vocab.labelName(entry.to)}` : `removed the label ${vocab.labelName(entry.from ?? '')}`
+      case 'label': {
+        const name = vocab.labelName(entry.to ?? entry.from ?? '')
+        return `${entry.to ? 'added' : 'removed'} ${name ? `the label ${name}` : 'a deleted label'}`
+      }
     }
   }
 

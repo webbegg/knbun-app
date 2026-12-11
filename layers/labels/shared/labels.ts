@@ -13,6 +13,8 @@ export const LABEL_COLORS = [
   '#95a2b3', '#5e6ad2', '#26b5ce', '#4cb782', '#f2c94c', '#f2994a', '#eb5757', '#bb87fc', '#4ea7fc', '#0f783c'
 ] as const
 
+export const LABELS_PER_WORKSPACE_MAX = 250
+
 export const labelNameSchema = z.string().trim().min(1, 'Enter a label name').max(40)
 // Only hex: the color ends up in a style attribute.
 export const labelColorSchema = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'Use a color like #eb5757')

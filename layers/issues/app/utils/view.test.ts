@@ -208,7 +208,8 @@ describe('movePatch', () => {
     expect(movePatch('label', both, 'bug', 'api')).toEqual({ labelIds: ['ui', 'api'] })
     expect(movePatch('label', both, 'bug', 'ui')).toEqual({ labelIds: ['ui'] })
     expect(movePatch('label', issue(), null, 'bug')).toEqual({ labelIds: ['bug'] })
-    expect(movePatch('label', both, 'bug', null)).toEqual({ labelIds: ['ui'] })
+    // "No labels" means none at all.
+    expect(movePatch('label', both, 'bug', null)).toEqual({ labelIds: [] })
     expect(movePatch('label', both, 'bug', 'bug')).toBeNull()
   })
 })

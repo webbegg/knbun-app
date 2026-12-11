@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
+import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
 import { labels } from '#layers/workspace/server/db/schema'
@@ -18,6 +20,7 @@ type ToolResult = { isError?: boolean, content: { type: string, text: string }[]
 
 describe('knbun MCP server', () => {
   let client: Client
+  let db: Db
   let published: string[]
 
   async function call(name: string, args: Record<string, unknown> = {}) {
@@ -27,7 +30,7 @@ describe('knbun MCP server', () => {
   }
 
   beforeEach(async () => {
-    const db = await createTestDb()
+    db = await createTestDb()
     const workspaces = createWorkspaceRepository(db)
     await db.insert(users).values({ id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' })
     const { workspace } = await createWorkspace({ workspaces }, 'ana', { name: 'Acme Rocket', slug: 'acme' })
@@ -106,6 +109,9 @@ describe('knbun MCP server', () => {
     expect((await call('next_task', { label: 'Bug' })).json().title).toBe('Broken button')
     expect((await call('next_task', { label: 'UI' })).text).toContain('Nothing assigned to you has the label UI')
     expect((await call('get_issue', { identifier: 'AR-1' })).json().timeline).toContainEqual(expect.objectContaining({ text: 'added the label Bug' }))
+
+    await db.delete(labels).where(eq(labels.id, 'l-bug'))
+    expect((await call('get_issue', { identifier: 'AR-1' })).json().timeline).toContainEqual(expect.objectContaining({ text: 'added a deleted label' }))
   })
 
   it('answers an unknown label with the labels there are', async () => {

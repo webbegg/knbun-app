@@ -1,12 +1,14 @@
-import { conflict, forbidden, notFound } from '#layers/core/shared/errors'
+import { conflict, forbidden, invalid, notFound } from '#layers/core/shared/errors'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
-import { canDeleteLabels, createLabelSchema, updateLabelSchema } from '../../shared/labels'
+import { canDeleteLabels, createLabelSchema, LABELS_PER_WORKSPACE_MAX, updateLabelSchema } from '../../shared/labels'
 import type { CreateLabelInput, LabelSummary, UpdateLabelInput } from '../../shared/labels'
 import type { LabelRepository } from '../domain/ports'
 
 export interface LabelDeps {
   labels: LabelRepository
   workspaces: Pick<WorkspaceRepository, 'findMembership'>
+  /** Defaults to LABELS_PER_WORKSPACE_MAX. */
+  maxLabels?: number
 }
 
 /** The actor's membership. Outsiders get not_found so slugs can't be probed. */
@@ -36,6 +38,11 @@ export async function listLabels(deps: LabelDeps, actorId: string, slug: string)
 export async function createLabel(deps: LabelDeps, actorId: string, slug: string, input: CreateLabelInput): Promise<LabelSummary> {
   const label = { id: crypto.randomUUID(), ...createLabelSchema.parse(input) }
   const { workspace } = await requireMember(deps, actorId, slug)
+  // Every member's app loads them all, so keep the list bounded.
+  const max = deps.maxLabels ?? LABELS_PER_WORKSPACE_MAX
+  if (await deps.labels.count(workspace.id) >= max) {
+    throw invalid(`A workspace can have up to ${max} labels. Delete some you no longer use first.`)
+  }
   if (!await deps.labels.create(workspace.id, label)) {
     throw taken(label.name)
   }

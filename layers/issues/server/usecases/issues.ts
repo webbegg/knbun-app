@@ -91,16 +91,18 @@ async function assertValidParent(deps: IssueDeps, team: TeamWithStates, issueId:
   }
 }
 
-/** Labels must be the workspace's own. */
-async function assertWorkspaceLabels({ workspaces }: IssueDeps, userId: string, slug: string, labelIds: readonly string[] | undefined) {
+/**
+ * The labels that exist in the workspace, in the order given. Others are dropped, not
+ * refused: a label deleted since the client loaded it shouldn't fail the rest of the
+ * change (or an undo). The repository also only attaches the workspace's own labels.
+ */
+async function workspaceLabels({ workspaces }: IssueDeps, userId: string, slug: string, labelIds: string[] | undefined) {
   if (!labelIds?.length) {
-    return
+    return labelIds
   }
   const membership = await workspaces.findMembership(slug, userId)
   const known = new Set(membership ? (await workspaces.listLabels(membership.workspace.id)).map(label => label.id) : [])
-  if (!labelIds.every(id => known.has(id))) {
-    throw invalid('Labels must belong to this workspace')
-  }
+  return labelIds.filter(id => known.has(id))
 }
 
 const toIssue = (team: TeamWithStates, record: IssueRecord): Issue => ({
@@ -120,7 +122,7 @@ export async function createIssue(deps: IssueDeps, userId: string, slug: string,
   assertBelongsToTeam(team, data)
   const id = crypto.randomUUID()
   await assertValidParent(deps, team, id, data.parentId)
-  await assertWorkspaceLabels(deps, userId, slug, data.labelIds)
+  const labelIds = await workspaceLabels(deps, userId, slug, data.labelIds)
 
   const defaultState = team.states[0]
   if (!defaultState) {
@@ -135,7 +137,7 @@ export async function createIssue(deps: IssueDeps, userId: string, slug: string,
     priority: data.priority,
     assigneeId: data.assigneeId ?? null,
     parentId: data.parentId ?? null,
-    labelIds: data.labelIds ?? [],
+    labelIds: labelIds ?? [],
     creatorId: userId
   })
   publish(deps, team, 'issue', record.number)
@@ -149,10 +151,11 @@ export async function getIssue(deps: IssueDeps, userId: string, slug: string, id
 
 export async function updateIssue(deps: IssueDeps, userId: string, slug: string, identifier: string, input: UpdateIssueInput): Promise<Issue> {
   const { team, record } = await requireLiveIssue(deps, userId, slug, identifier)
-  const patch = updateIssueSchema.parse(input)
-  assertBelongsToTeam(team, patch)
-  await assertValidParent(deps, team, record.id, patch.parentId)
-  await assertWorkspaceLabels(deps, userId, slug, patch.labelIds)
+  const parsed = updateIssueSchema.parse(input)
+  assertBelongsToTeam(team, parsed)
+  await assertValidParent(deps, team, record.id, parsed.parentId)
+  // Activity is worked out from what will really be set.
+  const patch = { ...parsed, labelIds: await workspaceLabels(deps, userId, slug, parsed.labelIds) }
 
   const updated = await deps.issues.update(record.id, patch, { actorId: userId, changes: issueChanges(record, patch) })
   if (!updated) {

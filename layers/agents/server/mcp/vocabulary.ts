@@ -112,7 +112,8 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
 
     memberName: (id: string) => memberName.get(id) ?? 'Former member',
     stateName: (id: string) => stateName.get(id) ?? 'Unknown',
-    labelName: (id: string) => labelName.get(id) ?? 'a deleted label'
+    /** Undefined once the label is deleted. */
+    labelName: (id: string) => labelName.get(id)
   }
 }
 

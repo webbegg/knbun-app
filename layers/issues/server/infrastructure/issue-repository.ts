@@ -50,15 +50,22 @@ export function createIssueRepository(db: Db): IssueRepository {
   }
 
   /**
-   * Statements that set exactly these labels on the issue. Labels are copied from the
-   * labels table, so one deleted meanwhile is skipped rather than failing the write.
+   * Statements that set exactly these labels on the issue. They are copied from the
+   * labels of the issue's workspace, so a label deleted meanwhile is skipped rather than
+   * failing the write, and another workspace's label is never attached.
    */
-  const setLabels = (tx: Pick<Db, 'delete' | 'insert' | 'select'>, issueId: string, labelIds: readonly string[]) => [
-    tx.delete(issueLabels).where(eq(issueLabels.issueId, issueId)),
-    ...labelIds.length > 0
-      ? [tx.insert(issueLabels).select(tx.select({ issueId: sql<string>`${issueId}`.as('issue_id'), labelId: labels.id }).from(labels).where(inArray(labels.id, [...labelIds])))]
-      : []
-  ]
+  const setLabels = (tx: Pick<Db, 'delete' | 'insert' | 'select'>, issueId: string, labelIds: readonly string[]) => {
+    const issueWorkspace = sql`(SELECT t.workspace_id FROM teams t JOIN issues i ON i.team_id = t.id WHERE i.id = ${issueId})`
+    return [
+      tx.delete(issueLabels).where(eq(issueLabels.issueId, issueId)),
+      ...labelIds.length > 0
+        ? [tx.insert(issueLabels).select(tx
+            .select({ issueId: sql<string>`${issueId}`.as('issue_id'), labelId: labels.id })
+            .from(labels)
+            .where(and(inArray(labels.id, [...labelIds]), eq(labels.workspaceId, issueWorkspace))))]
+        : []
+    ]
+  }
 
   return {
     async listByTeam(teamId) {

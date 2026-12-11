@@ -42,6 +42,11 @@ export function createLabelRepository(db: Db): LabelRepository {
       return row
     },
 
+    async count(workspaceId) {
+      const [row] = await db.select({ count: sql<number>`count(*)` }).from(labels).where(eq(labels.workspaceId, workspaceId))
+      return row?.count ?? 0
+    },
+
     create(workspaceId, label) {
       return unlessTaken(() => db.insert(labels).values({ ...label, workspaceId }))
     },

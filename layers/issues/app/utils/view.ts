@@ -172,7 +172,8 @@ export function dropPatch(grouping: ViewGrouping, value: string | number | null)
 
 /**
  * The change moving an issue from one group to another makes, or null if none.
- * With labels, it trades the label of the group it left for the one it joined.
+ * With labels, it trades the label of the group it left for the one it joined;
+ * "No labels" takes them all off.
  */
 export function movePatch(grouping: ViewGrouping, issue: Issue, from: string | number | null, to: string | number | null): UpdateIssueInput | null {
   if (grouping === 'none') {
@@ -182,8 +183,11 @@ export function movePatch(grouping: ViewGrouping, issue: Issue, from: string | n
     if (from === to) {
       return null
     }
+    if (to === null) {
+      return issue.labelIds.length > 0 ? { labelIds: [] } : null
+    }
     const kept = issue.labelIds.filter(id => id !== from)
-    const labelIds = to === null || kept.includes(String(to)) ? kept : [...kept, String(to)]
+    const labelIds = kept.includes(String(to)) ? kept : [...kept, String(to)]
     const same = labelIds.length === issue.labelIds.length && labelIds.every(id => issue.labelIds.includes(id))
     return same ? null : { labelIds }
   }

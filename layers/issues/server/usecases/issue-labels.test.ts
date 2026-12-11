@@ -71,11 +71,30 @@ describe('issue labels', () => {
     expect((await getIssueTimeline(deps, 'ana', 'acme-rocket', 'AR-1')).filter(e => e.kind === 'activity')).toEqual([])
   })
 
-  it('only takes labels of the issue\'s workspace', async () => {
-    await expect(createIssue(deps, 'ana', 'acme-rocket', 'AR', { title: 'One', labelIds: ['theirs'] })).rejects.toMatchObject({ code: 'invalid' })
-    await createIssue(deps, 'ana', 'acme-rocket', 'AR', { title: 'One' })
-    await expect(updateIssue(deps, 'ana', 'acme-rocket', 'AR-1', { labelIds: ['bug', 'nope'] })).rejects.toMatchObject({ code: 'invalid' })
-    expect((await getIssue(deps, 'ana', 'acme-rocket', 'AR-1')).labelIds).toEqual([])
+  it('never attaches labels of another workspace, or ones that no longer exist', async () => {
+    expect((await createIssue(deps, 'ana', 'acme-rocket', 'AR', { title: 'One', labelIds: ['theirs', 'bug'] })).labelIds).toEqual(['bug'])
+
+    // Say "ui" was deleted after this client loaded it: the rest still applies, and only real changes are recorded.
+    const updated = await updateIssue(deps, 'ana', 'acme-rocket', 'AR-1', { labelIds: ['bug', 'nope', 'theirs', 'api'] })
+
+    expect(updated.labelIds).toEqual(['api', 'bug'])
+    const activity = (await getIssueTimeline(deps, 'ana', 'acme-rocket', 'AR-1')).filter(e => e.kind === 'activity')
+    expect(activity.map(e => e.kind === 'activity' && [e.field, e.from, e.to])).toEqual([['label', null, 'api']])
+  })
+
+  it('does not attach another workspace\'s label even if the use-case check is bypassed', async () => {
+    const issue = await createIssue(deps, 'ana', 'acme-rocket', 'AR', { title: 'One' })
+
+    await deps.issues.update(issue.id, { labelIds: ['theirs', 'bug'] }, { actorId: 'ana', changes: [] })
+
+    expect((await getIssue(deps, 'ana', 'acme-rocket', 'AR-1')).labelIds).toEqual(['bug'])
+  })
+
+  it('takes up to 20 different labels, however often they repeat', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => `l${i}`)
+
+    await expect(createIssue(deps, 'ana', 'acme-rocket', 'AR', { title: 'X', labelIds: many })).rejects.toThrow('up to 20 labels')
+    await expect(createIssue(deps, 'ana', 'acme-rocket', 'AR', { title: 'X', labelIds: [...many.slice(0, 20), 'l0', 'l1'] })).resolves.toBeDefined()
   })
 
   it('keeps the labels of an issue in the trash', async () => {

@@ -5,6 +5,7 @@ export interface LabelRepository {
   /** The workspace's labels by name, with how many live issues have each. */
   list(workspaceId: string): Promise<LabelSummary[]>
   find(workspaceId: string, id: string): Promise<LabelSummary | undefined>
+  count(workspaceId: string): Promise<number>
   /** False if the workspace already has a label of that name (in any case). */
   create(workspaceId: string, label: Label): Promise<boolean>
   /** False if the new name is taken. */
