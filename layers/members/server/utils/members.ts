@@ -18,6 +18,7 @@ export function useMemberDeps(): MemberDeps {
   const db = useDb()
   return {
     members: createMemberRepository(db),
-    workspaces: createWorkspaceRepository(db)
+    workspaces: createWorkspaceRepository(db),
+    events: { revoke: topic => useEventBus().publish(topic, {}) }
   }
 }

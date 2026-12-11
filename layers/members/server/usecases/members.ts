@@ -1,4 +1,5 @@
 import { conflict, forbidden, notFound } from '#layers/core/shared/errors'
+import { membershipTopic } from '#layers/core/shared/realtime'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
 import { removalRefusal, roleChangeRefusal, updateMemberSchema } from '../../shared/members'
 import type { UpdateMemberInput, WorkspaceMember } from '../../shared/members'
@@ -7,6 +8,8 @@ import type { MemberRepository } from '../domain/ports'
 export interface MemberDeps {
   members: MemberRepository
   workspaces: Pick<WorkspaceRepository, 'findMembership'>
+  /** Ends a removed member's live-update streams (see `membershipTopic`). */
+  events: { revoke(topic: string): void }
   now?: () => number
 }
 
@@ -63,4 +66,5 @@ export async function removeMember(deps: MemberDeps, actorId: string, slug: stri
       throw conflict(LAST_OWNER)
     }
   }
+  deps.events.revoke(membershipTopic(workspace.id, userId))
 }

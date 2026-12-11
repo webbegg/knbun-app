@@ -51,6 +51,8 @@ export function createMemberRepository(db: Db): MemberRepository {
     async remove(workspaceId, userId, actorId, at) {
       // Everything after the DELETE only applies once they are really out of the workspace,
       // so a refused removal (last owner) changes nothing. All of it is one transaction.
+      // `gone` means "not a member", not "removed by this call": the loser of two racing
+      // removals finds their issues already unassigned, so it has nothing left to do.
       const gone = sql`NOT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ${workspaceId} AND user_id = ${userId})`
       const workspaceTeams = sql`(SELECT id FROM teams WHERE workspace_id = ${workspaceId})`
       const [removed] = await db.batch([

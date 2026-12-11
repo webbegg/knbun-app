@@ -7,6 +7,7 @@ import { teamMembers, teams, workflowStates, workspaceMembers } from '#layers/wo
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
+import { membershipTopic } from '#layers/core/shared/realtime'
 import { createMemberRepository } from '../infrastructure/member-repository'
 import { changeMemberRole, listMembers, removeMember } from './members'
 import type { MemberDeps } from './members'
@@ -15,6 +16,7 @@ describe('members', () => {
   let db: Db
   let deps: MemberDeps
   let workspaceId: string
+  let revoked: string[]
   const clock = Date.UTC(2026, 11, 11)
 
   const roleOf = async (userId: string) => {
@@ -25,7 +27,8 @@ describe('members', () => {
 
   beforeEach(async () => {
     db = await createTestDb()
-    deps = { members: createMemberRepository(db), workspaces: createWorkspaceRepository(db), now: () => clock }
+    revoked = []
+    deps = { members: createMemberRepository(db), workspaces: createWorkspaceRepository(db), events: { revoke: topic => revoked.push(topic) }, now: () => clock }
     await db.insert(users).values([
       { id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' },
       { id: 'max', email: 'max@example.com', name: 'Max', passwordHash: 'x' },
@@ -91,7 +94,9 @@ describe('members', () => {
       expect(await roleOf('ana')).toBe('owner')
     })
 
-    it('lets an owner step down once there is another owner, even when both try at once', async () => {
+    // The in-memory DB runs these one after the other; what makes it race-safe is that
+    // the owner check lives in the same UPDATE statement (see member-repository).
+    it('lets one of two owners step down, but not both', async () => {
       await changeMemberRole(deps, 'ana', 'acme', 'max', { role: 'owner' })
 
       const results = await Promise.allSettled([
@@ -124,6 +129,13 @@ describe('members', () => {
     it('lets a member leave', async () => {
       await removeMember(deps, 'mia', 'acme', 'mia')
       expect(await roleOf('mia')).toBeUndefined()
+    })
+
+    it('cuts off the live updates of whoever left, and only them', async () => {
+      await removeMember(deps, 'ana', 'acme', 'mia')
+      await expect(removeMember(deps, 'ana', 'acme', 'ana')).rejects.toMatchObject({ code: 'conflict' })
+
+      expect(revoked).toEqual([membershipTopic(workspaceId, 'mia')])
     })
 
     it('refuses what the role rules refuse', async () => {
