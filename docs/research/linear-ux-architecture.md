@@ -198,6 +198,13 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
   - Clearing the parent of a sub-issue whose parent is trashed drops the stored link without an activity row.
   - Purging happens per server process.
 
+### As built (slice 9e: email verification)
+- **Mail is a port in `core`** (`server/mail/mailer.ts`). `useMailer()` picks Resend's HTTP API when `NUXT_MAIL_RESEND_API_KEY` is set. Without a key it logs emails in dev and refuses to send in production. Links use `NUXT_APP_URL` (dev falls back to the request origin), never the Host header.
+- **Verification links** are single-use secrets (`knbun_ver_…`), stored as SHA-256 hashes in `email_verifications`, valid 24 h, with one email a minute per account. A link only verifies the account while it still has the address it was sent to. Using it and setting `users.email_verified_at` happen in one transaction.
+- **Signup sends the link.** If sending fails the signup still succeeds, and the person can resend. `/verify-email/:token` works signed in or not and never signs anyone in. It only refreshes the matching session's `emailVerified`.
+- **The gate is on invites.** Accepting one needs a verified address, which closes the leaked-link hole from AR-10. Unverified people can still use their own workspaces, with a notice in the sidebar footer.
+- **Migration 0006** grandfathers existing people as verified.
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
