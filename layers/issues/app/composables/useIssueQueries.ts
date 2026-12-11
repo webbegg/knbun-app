@@ -3,6 +3,7 @@ import type { CreateIssueInput, UpdateIssueInput } from '#layers/issues/shared/d
 import type { CommentInput } from '#layers/issues/shared/detail'
 import type { Issue, IssueComment, TimelineEntry } from '#layers/issues/shared/types'
 import { parseIssueEvent } from '#layers/issues/shared/events'
+import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
 
 export const issueKeys = {
   root: ['issues'] as const,
@@ -60,9 +61,12 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
       }
       refresh(timelineKey(current, event.identifier))
     },
+    // Also after the server ends the stream because this user joined or left a team:
+    // the shell (sidebar teams, assignable members) may have changed too.
     onResync() {
       const current = toValue(slug)
       if (current) {
+        refresh(workspaceKeys.shell(current))
         refresh(issueKeys.workspace(current))
         refresh(['issue-timeline', current])
       }

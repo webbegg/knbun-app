@@ -106,12 +106,25 @@ const teamLinks = computed<NavigationMenuItem[]>(() => (shell.value?.teams ?? []
           tooltip
         />
 
-        <p
+        <div
           v-if="!isCollapsed"
-          class="mt-4 px-2.5 pb-1 text-mini font-medium text-dimmed"
+          class="mt-4 flex items-center justify-between pb-1 pl-2.5"
         >
-          Your teams
-        </p>
+          <p class="text-mini font-medium text-dimmed">
+            Your teams
+          </p>
+          <UTooltip text="All teams">
+            <UButton
+              :to="`/${slug}/settings/teams`"
+              icon="i-lucide-ellipsis"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              aria-label="All teams"
+              class="text-dimmed"
+            />
+          </UTooltip>
+        </div>
         <UNavigationMenu
           :collapsed="isCollapsed"
           :items="teamLinks"
