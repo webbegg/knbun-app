@@ -5,7 +5,7 @@ import { createUserRepository } from '#layers/auth/server/infrastructure/user-re
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { eq } from 'drizzle-orm'
 import { teamMembers, teams, workspaceMembers } from '#layers/workspace/server/db/schema'
-import { membershipTopic } from '#layers/core/shared/realtime'
+import { membershipTopic, workspaceTopic } from '#layers/core/shared/realtime'
 import { createCommentRepository } from '../infrastructure/comment-repository'
 import { issueActivity, issueComments, issues } from '../db/schema'
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
@@ -397,7 +397,8 @@ describe('issue use-cases', () => {
       const [team] = await db.select({ workspaceId: teams.workspaceId }).from(teams).where(eq(teams.id, issue.teamId))
 
       expect(await listEventTopics(deps, ana, 'acme-rocket')).toEqual({
-        topics: [`team:${issue.teamId}`],
+        // Labels and projects belong to the whole workspace.
+        topics: [`team:${issue.teamId}`, workspaceTopic(team!.workspaceId)],
         revokedTopic: membershipTopic(team!.workspaceId, ana)
       })
       await expect(listEventTopics(deps, bob, 'acme-rocket')).rejects.toMatchObject({ code: 'not_found' })

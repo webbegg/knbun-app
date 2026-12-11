@@ -1,4 +1,5 @@
 import { conflict, forbidden, invalid, notFound } from '#layers/core/shared/errors'
+import type { WorkspaceEvents } from '#layers/core/shared/realtime'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
 import { canDeleteProjects, createProjectSchema, PROJECTS_PER_WORKSPACE_MAX, updateProjectSchema } from '../../shared/projects'
 import type { CreateProjectInput, ProjectSummary, UpdateProjectInput } from '../../shared/projects'
@@ -7,6 +8,8 @@ import type { ProjectRepository } from '../domain/ports'
 export interface ProjectDeps {
   projects: ProjectRepository
   workspaces: Pick<WorkspaceRepository, 'findMembership' | 'listMembers' | 'listTeamsWithStates'>
+  /** Tells members' open apps that the projects changed. */
+  events: WorkspaceEvents
   /** Defaults to PROJECTS_PER_WORKSPACE_MAX. */
   maxProjects?: number
 }
@@ -68,6 +71,7 @@ export async function createProject(deps: ProjectDeps, actorId: string, slug: st
   if (!await deps.projects.create(workspace.id, project)) {
     throw taken(project.name)
   }
+  deps.events.publish(workspace.id, { issues: false })
   return requireProject(deps, workspace.id, project.id, teamIds)
 }
 
@@ -79,6 +83,7 @@ export async function updateProject(deps: ProjectDeps, actorId: string, slug: st
   if (!await deps.projects.update(project.id, patch)) {
     throw taken(patch.name ?? project.name)
   }
+  deps.events.publish(workspace.id, { issues: false })
   return requireProject(deps, workspace.id, project.id, teamIds)
 }
 
@@ -90,4 +95,5 @@ export async function deleteProject(deps: ProjectDeps, actorId: string, slug: st
     throw forbidden('Only owners and admins can delete projects')
   }
   await deps.projects.delete(project.id)
+  deps.events.publish(workspace.id, { issues: true })
 }

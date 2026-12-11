@@ -1,4 +1,5 @@
 import { conflict, forbidden, invalid, notFound } from '#layers/core/shared/errors'
+import type { WorkspaceEvents } from '#layers/core/shared/realtime'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
 import { canDeleteLabels, createLabelSchema, LABELS_PER_WORKSPACE_MAX, updateLabelSchema } from '../../shared/labels'
 import type { CreateLabelInput, LabelSummary, UpdateLabelInput } from '../../shared/labels'
@@ -7,6 +8,8 @@ import type { LabelRepository } from '../domain/ports'
 export interface LabelDeps {
   labels: LabelRepository
   workspaces: Pick<WorkspaceRepository, 'findMembership'>
+  /** Tells members' open apps that the labels changed. */
+  events: WorkspaceEvents
   /** Defaults to LABELS_PER_WORKSPACE_MAX. */
   maxLabels?: number
 }
@@ -46,6 +49,7 @@ export async function createLabel(deps: LabelDeps, actorId: string, slug: string
   if (!await deps.labels.create(workspace.id, label)) {
     throw taken(label.name)
   }
+  deps.events.publish(workspace.id, { issues: false })
   return requireLabel(deps, workspace.id, label.id)
 }
 
@@ -56,6 +60,7 @@ export async function updateLabel(deps: LabelDeps, actorId: string, slug: string
   if (!await deps.labels.update(label.id, patch)) {
     throw taken(patch.name ?? label.name)
   }
+  deps.events.publish(workspace.id, { issues: false })
   return requireLabel(deps, workspace.id, label.id)
 }
 
@@ -67,4 +72,5 @@ export async function deleteLabel(deps: LabelDeps, actorId: string, slug: string
     throw forbidden('Only owners and admins can delete labels')
   }
   await deps.labels.delete(label.id)
+  deps.events.publish(workspace.id, { issues: true })
 }

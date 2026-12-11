@@ -1,5 +1,5 @@
 import { conflict, forbidden, invalid, notFound } from '#layers/core/shared/errors'
-import { membershipTopic } from '#layers/core/shared/realtime'
+import { membershipTopic, workspaceTopic } from '#layers/core/shared/realtime'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 import { createIssueSchema, issueIdentifier, parseIssueIdentifier, TRASH_DAYS, updateIssueSchema } from '../../shared/domain'
@@ -288,7 +288,10 @@ export function purgeDeletedIssues(issues: IssueRepository, now = Date.now()): P
   return issues.purgeDeletedBefore(now - TRASH_DAYS * 86_400_000)
 }
 
-/** The topics a member may follow in a workspace: one per team they belong to. Non-members get not_found. */
+/**
+ * The topics a member may follow in a workspace: one per team they belong to, and the
+ * workspace's own (labels, projects). Non-members get not_found.
+ */
 export async function listEventTopics({ workspaces }: IssueDeps, userId: string, slug: string): Promise<{ topics: string[], revokedTopic: string }> {
   const membership = await workspaces.findMembership(slug, userId)
   if (!membership) {
@@ -296,7 +299,7 @@ export async function listEventTopics({ workspaces }: IssueDeps, userId: string,
   }
   const teams = await workspaces.listTeamsWithStates(membership.workspace.id, userId)
   return {
-    topics: teams.map(team => teamTopic(team.id)),
+    topics: [...teams.map(team => teamTopic(team.id)), workspaceTopic(membership.workspace.id)],
     // Leaving or being removed ends the stream, so nothing more reaches them.
     revokedTopic: membershipTopic(membership.workspace.id, userId)
   }
