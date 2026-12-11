@@ -110,8 +110,24 @@ const onControl = () => !!document.activeElement?.closest('button, a, [role="but
 // A bound shortcut calls preventDefault(), and Reka overlays ignore keys that were already
 // handled (Esc wouldn't close them). So while one of the view's overlays is open the view
 // binds nothing, and Esc is bound only when it has something to clear.
-const overlayOpen = computed(() => filterOpen.value || displayOpen.value || picker.open || creator.open)
+const helpOpen = useShortcutHelpOpen()
+const overlayOpen = computed(() => filterOpen.value || displayOpen.value || picker.open || creator.open || helpOpen.value)
 const escapeHasWork = computed(() => peekOpen.value || selected.value.size > 0)
+
+registerShortcutHints('issues:list', () => ({
+  id: 'issues:list',
+  label: isBoard.value ? 'Board' : 'List',
+  order: 4,
+  hints: [
+    { label: 'Next issue', keys: ['j', 'arrowdown'] },
+    { label: 'Previous issue', keys: ['k', 'arrowup'] },
+    ...(isBoard.value ? [{ label: 'Previous / next column', keys: ['arrowleft', 'arrowright'] }] : []),
+    { label: 'Select issue', keys: ['x'] },
+    { label: 'Peek issue', keys: ['space'] },
+    { label: 'Open issue', keys: ['enter'] },
+    { label: 'Close peek, then clear selection', keys: ['escape'] }
+  ]
+}))
 
 defineShortcuts(computed(() => overlayOpen.value
   ? {}
