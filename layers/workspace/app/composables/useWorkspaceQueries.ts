@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import type { CreateWorkspaceInput } from '#layers/workspace/shared/domain'
+import type { CreateWorkspaceInput, MemberRole } from '#layers/workspace/shared/domain'
 import type { Team, Workspace, WorkspaceShell } from '#layers/workspace/shared/types'
 
 export const workspaceKeys = {
@@ -20,6 +20,16 @@ export function useWorkspaceShellQuery(slug: MaybeRefOrGetter<string>) {
     key: () => workspaceKeys.shell(toValue(slug)),
     query: () => $fetch<WorkspaceShell>(`/api/workspaces/${encodeURIComponent(toValue(slug))}`)
   })
+}
+
+/**
+ * The signed-in user's role in a workspace, read from the cached shell (undefined until
+ * it loads). For code outside components, like palette plugins hiding what a role can't do.
+ */
+export function useCachedRole() {
+  const queryCache = useQueryCache()
+  return (slug: string): MemberRole | undefined =>
+    queryCache.getQueryData<WorkspaceShell>(workspaceKeys.shell(slug))?.role
 }
 
 export function useCreateWorkspaceMutation() {

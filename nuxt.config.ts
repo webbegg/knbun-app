@@ -7,7 +7,10 @@
 //   workspace workspaces, teams, workflow states and the app shell
 //   issues    issues, property pickers, the team list and issue page
 //   agents    agent members with API tokens (and the MCP server they use)
-// Dependency direction: core <- ui <- auth <- workspace <- issues <- agents. See docs/research/linear-ux-architecture.md §5.
+//   members   invites, the members page, roles and removal
+//   teams     creating teams and choosing who's in them
+// Dependency direction: core <- ui <- auth <- workspace <- issues <- agents;
+// members and teams sit on workspace (teams also on issues). See docs/research/linear-ux-architecture.md §5.
 // A new layer folder is only picked up when the dev server restarts.
 export default defineNuxtConfig({
   modules: ['@nuxt/eslint'],

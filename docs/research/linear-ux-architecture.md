@@ -180,6 +180,14 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
 - **Access ends live.** `core` has `membershipTopic(workspace, user)`; every SSE stream also listens on its owner's topic and closes when it fires. Removing someone (or leaving) publishes it, so a removed person stops getting events at once, and reconnecting gets 404.
 - Known limits: other open boards learn about the unassignments only when they next refetch, because removal publishes no team events. Removing an agent still leaves its issues assigned.
 
+### As built (slice 9c: teams)
+- **Open teams, like Linear.** A new `teams` layer sits above `issues`, and its tables stay in `workspace`. Every member sees every team on **Settings → Teams** and can join or leave one. Owners and admins create and rename teams and add or remove anyone. The rules are in `teams/shared/teams.ts` and are shared by the API, the pages and the palette.
+- **Keys** are 1–5 letters, because issue identifiers only parse letters. They are unique per workspace and fixed once created. A new team gets the default statuses and its creator as first member, in one batch.
+- **Leaving a team** unassigns your issues in that team only, because an assignee must be in the issue's team. The unassignment statements check that you are in the team and run before the DELETE, all in one transaction. Someone already off the team who is still assigned (a deleted agent) is left alone.
+- **Live access follows team membership.** Joining, leaving or creating a team publishes `membershipTopic`. That user's streams close, the browser reconnects with its new topics, and the resync also refreshes the shell, so the sidebar follows.
+- **Palette actions follow the role:** `useCachedRole()` reads the cached shell, so plugins hide "Create team" and "Invite people" from members.
+- **Known limits:** a rename reaches other people's sidebars only on their next shell refetch. There is no team deletion or archiving yet.
+
 ## 6. Proposed delivery slices
 
 1. **Shell & design system**: tokens, theme, rail, sidebar, panel layout, command and shortcut registries, palette (no data).
