@@ -8,7 +8,7 @@ import type { IssueEvent } from '#layers/issues/shared/events'
  */
 export default defineApiHandler(async (event) => {
   const userId = await requireUserId(event)
-  const topics = await listEventTopics(useIssueDeps(event), userId, getRouterParam(event, 'slug') ?? '')
+  const subscription = await listEventTopics(useIssueDeps(event), userId, getRouterParam(event, 'slug') ?? '')
   const clientId = requestOrigin(event)
-  return streamTopics<IssueEvent & Record<string, unknown>>(event, topics, message => eventForClient(message, clientId))
+  return streamTopics<IssueEvent & Record<string, unknown>>(event, subscription, message => eventForClient(message, clientId))
 })

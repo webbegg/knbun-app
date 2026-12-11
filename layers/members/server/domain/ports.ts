@@ -1,3 +1,5 @@
+import type { MemberRole } from '#layers/workspace/shared/domain'
+import type { WorkspaceMember } from '../../shared/members'
 import type { Invite, InviteRole } from '../../shared/invites'
 
 export interface NewInvite {
@@ -39,4 +41,21 @@ export interface InviteRepository {
   isMemberByEmail(workspaceId: string, email: string): Promise<boolean>
   /** The account's email and whether it is a human (agents never accept invites). */
   findUser(userId: string): Promise<{ email: string, kind: 'human' | 'agent' } | undefined>
+}
+
+export interface MemberRepository {
+  /** Everyone in the workspace, people and agents, by name. */
+  list(workspaceId: string): Promise<WorkspaceMember[]>
+  find(workspaceId: string, userId: string): Promise<WorkspaceMember | undefined>
+  /**
+   * Sets the role unless that would leave the workspace without an owner.
+   * The owner count is checked in the same statement. Returns whether it changed.
+   */
+  setRole(workspaceId: string, userId: string, role: MemberRole): Promise<boolean>
+  /**
+   * In one transaction: removes the membership unless they are the last owner, and only
+   * if it went, also their team memberships and their issue assignments in the workspace
+   * (recorded as activity by `actorId`). Returns whether they were removed.
+   */
+  remove(workspaceId: string, userId: string, actorId: string, at: number): Promise<boolean>
 }

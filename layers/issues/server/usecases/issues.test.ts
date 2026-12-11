@@ -3,7 +3,9 @@ import type { Db } from '#layers/core/server/db/client'
 import { createTestDb } from '#layers/core/server/db/testing'
 import { createUserRepository } from '#layers/auth/server/infrastructure/user-repository'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { teamMembers, workspaceMembers } from '#layers/workspace/server/db/schema'
+import { eq } from 'drizzle-orm'
+import { teamMembers, teams, workspaceMembers } from '#layers/workspace/server/db/schema'
+import { membershipTopic } from '#layers/core/shared/realtime'
 import { createCommentRepository } from '../infrastructure/comment-repository'
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
 import { createIssueRepository } from '../infrastructure/issue-repository'
@@ -235,7 +237,12 @@ describe('issue use-cases', () => {
     it('subscribes a member to their own teams only, and hides the workspace from others', async () => {
       const issue = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Live' })
 
-      expect(await listEventTopics(deps, ana, 'acme-rocket')).toEqual([`team:${issue.teamId}`])
+      const [team] = await db.select({ workspaceId: teams.workspaceId }).from(teams).where(eq(teams.id, issue.teamId))
+
+      expect(await listEventTopics(deps, ana, 'acme-rocket')).toEqual({
+        topics: [`team:${issue.teamId}`],
+        revokedTopic: membershipTopic(team!.workspaceId, ana)
+      })
       await expect(listEventTopics(deps, bob, 'acme-rocket')).rejects.toMatchObject({ code: 'not_found' })
     })
   })

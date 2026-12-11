@@ -1,4 +1,5 @@
 import { forbidden, invalid, notFound } from '#layers/core/shared/errors'
+import { membershipTopic } from '#layers/core/shared/realtime'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 import { createIssueSchema, issueIdentifier, parseIssueIdentifier, updateIssueSchema } from '../../shared/domain'
@@ -180,11 +181,15 @@ export async function deleteComment(deps: IssueDeps, userId: string, slug: strin
 }
 
 /** The topics a member may follow in a workspace: one per team they belong to. Non-members get not_found. */
-export async function listEventTopics({ workspaces }: IssueDeps, userId: string, slug: string): Promise<string[]> {
+export async function listEventTopics({ workspaces }: IssueDeps, userId: string, slug: string): Promise<{ topics: string[], revokedTopic: string }> {
   const membership = await workspaces.findMembership(slug, userId)
   if (!membership) {
     throw notFound('Workspace not found')
   }
   const teams = await workspaces.listTeamsWithStates(membership.workspace.id, userId)
-  return teams.map(team => teamTopic(team.id))
+  return {
+    topics: teams.map(team => teamTopic(team.id)),
+    // Leaving or being removed ends the stream, so nothing more reaches them.
+    revokedTopic: membershipTopic(membership.workspace.id, userId)
+  }
 }

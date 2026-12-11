@@ -21,10 +21,17 @@ export default defineAppConfig({
     },
     dashboardSidebar: {
       slots: {
-        root: 'bg-sidebar border-e-0',
+        root: 'bg-sidebar',
         body: 'gap-0.5 px-2',
         header: 'px-3',
         footer: 'px-2'
+      },
+      // The left-side variant adds `border-e` after the slots, so it must be removed here:
+      // the inset panel's contrast is the only seam.
+      variants: {
+        side: {
+          left: { root: 'border-e-0' }
+        }
       }
     },
     dashboardPanel: {
