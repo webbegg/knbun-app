@@ -105,6 +105,12 @@ Signup mails a link that verifies the address, and accepting an invite needs a v
 
 Without an API key, dev prints each email (with its link) to the server log, and production refuses to send. Accounts that existed before verification count as verified.
 
+### Rate limits
+
+Signups are limited to 10 attempts per hour per address. Failed logins are limited to 10 per 15 minutes per account and address, and 50 per address. Over a limit, the API answers 429 with `Retry-After`. IPv6 addresses count per /64. The counts live in memory, so they reset when the server restarts.
+
+- `NUXT_TRUST_PROXY=true`: set it only behind a reverse proxy that appends the client's address to `X-Forwarded-For`. Then the last entry is used. Without it, every client looks like the proxy; with it and no proxy, clients could spoof their address.
+
 ### Live updates
 
 Each open tab keeps one server-sent event stream (`/api/workspaces/:slug/events`). Two things follow:

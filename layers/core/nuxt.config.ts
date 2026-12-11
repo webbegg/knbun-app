@@ -13,6 +13,9 @@ export default defineNuxtConfig({
     },
     // Where links in emails point, e.g. https://knbun.example.com (NUXT_APP_URL). Required in production.
     appUrl: '',
+    // Set NUXT_TRUST_PROXY=true only behind a reverse proxy that appends the client's address
+    // to X-Forwarded-For; otherwise rate limits would see the proxy, or trust spoofed headers.
+    trustProxy: false,
     mail: {
       // NUXT_MAIL_RESEND_API_KEY and NUXT_MAIL_FROM (a sender on a domain verified with Resend).
       resendApiKey: '',
