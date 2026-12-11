@@ -1,5 +1,6 @@
 import { notFound, unauthorized } from '#layers/core/shared/errors'
 import type { TokenRepository, TokenSummary } from '../domain/ports'
+import { generateSecret, hashSecret as hashToken, secretPattern } from './secrets'
 
 export interface TokenDeps {
   tokens: TokenRepository
@@ -9,25 +10,13 @@ export interface TokenDeps {
 /** Every token starts with this, so secret scanners and people can recognise one. */
 export const TOKEN_PREFIX = 'knbun_'
 
-// 32 random bytes in base64url: 43 characters.
-const TOKEN_PATTERN = /^knbun_[\w-]{43}$/
+const TOKEN_PATTERN = secretPattern(TOKEN_PREFIX)
 // Writing lastUsedAt on every request would turn each read into a write.
 const MARK_USED_EVERY_MS = 60_000
 
-function generateSecret(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32))
-  return TOKEN_PREFIX + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-// Tokens are long random secrets, so a fast hash is enough (no salt or KDF needed).
-async function hashToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
-}
-
 /** Creates a token for the user. The secret is returned only here. */
 export async function issueToken({ tokens, now = Date.now }: TokenDeps, userId: string, name: string): Promise<{ token: string, summary: TokenSummary }> {
-  const token = generateSecret()
+  const token = generateSecret(TOKEN_PREFIX)
   const summary: TokenSummary = { id: crypto.randomUUID(), userId, name, prefix: token.slice(0, 12), createdAt: now(), lastUsedAt: null }
   await tokens.create({ id: summary.id, userId, name, prefix: summary.prefix, createdAt: summary.createdAt, tokenHash: await hashToken(token) })
   return { token, summary }

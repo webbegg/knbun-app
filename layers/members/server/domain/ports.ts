@@ -1,0 +1,42 @@
+import type { Invite, InviteRole } from '../../shared/invites'
+
+export interface NewInvite {
+  id: string
+  workspaceId: string
+  email: string
+  role: InviteRole
+  tokenHash: string
+  invitedBy: string
+  createdAt: number
+  expiresAt: number
+}
+
+export interface InviteRecord {
+  id: string
+  workspace: { id: string, name: string, slug: string }
+  email: string
+  role: InviteRole
+  invitedBy: string
+  expiresAt: number
+  acceptedAt: number | null
+  revokedAt: number | null
+}
+
+export interface InviteRepository {
+  /** Stores the invite and revokes any other pending invite to the same email in the workspace. */
+  create(invite: NewInvite): Promise<void>
+  /** Pending invites (not accepted, revoked or expired at `now`), newest first. */
+  listPending(workspaceId: string, now: number): Promise<Invite[]>
+  findByTokenHash(tokenHash: string): Promise<InviteRecord | undefined>
+  /** Revokes the invite if it is still open and belongs to the workspace. Returns whether it did. */
+  revoke(workspaceId: string, inviteId: string, at: number): Promise<boolean>
+  /**
+   * In one transaction: claims the invite for the user if it is still pending at `at`,
+   * and only then adds them to the workspace (with the invite's role) and every team.
+   * Existing memberships are left as they are. Returns whether the claim succeeded.
+   */
+  accept(inviteId: string, userId: string, at: number): Promise<boolean>
+  isMemberByEmail(workspaceId: string, email: string): Promise<boolean>
+  /** The account's email and whether it is a human (agents never accept invites). */
+  findUser(userId: string): Promise<{ email: string, kind: 'human' | 'agent' } | undefined>
+}
