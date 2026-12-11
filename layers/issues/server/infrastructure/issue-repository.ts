@@ -48,7 +48,7 @@ export function createIssueRepository(db: Db): IssueRepository {
     },
 
     async listParentLinks(teamId) {
-      const rows = await db.select({ id: issues.id, parentId: issues.parentId, deletedAt: issues.deletedAt })
+      const rows = await db.select({ id: issues.id, number: issues.number, parentId: issues.parentId, deletedAt: issues.deletedAt })
         .from(issues).where(eq(issues.teamId, teamId))
       return rows.map(({ deletedAt, ...link }) => ({ ...link, deleted: deletedAt !== null }))
     },
@@ -61,9 +61,12 @@ export function createIssueRepository(db: Db): IssueRepository {
     async create(input) {
       // One transaction: bump the team's counter, then take it as the number. The counter
       // only grows, so numbers of deleted (even purged) issues are never handed out again.
-      // The unique (team_id, number) index backs this up.
+      // It also never falls behind the numbers in use (say, rows written by older code),
+      // so it can't get stuck on the unique (team_id, number) index, which backs this up.
       await db.batch([
-        db.update(teams).set({ issueCounter: sql`${teams.issueCounter} + 1` }).where(eq(teams.id, input.teamId)),
+        db.update(teams).set({
+          issueCounter: sql`max(${teams.issueCounter}, (SELECT coalesce(max(${issues.number}), 0) FROM ${issues} WHERE ${issues.teamId} = ${input.teamId})) + 1`
+        }).where(eq(teams.id, input.teamId)),
         db.insert(issues).values({
           ...input,
           number: sql`(SELECT ${teams.issueCounter} FROM ${teams} WHERE ${teams.id} = ${input.teamId})`
@@ -75,18 +78,19 @@ export function createIssueRepository(db: Db): IssueRepository {
     async update(id, patch, { actorId, changes }) {
       // Explicit ms timestamps: the column default only has second precision.
       const now = new Date()
-      const updateRow = db.update(issues)
-        .set({ ...patch, updatedAt: now })
-        .where(eq(issues.id, id))
-        .returning({ id: issues.id })
-      // A batch runs as one transaction: the change and its activity land together.
-      const [rows] = changes.length
-        ? await db.batch([
-            updateRow,
-            db.insert(issueActivity).values(changes.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))
-          ])
-        : [await updateRow]
-      return rows[0] && byId(id)
+      // One transaction: the change and its activity land together, and only while the
+      // issue is out of the trash (a delete may have landed since the use-case checked).
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx.update(issues)
+          .set({ ...patch, updatedAt: now })
+          .where(and(eq(issues.id, id), isNull(issues.deletedAt)))
+          .returning({ id: issues.id })
+        if (row && changes.length) {
+          await tx.insert(issueActivity).values(changes.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))
+        }
+        return !!row
+      })
+      return updated ? byId(id) : undefined
     },
 
     async trash(id, actorId) {

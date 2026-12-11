@@ -114,7 +114,9 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
     ])
     return {
       ...vocab.describe(issue, identifiers),
-      ...issue.deletedAt === null ? {} : { deleted: true, deletedAt: new Date(issue.deletedAt).toISOString() },
+      ...issue.deletedAt === null
+        ? {}
+        : { deleted: true, deletedAt: new Date(issue.deletedAt).toISOString(), deletedBy: issue.deletedBy ? vocab.memberName(issue.deletedBy) : null },
       team: team.key,
       description: issue.description,
       subIssues: all.filter(i => i.parentId === issue.id).map(i => vocab.describe(i, identifiers)),

@@ -79,8 +79,12 @@ async function assertValidParent(deps: IssueDeps, team: TeamWithStates, issueId:
   // Trashed issues stay in the map: restoring one must not close a loop.
   const links = await deps.issues.listParentLinks(team.id)
   const parentOf = new Map(links.map(link => [link.id, link.parentId]))
-  if (!links.some(link => link.id === parentId && !link.deleted)) {
+  const parent = links.find(link => link.id === parentId)
+  if (!parent) {
     throw invalid('The parent issue must belong to this team')
+  }
+  if (parent.deleted) {
+    throw invalid(`${issueIdentifier(team.key, parent.number)} is deleted. Restore it first, or choose another parent.`)
   }
   if (createsParentCycle(issueId, parentId, parentOf)) {
     throw invalid('An issue cannot be nested under itself or its sub-issues')
@@ -137,7 +141,8 @@ export async function updateIssue(deps: IssueDeps, userId: string, slug: string,
 
   const updated = await deps.issues.update(record.id, patch, { actorId: userId, changes: issueChanges(record, patch) })
   if (!updated) {
-    throw notFound('Issue not found')
+    // It went to the trash (or was purged) since requireLiveIssue looked.
+    throw conflict(`${issueIdentifier(team.key, record.number)} is deleted. Restore it first.`)
   }
   publish(deps, team, 'issue', updated.number)
   return toIssue(team, updated)

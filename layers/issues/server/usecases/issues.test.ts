@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm'
 import { teamMembers, teams, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import { createCommentRepository } from '../infrastructure/comment-repository'
-import { issueComments, issues } from '../db/schema'
+import { issueActivity, issueComments, issues } from '../db/schema'
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
 import { createIssueRepository } from '../infrastructure/issue-repository'
 import { addComment, createIssue, deleteComment, deleteIssue, getIssue, getIssueTimeline, listDeletedIssues, listEventTopics, listTeamIssues, purgeDeletedIssues, restoreIssue, TRASH_DAYS, updateComment, updateIssue } from './issues'
@@ -220,6 +220,33 @@ describe('issue use-cases', () => {
       expect(deleted.deletedAt).toEqual(expect.any(Number))
       expect(await titles()).toEqual(['AR-1'])
       expect((await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Three' })).identifier).toBe('AR-3')
+    })
+
+    it('catches up if the counter is ever behind the numbers in use, instead of failing', async () => {
+      // E.g. an instance still on the old code created issues after the backfill ran.
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Two' })
+      await db.update(teams).set({ issueCounter: 0 })
+
+      expect((await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Three' })).identifier).toBe('AR-3')
+      expect((await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Four' })).identifier).toBe('AR-4')
+    })
+
+    it('never writes to an issue that went to the trash after it was checked', async () => {
+      const issue = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
+      await deps.issues.trash(issue.id, ana) // A racing delete, after updateIssue's check.
+
+      expect(await deps.issues.update(issue.id, { title: 'Late' }, { actorId: ana, changes: [{ field: 'title', from: 'One', to: 'Late' }] })).toBeUndefined()
+
+      expect(await getIssue(deps, ana, 'acme-rocket', 'AR-1')).toMatchObject({ title: 'One' })
+      expect(await db.select().from(issueActivity)).toEqual([])
+    })
+
+    it('says so when the chosen parent is in the trash', async () => {
+      const parent = await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Parent' })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+
+      await expect(createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'x', parentId: parent.id })).rejects.toThrow('AR-1 is deleted')
     })
 
     it('keeps numbers unique after the trash is purged', async () => {

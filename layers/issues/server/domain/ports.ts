@@ -49,7 +49,7 @@ export interface IssueRepository {
   /** The trashed issues of these teams, most recently deleted first. */
   listDeleted(teamIds: string[]): Promise<IssueRecord[]>
   /** Every issue of the team with its stored parent, trashed ones too, for cycle checks. */
-  listParentLinks(teamId: string): Promise<{ id: string, parentId: string | null, deleted: boolean }[]>
+  listParentLinks(teamId: string): Promise<{ id: string, number: number, parentId: string | null, deleted: boolean }[]>
   /** Also finds trashed issues. */
   findByNumber(teamId: string, number: number): Promise<IssueRecord | undefined>
   /** Inserts with the next number of the team's counter, which never goes back. */
@@ -60,7 +60,7 @@ export interface IssueRepository {
   restore(id: string): Promise<IssueRecord | undefined>
   /** Deletes for good what went to the trash before `cutoff` (epoch ms). Returns how many. */
   purgeDeletedBefore(cutoff: number): Promise<number>
-  /** Applies the patch and records the changes as activity, atomically. */
+  /** Applies the patch and records the changes as activity, atomically; undefined if missing or in the trash. */
   update(id: string, patch: UpdateIssueInput, activity: { actorId: string, changes: ActivityChange[] }): Promise<IssueRecord | undefined>
   listActivity(issueId: string): Promise<IssueActivity[]>
 }

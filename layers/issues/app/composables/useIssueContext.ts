@@ -95,7 +95,8 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
       const landed = targets.filter((_, index) => results[index]!.status === 'fulfilled')
       if (landed.length > 0) {
         const title = landed.length === 1 ? `Deleted ${landed[0]!.identifier}` : `Deleted ${landed.length} issues`
-        offerUndo(title, () => landed.forEach(issue => void trash.restore(issue)), 'i-lucide-trash-2')
+        // A failed restore already shows an error toast.
+        offerUndo(title, () => landed.forEach(issue => trash.restore(issue).catch(() => {})), 'i-lucide-trash-2')
       }
     })
   }

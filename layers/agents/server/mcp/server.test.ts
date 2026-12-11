@@ -63,7 +63,7 @@ describe('knbun MCP server', () => {
     expect(deleted).toMatchObject({ identifier: 'AR-1', deleted: true })
     expect((await call('list_issues')).json().issues).toEqual([])
     expect((await call('next_task')).text).toContain('Nothing is assigned to you')
-    expect((await call('get_issue', { identifier: 'AR-1' })).json()).toMatchObject({ deleted: true })
+    expect((await call('get_issue', { identifier: 'AR-1' })).json()).toMatchObject({ deleted: true, deletedBy: 'Claude' })
     const refused = await call('update_issue', { identifier: 'AR-1', title: 'x' })
     expect(refused).toMatchObject({ isError: true, text: 'AR-1 is deleted. Restore it first.' })
     expect((await call('create_issue', { title: 'Next' })).json().identifier).toBe('AR-2')
