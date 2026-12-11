@@ -18,18 +18,21 @@ const emit = defineEmits<{
   toggle: [id: string]
   open: [issue: Issue]
   create: [group: IssueGroup]
-  move: [ids: string[], group: IssueGroup]
+  /** `from` is the column the drag started in. */
+  move: [ids: string[], group: IssueGroup, from: IssueGroup]
 }>()
 
 const dragged = ref<string[]>([])
+const draggedFrom = ref<IssueGroup | null>(null)
 const overKey = ref<string | null>(null)
 const draggedSet = computed(() => new Set(dragged.value))
 
-function onDragStart(event: DragEvent, issue: Issue) {
+function onDragStart(event: DragEvent, issue: Issue, group: IssueGroup) {
   if (!props.droppable || issue.number === 0) {
     event.preventDefault()
     return
   }
+  draggedFrom.value = group
   const all = props.groups.flatMap(g => g.issues.map(i => i.id))
   dragged.value = props.selected.has(issue.id) ? all.filter(id => props.selected.has(id)) : [issue.id]
   if (event.dataTransfer) {
@@ -57,14 +60,15 @@ function onDragLeave(event: DragEvent) {
 }
 
 function onDrop(group: IssueGroup) {
-  if (dragged.value.length > 0) {
-    emit('move', dragged.value, group)
+  if (dragged.value.length > 0 && draggedFrom.value) {
+    emit('move', dragged.value, group, draggedFrom.value)
   }
   reset()
 }
 
 function reset() {
   dragged.value = []
+  draggedFrom.value = null
   overKey.value = null
 }
 </script>
@@ -114,7 +118,7 @@ function reset() {
           :selected="selected.has(issue.id)"
           :dragging="draggedSet.has(issue.id)"
           :properties="properties"
-          @dragstart="onDragStart($event, issue)"
+          @dragstart="onDragStart($event, issue, group)"
           @dragend="reset"
           @focus="emit('focus', issue.id)"
           @toggle-select="emit('toggle', issue.id)"

@@ -12,7 +12,7 @@ const context = provideIssueContext(computed(() => props.team))
 const { slug, update, memberById } = context
 // A deleted issue is read-only: no command acts on it until it's restored.
 const deleted = computed(() => props.issue.deletedAt !== null)
-const { picker, creator, openCreate } = useIssueActions(context, () => deleted.value ? [] : [props.issue])
+const { picker, labeler, creator, openCreate } = useIssueActions(context, () => deleted.value ? [] : [props.issue])
 
 const restoring = ref(false)
 async function restore() {
@@ -162,6 +162,16 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
               />
             </dd>
           </template>
+          <dt class="self-start pt-0.5 text-small text-muted">
+            Labels
+          </dt>
+          <dd>
+            <IssueLabels
+              :label-ids="issue.labelIds"
+              :issue="issue"
+              with-add
+            />
+          </dd>
         </dl>
       </aside>
 
@@ -169,6 +179,10 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee' }
         v-model:open="picker.open"
         :kind="picker.kind"
         :targets="picker.targets"
+      />
+      <IssueLabelModal
+        v-model:open="labeler.open"
+        :targets="labeler.targets"
       />
       <IssueCreateModal
         v-model:open="creator.open"

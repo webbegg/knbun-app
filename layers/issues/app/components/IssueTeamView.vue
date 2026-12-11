@@ -6,17 +6,18 @@ import type { IssueGroup } from '../utils/view'
 
 // A team's issues as a list or a board (Ctrl B), with filters (F) and display options (Shift V)
 // remembered per team. Keyboard: J/K or arrows move (←/→ across board columns), X selects,
-// Space peeks, Enter opens, Esc clears; C/S/P/A/I come from useIssueActions.
+// Space peeks, Enter opens, Esc clears; C/S/P/A/L/I come from useIssueActions.
 const props = defineProps<{ team: TeamWithStates }>()
 
 const context = provideIssueContext(computed(() => props.team))
-const { slug, members } = context
+const { slug, members, labels } = context
 const { data: issues, error, isPending } = useTeamIssuesQuery(slug, () => props.team.key)
 const view = useViewOptions(slug, () => props.team.key)
 
-const groups = computed(() => buildGroups(issues.value ?? [], view.value, props.team, members.value))
+const groups = computed(() => buildGroups(issues.value ?? [], view.value, props.team, members.value, labels.value))
 const isBoard = computed(() => view.value.layout === 'board')
-const visibleIssues = computed(() => groups.value.flatMap(g => g.issues))
+// Grouped by label, an issue with several labels shows in several groups: list it once.
+const visibleIssues = computed(() => [...new Map(groups.value.flatMap(g => g.issues).map(i => [i.id, i])).values()])
 const orderedIds = computed(() => visibleIssues.value.map(i => i.id))
 const byId = computed(() => new Map(visibleIssues.value.map(i => [i.id, i])))
 // The focus grid: board columns, or the whole list as one column.
@@ -37,7 +38,7 @@ const targets = (): Issue[] => actionTargets(orderedIds.value, selected.value, f
   .map(id => byId.value.get(id))
   .filter((issue): issue is Issue => !!issue)
 
-const { picker, creator, openPicker, openCreate } = useIssueActions(context, targets)
+const { picker, labeler, creator, openPicker, openLabels, openCreate } = useIssueActions(context, targets)
 
 function move(dx: number, dy: number) {
   focusedId.value = stepFocus2D(columns.value, focusedId.value, dx, dy)
@@ -58,17 +59,14 @@ function createIn(group: IssueGroup) {
   openCreate((dropPatch(view.value.grouping, group.value) ?? {}) as IssueCreateDefaults)
 }
 
-/** A board drop: set the column's property on every moved issue that doesn't have it yet. */
-function moveTo(ids: string[], group: IssueGroup) {
-  const patch = dropPatch(view.value.grouping, group.value)
-  if (!patch || !group.kind || group.stale) {
+/** A board drop: set the column's value on every moved issue (with labels, in place of the one it left). */
+function moveTo(ids: string[], group: IssueGroup, from: IssueGroup) {
+  if (!group.kind || group.stale) {
     return
   }
-  const kind = group.kind
-  const moved = ids
-    .map(id => byId.value.get(id))
-    .filter((issue): issue is Issue => !!issue && propertyValue(issue, kind) !== group.value)
-  context.update(moved, patch)
+  const grouping = view.value.grouping
+  const moved = ids.map(id => byId.value.get(id)).filter((issue): issue is Issue => !!issue)
+  context.update(moved, issue => movePatch(grouping, issue, from.value, group.value))
 }
 
 function setLayout(layout: 'list' | 'board') {
@@ -77,7 +75,7 @@ function setLayout(layout: 'list' | 'board') {
 }
 
 function clearFilters() {
-  view.value = { ...view.value, filters: { state: [], priority: [], assignee: [] } }
+  view.value = { ...view.value, filters: { ...NO_FILTERS } }
 }
 
 registerCommands('issues:view', () => ({
@@ -111,7 +109,7 @@ const onControl = () => !!document.activeElement?.closest('button, a, [role="but
 // handled (Esc wouldn't close them). So while one of the view's overlays is open the view
 // binds nothing, and Esc is bound only when it has something to clear.
 const helpOpen = useShortcutHelpOpen()
-const overlayOpen = computed(() => filterOpen.value || displayOpen.value || picker.open || creator.open || helpOpen.value)
+const overlayOpen = computed(() => filterOpen.value || displayOpen.value || picker.open || labeler.open || creator.open || helpOpen.value)
 const escapeHasWork = computed(() => peekOpen.value || selected.value.size > 0)
 
 registerShortcutHints('issues:list', () => ({
@@ -322,6 +320,17 @@ defineShortcuts(computed(() => overlayOpen.value
             </template>
           </UButton>
           <UButton
+            color="neutral"
+            variant="ghost"
+            :label="LABEL_META.label"
+            class="rounded-full"
+            @click="openLabels()"
+          >
+            <template #trailing>
+              <UKbd :value="LABEL_META.shortcut" />
+            </template>
+          </UButton>
+          <UButton
             icon="i-lucide-x"
             color="neutral"
             variant="ghost"
@@ -336,6 +345,10 @@ defineShortcuts(computed(() => overlayOpen.value
         v-model:open="picker.open"
         :kind="picker.kind"
         :targets="picker.targets"
+      />
+      <IssueLabelModal
+        v-model:open="labeler.open"
+        :targets="labeler.targets"
       />
       <IssueCreateModal
         v-model:open="creator.open"

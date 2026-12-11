@@ -1,16 +1,25 @@
 import type { ComputedRef, InjectionKey } from 'vue'
 import type { UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
-import type { Member, TeamWithStates } from '#layers/workspace/shared/types'
+import type { Label, Member, TeamWithStates } from '#layers/workspace/shared/types'
 
-/** What every issue component needs: the team's states and members, and one way to update. */
+/** One patch for every issue, or one per issue (null: leave that issue alone). */
+export type IssuePatch = UpdateIssueInput | ((issue: Issue) => UpdateIssueInput | null)
+
+/** What every issue component needs: the team's states, members and labels, and one way to update. */
 export interface IssueContext {
   slug: ComputedRef<string>
   team: ComputedRef<TeamWithStates>
   members: ComputedRef<Member[]>
   memberById: ComputedRef<Map<string, Member>>
-  /** Optimistic update. Property changes (status, priority, assignee) can be undone from a toast or ⌘/Ctrl Z. */
-  update: (issues: readonly Issue[], patch: UpdateIssueInput) => void
+  /** The workspace's labels, by name. */
+  labels: ComputedRef<Label[]>
+  labelById: ComputedRef<Map<string, Label>>
+  /**
+   * Optimistic update. Property changes (status, priority, assignee, labels) can be undone
+   * from a toast or ⌘/Ctrl Z; `title` overrides the toast's wording.
+   */
+  update: (issues: readonly Issue[], patch: IssuePatch, options?: { title?: string }) => void
   /** Moves issues to the trash, with Undo (restore) on the toast and ⌘/Ctrl Z. */
   remove: (issues: readonly Issue[]) => void
   restore: (issue: Issue) => Promise<unknown>
@@ -28,6 +37,8 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
   const { slug, data: shell } = useCurrentWorkspace()
   const members = computed(() => shell.value?.members ?? [])
   const memberById = computed(() => new Map(members.value.map(m => [m.id, m])))
+  const labels = computed(() => shell.value?.labels ?? [])
+  const labelById = computed(() => new Map(labels.value.map(l => [l.id, l])))
   const { mutate, mutateAsync } = useUpdateIssueMutation(slug)
   const trash = useTrashMutations(slug)
   const toast = useToast()
@@ -61,24 +72,27 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
     lastUndo.value = entry
   }
 
-  function update(issues: readonly Issue[], patch: UpdateIssueInput) {
+  function update(issues: readonly Issue[], patch: IssuePatch, options: { title?: string } = {}) {
     // Drafts (number 0) are still being created and have no identifier to patch yet.
-    const targets = issues.filter(i => i.number > 0)
-    if (targets.length === 0) {
+    const changes = issues
+      .filter(i => i.number > 0)
+      .map(issue => ({ issue, patch: typeof patch === 'function' ? patch(issue) : patch }))
+      .filter((change): change is { issue: Issue, patch: UpdateIssueInput } => change.patch !== null)
+    if (changes.length === 0) {
       return
     }
-    if (!isUndoablePatch(patch)) {
-      targets.forEach(issue => mutate({ issue, patch }))
+    if (!changes.every(change => isUndoablePatch(change.patch))) {
+      changes.forEach(change => mutate(change))
       return
     }
     // Snapshot before the change: undo puts back exactly these values.
-    const reverts = targets.map(issue => ({ issue: { ...issue, ...patch } as Issue, patch: inversePatch(issue, patch) }))
-    void Promise.allSettled(targets.map(issue => mutateAsync({ issue, patch }))).then((results) => {
+    const reverts = changes.map(({ issue, patch }) => ({ issue: { ...issue, ...patch } as Issue, patch: inversePatch(issue, patch) }))
+    void Promise.allSettled(changes.map(change => mutateAsync(change))).then((results) => {
       // Failed ones already rolled back (with an error toast); only offer to undo what landed.
       const landed = reverts.filter((_, index) => results[index]!.status === 'fulfilled')
       if (landed.length > 0) {
         offerUndo(
-          describeUpdate(landed.map(r => r.issue), patch, team.value, members.value),
+          options.title ?? describeUpdate(landed.map(r => r.issue), changes[0]!.patch, team.value, members.value),
           () => landed.forEach(revert => mutate(revert))
         )
       }
@@ -115,7 +129,7 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
     }]
   }))
 
-  const context: IssueContext = { slug, team, members, memberById, update, remove, restore: trash.restore }
+  const context: IssueContext = { slug, team, members, memberById, labels, labelById, update, remove, restore: trash.restore }
   provide(KEY, context)
   return context
 }

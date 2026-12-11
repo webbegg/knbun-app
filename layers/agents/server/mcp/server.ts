@@ -18,9 +18,9 @@ export interface McpContext {
 }
 
 const INSTRUCTIONS = `knbun is an issue tracker. You are a member of one workspace, and every change you make is recorded under your name and shown live to the team.
-Refer to things by name: teams by key (e.g. "AR"), issues by identifier ("AR-12"), statuses by name ("In Progress") or kind ("started"), people by name or "me".
+Refer to things by name: teams by key (e.g. "AR"), issues by identifier ("AR-12"), statuses by name ("In Progress") or kind ("started"), people by name or "me", labels by name ("Bug").
 A good loop: next_task to pick up work, update_issue to set it "In Progress", add_comment to report progress or questions, then set it "Done".
-Use get_workspace to see teams, statuses and members; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues).`
+Use get_workspace to see teams, statuses, members and labels; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues).`
 
 const OPEN_STATE_TYPES = new Set(['backlog', 'unstarted', 'started'])
 /** Order in which next_task looks for work: finish what's started before starting something new. */
@@ -92,6 +92,10 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
         return `renamed it to "${entry.to}"`
       case 'parent':
         return entry.to ? `made it a sub-issue of ${identifiers.get(entry.to) ?? 'another issue'}` : 'removed the parent issue'
+      case 'label': {
+        const name = vocab.labelName(entry.to ?? entry.from ?? '')
+        return `${entry.to ? 'added' : 'removed'} ${name ? `the label ${name}` : 'a deleted label'}`
+      }
     }
   }
 
@@ -139,7 +143,7 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
 
   server.registerTool('get_workspace', {
     title: 'Workspace overview',
-    description: 'Your workspace: its teams (keys, statuses, members) and the priority scale. Call this first to learn the names other tools accept.',
+    description: 'Your workspace: its teams (keys, statuses, members), the priority scale and the labels. Call this first to learn the names other tools accept.',
     annotations: { readOnlyHint: true }
   }, () => answer(async () => {
     const { shell, vocab } = await load()
@@ -152,7 +156,8 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
         statuses: team.states.map(s => ({ name: s.name, type: s.type })),
         members: shell.members.filter(m => team.memberIds.includes(m.id)).map(m => m.name)
       })),
-      priorities: PRIORITIES.map(p => p.label)
+      priorities: PRIORITIES.map(p => p.label),
+      labels: shell.labels.map(l => l.name)
     }
   }))
 
@@ -163,6 +168,7 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
       team: z.string().optional().describe('Team key; optional when the workspace has one team'),
       status: z.array(z.string()).optional().describe('Only these statuses (names or kinds such as "started")'),
       assignee: assigneeInput.optional(),
+      label: z.string().optional().describe('Only issues with this label'),
       include_closed: z.boolean().optional().describe('Also list completed and canceled issues'),
       limit: z.number().int().min(1).max(200).optional().describe('Default 50')
     },
@@ -172,11 +178,13 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
     const team = vocab.team(args.team)
     const statusIds = args.status?.map(s => vocab.status(team, s))
     const assigneeId = args.assignee === undefined ? undefined : vocab.assignee(team, args.assignee)
+    const labelId = args.label === undefined ? undefined : vocab.labels([args.label])[0]
     const typeOf = new Map(team.states.map(s => [s.id, s.type]))
     const { all, identifiers } = await teamIssues(slug, team)
     const matching = all
       .filter(i => statusIds ? statusIds.includes(i.stateId) : args.include_closed || OPEN_STATE_TYPES.has(typeOf.get(i.stateId) ?? ''))
       .filter(i => assigneeId === undefined || i.assigneeId === assigneeId)
+      .filter(i => labelId === undefined || i.labelIds.includes(labelId))
       .sort((a, b) => compareIssues(a, b) || a.number - b.number)
     const limit = args.limit ?? 50
     return { team: shell.teams.length > 1 ? team.key : undefined, total: matching.length, issues: matching.slice(0, limit).map(i => vocab.describe(i, identifiers)) }
@@ -197,21 +205,28 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
   server.registerTool('next_task', {
     title: 'Next task',
     description: 'The issue you should work on next: your started issues first, then the most urgent one assigned to you that is not started.',
+    inputSchema: {
+      label: z.string().optional().describe('Only consider issues with this label')
+    },
     annotations: { readOnlyHint: true }
-  }, () => answer(async () => {
+  }, args => answer(async () => {
     const { shell, vocab, slug } = await load()
+    const labelId = args.label === undefined ? undefined : vocab.labels([args.label])[0]!
     const mine: { issue: Issue, team: TeamWithStates, rank: number }[] = []
     for (const team of shell.teams) {
       const typeOf = new Map(team.states.map(s => [s.id, s.type]))
       for (const issue of (await teamIssues(slug, team)).all) {
         const rank = NEXT_TASK_ORDER.indexOf(typeOf.get(issue.stateId) as typeof NEXT_TASK_ORDER[number])
-        if (issue.assigneeId === userId && rank >= 0) {
+        if (issue.assigneeId === userId && rank >= 0 && (labelId === undefined || issue.labelIds.includes(labelId))) {
           mine.push({ issue, team, rank })
         }
       }
     }
     mine.sort((a, b) => a.rank - b.rank || compareIssues(a.issue, b.issue) || a.issue.number - b.issue.number)
     const next = mine[0]
+    if (!next && labelId !== undefined) {
+      return `Nothing assigned to you has the label ${vocab.labelName(labelId)}. Try next_task without a label, or list_issues with this label.`
+    }
     if (!next) {
       return 'Nothing is assigned to you. Use list_issues with assignee "none" to find unassigned work, and assign it to "me".'
     }
@@ -228,7 +243,8 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
       status: z.string().optional().describe('Defaults to the team\'s first status'),
       priority: priorityInput.optional(),
       assignee: assigneeInput.optional(),
-      parent: z.string().optional().describe('Identifier of the parent issue, to make this a sub-issue')
+      parent: z.string().optional().describe('Identifier of the parent issue, to make this a sub-issue'),
+      labels: z.array(z.string()).optional().describe('Label names')
     }
   }, args => answer(async () => {
     const { vocab, slug } = await load()
@@ -239,14 +255,15 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
       stateId: args.status === undefined ? undefined : vocab.status(team, args.status),
       priority: args.priority === undefined ? undefined : vocab.priority(args.priority),
       assigneeId: args.assignee === undefined ? undefined : vocab.assignee(team, args.assignee),
-      parentId: await parentId(slug, team, args.parent)
+      parentId: await parentId(slug, team, args.parent),
+      labelIds: args.labels === undefined ? undefined : vocab.labels(args.labels)
     })
     return vocab.describe(created, (await teamIssues(slug, team)).identifiers)
   }))
 
   server.registerTool('update_issue', {
     title: 'Update an issue',
-    description: 'Changes any of title, description, status, priority, assignee or parent. Only the fields you pass change.',
+    description: 'Changes any of title, description, status, priority, assignee, parent or labels. Only the fields you pass change.',
     inputSchema: {
       identifier: z.string(),
       title: z.string().optional(),
@@ -254,20 +271,30 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
       status: z.string().optional(),
       priority: priorityInput.optional(),
       assignee: assigneeInput.optional(),
-      parent: z.string().nullable().optional().describe('Parent identifier, or null to detach')
+      parent: z.string().nullable().optional().describe('Parent identifier, or null to detach'),
+      labels: z.array(z.string()).optional().describe('Label names; replaces all the labels ([] removes them)'),
+      add_labels: z.array(z.string()).optional().describe('Label names to add, keeping the others'),
+      remove_labels: z.array(z.string()).optional().describe('Label names to remove')
     },
     annotations: { idempotentHint: true }
   }, args => answer(async () => {
     const { shell, vocab, slug } = await load()
     const id = args.identifier.trim().toUpperCase()
     const team = teamOf(shell, id)
+    let labelIds: string[] | undefined
+    if (args.labels !== undefined || args.add_labels !== undefined || args.remove_labels !== undefined) {
+      const base = args.labels === undefined ? (await getIssue(issues, userId, slug, id)).labelIds : vocab.labels(args.labels)
+      const removed = new Set(vocab.labels(args.remove_labels ?? []))
+      labelIds = [...new Set([...base, ...vocab.labels(args.add_labels ?? [])])].filter(labelId => !removed.has(labelId))
+    }
     const updated = await updateIssue(issues, userId, slug, id, {
       title: args.title,
       description: args.description,
       stateId: args.status === undefined ? undefined : vocab.status(team, args.status),
       priority: args.priority === undefined ? undefined : vocab.priority(args.priority),
       assigneeId: args.assignee === undefined ? undefined : vocab.assignee(team, args.assignee),
-      parentId: await parentId(slug, team, args.parent)
+      parentId: await parentId(slug, team, args.parent),
+      labelIds
     })
     return vocab.describe(updated, (await teamIssues(slug, team)).identifiers)
   }))

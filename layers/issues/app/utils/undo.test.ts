@@ -26,6 +26,7 @@ const issue = (n: number, patch: Partial<Issue> = {}): Issue => ({
   priority: 0,
   assigneeId: null,
   parentId: null,
+  labelIds: [],
   creatorId: 'ana',
   createdAt: 0,
   updatedAt: 0,
@@ -38,6 +39,7 @@ describe('isUndoablePatch', () => {
   it('offers undo for property changes only, not for text edits', () => {
     expect(isUndoablePatch({ stateId: 'doing' })).toBe(true)
     expect(isUndoablePatch({ priority: 2, assigneeId: null })).toBe(true)
+    expect(isUndoablePatch({ labelIds: ['bug'] })).toBe(true)
     expect(isUndoablePatch({ title: 'New' })).toBe(false)
     expect(isUndoablePatch({ description: 'x' })).toBe(false)
     expect(isUndoablePatch({ stateId: 'doing', title: 'New' })).toBe(false)
@@ -49,6 +51,7 @@ describe('inversePatch', () => {
   it('restores the patched fields to the values the issue had', () => {
     expect(inversePatch(issue(1, { stateId: 'todo', priority: 3 }), { stateId: 'doing' })).toEqual({ stateId: 'todo' })
     expect(inversePatch(issue(1, { assigneeId: null, priority: 3 }), { assigneeId: 'ana', priority: 1 })).toEqual({ assigneeId: null, priority: 3 })
+    expect(inversePatch(issue(1, { labelIds: ['ui'] }), { labelIds: ['ui', 'bug'] })).toEqual({ labelIds: ['ui'] })
   })
 })
 

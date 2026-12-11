@@ -9,8 +9,9 @@
 //   agents    agent members with API tokens (and the MCP server they use)
 //   members   invites, the members page, roles and removal
 //   teams     creating teams and choosing who's in them
+//   labels    the labels settings page (issues show and set labels)
 // Dependency direction: core <- ui <- auth <- workspace <- issues <- agents;
-// members and teams sit on workspace (teams also on issues). See docs/research/linear-ux-architecture.md §5.
+// members, teams and labels sit on workspace (teams and labels also on issues). See docs/research/linear-ux-architecture.md §5.
 // A new layer folder is only picked up when the dev server restarts.
 export default defineNuxtConfig({
   modules: ['@nuxt/eslint'],

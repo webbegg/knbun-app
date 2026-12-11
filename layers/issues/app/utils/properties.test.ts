@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Issue } from '#layers/issues/shared/types'
-import { propertyOptions, propertyPatch, propertyValue } from './properties'
+import { labelsOnAll, labelsOnSome, propertyOptions, propertyPatch, propertyValue, toggleLabelPatches } from './properties'
 
 const team = {
   id: 't', name: 'Eng', key: 'ENG', memberIds: ['ana'],
@@ -19,6 +19,33 @@ describe('propertyOptions', () => {
 
   it('offers unassigning plus team members only', () => {
     expect(propertyOptions('assignee', team, members).map(o => o.value)).toEqual([null, 'ana'])
+  })
+
+  it('offers "no labels" then the workspace labels, for filters and groups', () => {
+    const labels = [{ id: 'bug', name: 'Bug', color: '#f00' }]
+    expect(propertyOptions('label', team, members, labels).map(o => [o.value, o.label])).toEqual([[null, 'No labels'], ['bug', 'Bug']])
+  })
+})
+
+describe('labelsOnAll and labelsOnSome', () => {
+  it('split the labels into those every issue has and those only some have', () => {
+    const issues = [{ labelIds: ['bug', 'ui'] }, { labelIds: ['ui', 'api'] }] as Issue[]
+    expect(labelsOnAll(issues)).toEqual(['ui'])
+    expect(labelsOnSome(issues)).toEqual(['bug', 'api'])
+    expect(labelsOnAll([])).toEqual([])
+  })
+})
+
+describe('toggleLabelPatches', () => {
+  const a = { id: 'a', labelIds: ['bug'] } as Issue
+  const b = { id: 'b', labelIds: [] as string[] } as Issue
+
+  it('adds the label to the issues missing it while any is', () => {
+    expect(toggleLabelPatches([a, b], 'bug')).toEqual([{ issue: b, patch: { labelIds: ['bug'] } }])
+  })
+
+  it('takes it off all of them once they all have it', () => {
+    expect(toggleLabelPatches([a], 'bug')).toEqual([{ issue: a, patch: { labelIds: [] } }])
   })
 })
 

@@ -37,6 +37,7 @@ export interface ActivityLookup {
   stateName: (id: string) => string | undefined
   memberName: (id: string) => string | undefined
   issueIdentifier: (id: string) => string | undefined
+  labelName: (id: string) => string | undefined
 }
 
 const priorityLabel = (value: string | null) => PRIORITIES.find(p => String(p.value) === value)?.label ?? 'an unknown priority'
@@ -56,6 +57,11 @@ export function describeActivity({ field, from, to }: { field: ActivityField, fr
       return `renamed the issue to “${to ?? ''}”`
     case 'parent':
       return to ? `made this a sub-issue of ${lookup.issueIdentifier(to) ?? 'another issue'}` : 'removed the parent issue'
+    case 'label': {
+      const id = to ?? from ?? ''
+      const name = lookup.labelName(id)
+      return `${to ? 'added' : 'removed'} ${name ? `the label ${name}` : 'a deleted label'}`
+    }
   }
 }
 

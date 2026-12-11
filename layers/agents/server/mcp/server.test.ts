@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
+import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
+import { labels } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { createCommentRepository } from '#layers/issues/server/infrastructure/comment-repository'
@@ -17,6 +20,7 @@ type ToolResult = { isError?: boolean, content: { type: string, text: string }[]
 
 describe('knbun MCP server', () => {
   let client: Client
+  let db: Db
   let published: string[]
 
   async function call(name: string, args: Record<string, unknown> = {}) {
@@ -26,10 +30,14 @@ describe('knbun MCP server', () => {
   }
 
   beforeEach(async () => {
-    const db = await createTestDb()
+    db = await createTestDb()
     const workspaces = createWorkspaceRepository(db)
     await db.insert(users).values({ id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' })
-    await createWorkspace({ workspaces }, 'ana', { name: 'Acme Rocket', slug: 'acme' })
+    const { workspace } = await createWorkspace({ workspaces }, 'ana', { name: 'Acme Rocket', slug: 'acme' })
+    await db.insert(labels).values([
+      { id: 'l-bug', workspaceId: workspace.id, name: 'Bug', color: '#eb5757' },
+      { id: 'l-ui', workspaceId: workspace.id, name: 'UI', color: '#4ea7fc' }
+    ])
     const { agent } = await createAgent(
       { agents: createAgentRepository(db), workspaces, tokens: { tokens: createTokenRepository(db) } },
       'ana', 'acme', { name: 'Claude' }
@@ -80,13 +88,41 @@ describe('knbun MCP server', () => {
       workspace: 'Acme Rocket',
       you: 'Claude',
       teams: [{ key: 'AR', name: 'Acme Rocket', statuses: expect.arrayContaining([{ name: 'In Progress', type: 'started' }]), members: ['Ana', 'Claude'] }],
-      priorities: ['No priority', 'Urgent', 'High', 'Medium', 'Low']
+      priorities: ['No priority', 'Urgent', 'High', 'Medium', 'Low'],
+      labels: ['Bug', 'UI']
     })
+  })
+
+  it('sets, adds and removes labels by name, and filters by label', async () => {
+    const created = (await call('create_issue', { title: 'Broken button', labels: ['ui', 'Bug'], assignee: 'me', status: 'Todo' })).json()
+    expect(created.labels).toEqual(['Bug', 'UI'])
+    await call('create_issue', { title: 'Unlabeled', assignee: 'me', status: 'Todo', priority: 'Urgent' })
+
+    expect((await call('update_issue', { identifier: 'AR-1', remove_labels: ['bug'] })).json().labels).toEqual(['UI'])
+    expect((await call('update_issue', { identifier: 'AR-1', add_labels: ['Bug', 'UI'] })).json().labels).toEqual(['Bug', 'UI'])
+    expect((await call('update_issue', { identifier: 'AR-1', labels: [] })).json().labels).toEqual([])
+    await call('update_issue', { identifier: 'AR-1', labels: ['Bug'] })
+
+    const titles = async (args: Record<string, unknown>) => (await call('list_issues', args)).json().issues.map((i: { title: string }) => i.title)
+    expect(await titles({ label: 'bug' })).toEqual(['Broken button'])
+    // The urgent one would come first, but only the labeled one matches.
+    expect((await call('next_task', { label: 'Bug' })).json().title).toBe('Broken button')
+    expect((await call('next_task', { label: 'UI' })).text).toContain('Nothing assigned to you has the label UI')
+    expect((await call('get_issue', { identifier: 'AR-1' })).json().timeline).toContainEqual(expect.objectContaining({ text: 'added the label Bug' }))
+
+    await db.delete(labels).where(eq(labels.id, 'l-bug'))
+    expect((await call('get_issue', { identifier: 'AR-1' })).json().timeline).toContainEqual(expect.objectContaining({ text: 'added a deleted label' }))
+  })
+
+  it('answers an unknown label with the labels there are', async () => {
+    const bad = await call('create_issue', { title: 'X', labels: ['Feature'] })
+
+    expect(bad).toMatchObject({ isError: true, text: 'Unknown label "Feature". Labels: Bug, UI' })
   })
 
   it('creates, updates, comments and reads back an issue, all as the agent', async () => {
     const created = (await call('create_issue', { title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'me' })).json()
-    expect(created).toEqual({ identifier: 'AR-1', title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'Claude', parent: null })
+    expect(created).toEqual({ identifier: 'AR-1', title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'Claude', parent: null, labels: [] })
 
     await call('update_issue', { identifier: 'ar-1', status: 'started' })
     await call('add_comment', { identifier: 'AR-1', body: 'Working on it.' })

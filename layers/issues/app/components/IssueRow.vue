@@ -2,7 +2,7 @@
 import type { Issue } from '#layers/issues/shared/types'
 import type { DisplayProperty } from '../utils/view'
 
-// One dense list row: priority · ID · status · title ……… assignee · date.
+// One dense list row: priority · ID · status · title ……… labels · assignee · date.
 // `properties` picks which of those show (display options).
 const props = defineProps<{
   issue: Issue
@@ -80,6 +80,13 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
     />
 
     <span class="min-w-0 flex-1 truncate font-medium text-highlighted">{{ issue.title }}</span>
+
+    <IssueLabels
+      v-if="show('labels') && issue.labelIds.length > 0"
+      :label-ids="issue.labelIds"
+      :issue="isDraft ? undefined : issue"
+      class="hidden max-w-[40%] shrink-0 flex-nowrap overflow-hidden sm:flex"
+    />
 
     <IssuePropertyChip
       v-if="show('assignee')"

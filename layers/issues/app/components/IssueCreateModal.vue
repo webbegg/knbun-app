@@ -17,7 +17,8 @@ const blank = () => ({
   description: '',
   stateId: props.initial?.stateId ?? team.value.states[0]?.id ?? '',
   priority: props.initial?.priority ?? 0,
-  assigneeId: (props.initial?.assigneeId ?? null) as string | null
+  assigneeId: (props.initial?.assigneeId ?? null) as string | null,
+  labelIds: [...props.initial?.labelIds ?? []]
 })
 const form = reactive(blank())
 
@@ -28,6 +29,10 @@ watch(open, (isOpen) => {
 })
 
 const canSubmit = computed(() => form.title.trim().length > 0)
+
+function toggleLabel(labelId: string) {
+  form.labelIds = form.labelIds.includes(labelId) ? form.labelIds.filter(id => id !== labelId) : [...form.labelIds, labelId]
+}
 
 function submit() {
   if (!canSubmit.value || !user.value) {
@@ -45,13 +50,14 @@ function submit() {
     priority: form.priority,
     assigneeId: form.assigneeId,
     parentId: props.parent?.id ?? null,
+    labelIds: [...form.labelIds],
     creatorId: user.value.id,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
     deletedBy: null
   }
-  mutate({ teamKey: team.value.key, input: { ...form, title: draft.title, parentId: draft.parentId }, draft })
+  mutate({ teamKey: team.value.key, input: { ...form, title: draft.title, parentId: draft.parentId, labelIds: draft.labelIds }, draft })
   open.value = false
 }
 </script>
@@ -121,6 +127,11 @@ function submit() {
             :value="form.assigneeId"
             with-label
             @select="form.assigneeId = $event === null ? null : String($event)"
+          />
+          <IssueLabels
+            :label-ids="form.labelIds"
+            with-add
+            @toggle="toggleLabel"
           />
         </div>
 

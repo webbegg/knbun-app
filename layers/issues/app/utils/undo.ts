@@ -3,7 +3,7 @@ import type { UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
 import type { Member, TeamWithStates } from '#layers/workspace/shared/types'
 
-const UNDOABLE = new Set(['stateId', 'priority', 'assigneeId'])
+const UNDOABLE = new Set(['stateId', 'priority', 'assigneeId', 'labelIds'])
 
 /** Property changes get an undo toast; text edits already have the editor's own undo. */
 export function isUndoablePatch(patch: UpdateIssueInput): boolean {

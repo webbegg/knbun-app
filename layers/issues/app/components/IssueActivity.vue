@@ -9,7 +9,7 @@ const props = defineProps<{
   teamIssues: readonly Issue[]
 }>()
 
-const { slug, team, memberById } = useIssueContext()
+const { slug, team, memberById, labelById } = useIssueContext()
 const { user } = useUserSession()
 const { data: entries } = useIssueTimelineQuery(slug, () => props.issue.identifier)
 const { add, edit, remove } = useCommentMutations(slug, () => props.issue.identifier)
@@ -20,7 +20,8 @@ const lookup = computed<ActivityLookup>(() => {
   return {
     stateName: id => states.get(id),
     memberName: id => memberById.value.get(id)?.name,
-    issueIdentifier: id => identifiers.get(id)
+    issueIdentifier: id => identifiers.get(id),
+    labelName: id => labelById.value.get(id)?.name
   }
 })
 

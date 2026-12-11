@@ -55,13 +55,20 @@ const description = z.string().max(DESCRIPTION_MAX)
 const priority = z.number().int().min(0).max(4)
 const id = z.string().min(1).max(64)
 
+export const LABELS_PER_ISSUE_MAX = 20
+/** The issue's whole set of labels; repeats are dropped before counting. */
+const labelIds = z.array(id).max(LABELS_PER_ISSUE_MAX * 5)
+  .transform(ids => [...new Set(ids)])
+  .refine(ids => ids.length <= LABELS_PER_ISSUE_MAX, `An issue can have up to ${LABELS_PER_ISSUE_MAX} labels`)
+
 export const createIssueSchema = z.object({
   title,
   description: description.optional(),
   stateId: id.optional(),
   priority: priority.default(0),
   assigneeId: id.nullable().optional(),
-  parentId: id.nullable().optional()
+  parentId: id.nullable().optional(),
+  labelIds: labelIds.optional()
 })
 export type CreateIssueInput = z.input<typeof createIssueSchema>
 
@@ -71,6 +78,7 @@ export const updateIssueSchema = z.object({
   stateId: id.optional(),
   priority: priority.optional(),
   assigneeId: id.nullable().optional(),
-  parentId: id.nullable().optional()
+  parentId: id.nullable().optional(),
+  labelIds: labelIds.optional()
 }).refine(patch => Object.values(patch).some(value => value !== undefined), 'Nothing to update')
 export type UpdateIssueInput = z.infer<typeof updateIssueSchema>

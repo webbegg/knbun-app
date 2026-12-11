@@ -2,7 +2,7 @@
 import type { Issue } from '#layers/issues/shared/types'
 import type { DisplayProperty } from '../utils/view'
 
-// A board card: ID and assignee on top, the title, then property chips.
+// A board card: ID and assignee on top, the title, labels, then property chips.
 // Dragging is handled by the board; the card only marks itself draggable.
 const props = defineProps<{
   issue: Issue
@@ -75,6 +75,12 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
         {{ issue.title }}
       </p>
     </div>
+
+    <IssueLabels
+      v-if="show('labels') && issue.labelIds.length > 0"
+      :label-ids="issue.labelIds"
+      :issue="isDraft ? undefined : issue"
+    />
 
     <div
       v-if="show('priority') || show('created')"

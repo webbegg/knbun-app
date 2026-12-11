@@ -1,8 +1,8 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
 // Relative import on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
 import { users } from '../../../auth/server/db/schema'
-import { teamMembers, teams, workflowStates, workspaceMembers, workspaces } from '../db/schema'
+import { labels, teamMembers, teams, workflowStates, workspaceMembers, workspaces } from '../db/schema'
 import type { WorkspaceRepository } from '../domain/ports'
 import type { TeamWithStates } from '../../shared/types'
 
@@ -87,6 +87,14 @@ export function createWorkspaceRepository(db: Db): WorkspaceRepository {
         .innerJoin(workspaceMembers, eq(workspaceMembers.userId, users.id))
         .where(eq(workspaceMembers.workspaceId, workspaceId))
         .orderBy(asc(users.name))
+    },
+
+    async listLabels(workspaceId) {
+      return db
+        .select({ id: labels.id, name: labels.name, color: labels.color })
+        .from(labels)
+        .where(eq(labels.workspaceId, workspaceId))
+        .orderBy(sql`lower(${labels.name})`)
     }
   }
 }
