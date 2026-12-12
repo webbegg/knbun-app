@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The filterable label list behind every label picker (L, chips, the create modal).
 // Picking a label toggles it and keeps the list open, so several can be set in a row.
+// Typing a name no label has offers to create it, then toggles it on like a pick.
 const props = defineProps<{
   /** Labels every target has (checked). */
   selected: readonly string[]
@@ -10,7 +11,9 @@ const props = defineProps<{
 const emit = defineEmits<{ toggle: [labelId: string] }>()
 
 const { slug, labels } = useIssueContext()
+const toast = useToast()
 const searchTerm = ref('')
+const creating = ref(false)
 
 const labelItems = computed(() => labels.value.map(label => ({
   id: label.id,
@@ -23,8 +26,45 @@ const labelItems = computed(() => labels.value.map(label => ({
   }
 })))
 
+const create = labelCreator()
+const toCreate = computed(() => create && labelToCreate(searchTerm.value, labels.value))
+
+async function createAndToggle(name: string) {
+  if (!create || creating.value) {
+    return
+  }
+  creating.value = true
+  try {
+    const label = await create(slug.value, name)
+    emit('toggle', label.id)
+    searchTerm.value = ''
+  } catch (cause) {
+    const description = (cause as { data?: { statusMessage?: string } }).data?.statusMessage
+    toast.add({ title: `Could not create ${name}`, description, color: 'error', icon: 'i-lucide-circle-alert' })
+  } finally {
+    creating.value = false
+  }
+}
+
 const groups = computed(() => [
   { id: 'labels', items: labelItems.value },
+  ...toCreate.value
+    ? [{
+        id: 'create',
+        ignoreFilter: true,
+        items: [{
+          id: 'create-label',
+          label: `Create label "${toCreate.value}"`,
+          icon: 'i-lucide-plus',
+          loading: creating.value,
+          onSelect: (event: Event) => {
+            // Not a pick: keep it out of the palette's selection.
+            event.preventDefault()
+            void createAndToggle(toCreate.value!)
+          }
+        }]
+      }]
+    : [],
   {
     id: 'manage',
     ignoreFilter: true,
@@ -52,6 +92,11 @@ const checked = computed(() => labelItems.value.filter(item => props.selected.in
         <IssueLabelDot
           v-if="'color' in item"
           :color="String(item.color)"
+        />
+        <UIcon
+          v-else-if="item.loading"
+          name="i-lucide-loader-circle"
+          class="size-4 animate-spin text-dimmed"
         />
         <UIcon
           v-else-if="item.icon"
