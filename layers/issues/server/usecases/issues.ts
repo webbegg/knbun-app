@@ -12,6 +12,13 @@ import type { IssueChange } from '../../shared/events'
 import { Comments, IssueEvents, Issues } from '../domain/ports'
 import type { IssueRecord } from '../domain/ports'
 
+/**
+ * A request's input, read after the access checks pass (so a stranger learns nothing from a
+ * validation error). The API edge has decoded it already (`Effect.succeed`); the facades
+ * decode here, as the old use-cases did.
+ */
+export type Input<T> = Effect.Effect<T, Invalid>
+
 /** Changes are published per team: only that team's members can see its issues. */
 const teamTopic = (teamId: string) => `team:${teamId}`
 
@@ -157,9 +164,10 @@ export const listTeamIssues = Effect.fn('issues.listByTeam')(function* (userId: 
   return records.map(record => toIssue(team, record))
 })
 
-export const createIssue = Effect.fn('issues.create')(function* (userId: string, slug: string, teamKey: string, data: NewIssueInput) {
+export const createIssue = Effect.fn('issues.create')(function* (userId: string, slug: string, teamKey: string, input: Input<NewIssueInput>) {
   const team = yield* requireTeam(userId, slug, teamKey)
   yield* assertWritable(team)
+  const data = yield* input
   yield* assertBelongsToTeam(team, data)
   const id = crypto.randomUUID()
   yield* assertValidParent(team, id, data.parentId)
@@ -192,8 +200,9 @@ export const getIssue = Effect.fn('issues.get')(function* (userId: string, slug:
   return toIssue(team, record)
 })
 
-export const updateIssue = Effect.fn('issues.update')(function* (userId: string, slug: string, identifier: string, parsed: UpdateIssueInput) {
+export const updateIssue = Effect.fn('issues.update')(function* (userId: string, slug: string, identifier: string, input: Input<UpdateIssueInput>) {
   const { team, record } = yield* requireLiveIssue(userId, slug, identifier)
+  const parsed = yield* input
   yield* assertBelongsToTeam(team, parsed)
   yield* assertValidParent(team, record.id, parsed.parentId)
   yield* assertWorkspaceProject(userId, slug, parsed.projectId)
@@ -222,8 +231,9 @@ export const getIssueTimeline = Effect.fn('issues.timeline')(function* (userId: 
   return buildTimeline(record, activity, comments)
 })
 
-export const addComment = Effect.fn('issues.addComment')(function* (userId: string, slug: string, identifier: string, { body }: CommentInput) {
+export const addComment = Effect.fn('issues.addComment')(function* (userId: string, slug: string, identifier: string, input: Input<CommentInput>) {
   const { team, record } = yield* requireLiveIssue(userId, slug, identifier)
+  const { body } = yield* input
   const comment = yield* (yield* Comments).create({ id: crypto.randomUUID(), issueId: record.id, authorId: userId, body })
   yield* publish(team, 'timeline', record.number)
   return comment
@@ -242,8 +252,9 @@ const requireOwnComment = Effect.fn(function* (userId: string, slug: string, ide
   return { team, record, comment }
 })
 
-export const updateComment = Effect.fn('issues.updateComment')(function* (userId: string, slug: string, identifier: string, commentId: string, { body }: CommentInput) {
+export const updateComment = Effect.fn('issues.updateComment')(function* (userId: string, slug: string, identifier: string, commentId: string, input: Input<CommentInput>) {
   const { team, record, comment } = yield* requireOwnComment(userId, slug, identifier, commentId)
+  const { body } = yield* input
   const updated = yield* (yield* Comments).update(comment.id, body)
   if (!updated) {
     return yield* new NotFound({ message: 'Comment not found' })

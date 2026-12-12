@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Exit, Schema } from 'effect'
-import { compareIssues, CreateIssuePayload, groupIssuesByState, issueIdentifier, parseIssueIdentifier, UpdateIssuePayload } from './domain'
+import { compareIssues, CreateIssuePayload, groupIssuesByState, issueIdentifier, parseIssueIdentifier, UpdateIssuePayload, withoutUndefined } from './domain'
 
 const parse = <S extends Schema.Decoder<unknown>>(schema: S) => Schema.decodeUnknownSync(schema)
 const decodes = (schema: Schema.Decoder<unknown>, input: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(schema)(input))
@@ -72,9 +72,14 @@ describe('createIssueSchema', () => {
     expect(decodes(CreateIssuePayload, { title: 'x', labelIds: Array.from({ length: 40 }, () => 'same') })).toBe(true)
   })
 
-  // MCP tools pass objects whose unset fields are undefined, as zod's .optional() allowed.
-  it('accepts undefined for an optional field', () => {
-    expect(createIssueSchema.parse({ title: 'x', description: undefined, priority: undefined })).toMatchObject({ title: 'x', priority: 0 })
+  // MCP tools pass objects whose unset fields are undefined, as zod's .optional() allowed:
+  // the facades drop those keys first.
+  it('accepts undefined for an optional field once withoutUndefined drops it', () => {
+    expect(createIssueSchema.parse(withoutUndefined({ title: 'x', description: undefined, priority: undefined }))).toMatchObject({ title: 'x', priority: 0 })
+  })
+
+  it.each(['description', 'stateId', 'priority', 'labelIds'])('refuses null for %s, which is not nullable', (field) => {
+    expect(decodes(CreateIssuePayload, { title: 'x', [field]: null })).toBe(false)
   })
 })
 
@@ -91,7 +96,8 @@ describe('updateIssueSchema', () => {
 
   it('rejects an empty patch and unknown keys only', () => {
     expect(decodes(UpdateIssuePayload, {})).toBe(false)
-    expect(decodes(UpdateIssuePayload, { title: undefined })).toBe(false)
+    expect(decodes(UpdateIssuePayload, withoutUndefined({ title: undefined }))).toBe(false)
+    expect(decodes(UpdateIssuePayload, { title: null })).toBe(false)
     expect(updateIssueSchema.parse({ priority: 2, teamId: 'x' })).toEqual({ priority: 2 })
   })
 })

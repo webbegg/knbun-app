@@ -76,6 +76,18 @@ describe('POST /teams/:key/issues', () => {
     expect(body.data.issues).toEqual(expect.arrayContaining([{ path: ['title'], message: 'Enter a title' }, { path: ['priority'], message: expect.any(String) }]))
   })
 
+  it('refuses null where the field is not nullable, as zod did', async () => {
+    for (const field of ['priority', 'stateId', 'description', 'labelIds']) {
+      const response = await create({ title: 'n', [field]: null })
+      expect(response.status).toBe(400)
+      expect((await response.json()).data.issues.map((i: { path: string[] }) => i.path)).toEqual([[field]])
+    }
+    await create({ title: 'First' })
+    const patch = await callApi(app, 'PATCH', `${base}/issues/AR-1`, { as: ana, body: { title: null, priority: 1 } })
+    expect(patch.status).toBe(400)
+    expect((await patch.json()).data.issues.map((i: { path: string[] }) => i.path)).toEqual([['title']])
+  })
+
   it('answers a non-member with 404, so teams cannot be probed', async () => {
     const response = await create({ title: 'x' }, bob)
     expect(response.status).toBe(404)

@@ -56,7 +56,8 @@ describe('purgeTrash', () => {
     const { cutoffs, layer } = purgeSpy([1])
     await runFor(1, layer)
 
-    expect(cutoffs).toHaveLength(2)
+    // The next run is still on the hour, not retried at once.
+    expect(cutoffs).toEqual([0, HOUR].map(now => now - TRASH_DAYS * DAY))
     expect(error).toHaveBeenCalledWith('[knbun] purging the trash failed', expect.stringContaining('database is locked'))
   })
 })

@@ -1,10 +1,10 @@
-import { Clock, Effect, Layer, Schema } from 'effect'
+import { Clock, Effect, Layer, Schema, SchemaIssue } from 'effect'
 import { Invalid } from '#layers/core/shared/errors'
 import { runFacade } from '#layers/core/server/facade'
 import { clockAt } from '#layers/core/server/clock'
 import type { WorkspaceRepository, Workspaces } from '#layers/workspace/server/domain/ports'
 import { workspacesLayer } from '#layers/workspace/server/infrastructure/workspaces-layer'
-import { CreateIssuePayload, UpdateIssuePayload } from '../../shared/domain'
+import { CreateIssuePayload, UpdateIssuePayload, withoutUndefined } from '../../shared/domain'
 import type { CreateIssueInput, UpdateIssueInput } from '../../shared/domain'
 import { CommentPayload } from '../../shared/detail'
 import type { Issue, IssueComment, TimelineEntry } from '../../shared/types'
@@ -27,30 +27,37 @@ type Services = Workspaces | Issues | Comments | IssueEvents
 const run = <A, E>(deps: IssueDeps, effect: Effect.Effect<A, E, Services>) =>
   runFacade(Effect.provide(effect, Layer.mergeAll(workspacesLayer(deps.workspaces), issuesLayer(deps))))
 
-/** Validates `input` as the API does: an invalid one rejects with `invalid`. */
+const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/**
+ * Validates `input` as the API does. An invalid one rejects with `invalid`, its message
+ * listing each problem as `path: message` (`input: …` for the whole), as MCP showed before.
+ */
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(Effect.mapError(error => new Invalid({ message: error.message })))
+  Schema.decodeUnknownEffect(schema)(withoutUndefined(input)).pipe(Effect.mapError(error => new Invalid({
+    message: formatIssues(error.issue).issues.map(({ path, message }) => `${(path ?? []).map(String).join('.') || 'input'}: ${message}`).join('; ')
+  })))
 
 export const listTeamIssues = (deps: IssueDeps, userId: string, slug: string, teamKey: string): Promise<Issue[]> =>
   run(deps, UseCases.listTeamIssues(userId, slug, teamKey))
 
 export const createIssue = (deps: IssueDeps, userId: string, slug: string, teamKey: string, input: CreateIssueInput): Promise<Issue> =>
-  run(deps, Effect.flatMap(decode(CreateIssuePayload, input), data => UseCases.createIssue(userId, slug, teamKey, data)))
+  run(deps, UseCases.createIssue(userId, slug, teamKey, decode(CreateIssuePayload, input)))
 
 export const getIssue = (deps: IssueDeps, userId: string, slug: string, identifier: string): Promise<Issue> =>
   run(deps, UseCases.getIssue(userId, slug, identifier))
 
 export const updateIssue = (deps: IssueDeps, userId: string, slug: string, identifier: string, input: typeof UpdateIssuePayload.Encoded | UpdateIssueInput): Promise<Issue> =>
-  run(deps, Effect.flatMap(decode(UpdateIssuePayload, input), patch => UseCases.updateIssue(userId, slug, identifier, patch)))
+  run(deps, UseCases.updateIssue(userId, slug, identifier, decode(UpdateIssuePayload, input)))
 
 export const getIssueTimeline = (deps: IssueDeps, userId: string, slug: string, identifier: string): Promise<TimelineEntry[]> =>
   run(deps, UseCases.getIssueTimeline(userId, slug, identifier))
 
 export const addComment = (deps: IssueDeps, userId: string, slug: string, identifier: string, input: { body: string }): Promise<IssueComment> =>
-  run(deps, Effect.flatMap(decode(CommentPayload, input), data => UseCases.addComment(userId, slug, identifier, data)))
+  run(deps, UseCases.addComment(userId, slug, identifier, decode(CommentPayload, input)))
 
 export const updateComment = (deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string, input: { body: string }): Promise<IssueComment> =>
-  run(deps, Effect.flatMap(decode(CommentPayload, input), data => UseCases.updateComment(userId, slug, identifier, commentId, data)))
+  run(deps, UseCases.updateComment(userId, slug, identifier, commentId, decode(CommentPayload, input)))
 
 export const deleteComment = (deps: IssueDeps, userId: string, slug: string, identifier: string, commentId: string): Promise<void> =>
   run(deps, UseCases.deleteComment(userId, slug, identifier, commentId))

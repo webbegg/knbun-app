@@ -274,7 +274,16 @@ describe('knbun MCP server', () => {
     const missing = await call('get_issue', { identifier: 'AR-99' })
     expect(missing).toMatchObject({ isError: true, text: 'Issue not found' })
 
+    // Access is checked before the input, as before: a missing issue says so.
     const empty = await call('update_issue', { identifier: 'AR-99' })
-    expect(empty.isError).toBe(true)
+    expect(empty).toMatchObject({ isError: true, text: 'Issue not found' })
+  })
+
+  it('answers invalid input with each problem as path: message', async () => {
+    const blank = await call('create_issue', { title: '   ' })
+    expect(blank).toMatchObject({ isError: true, text: 'title: Enter a title' })
+    await call('create_issue', { title: 'Real' })
+    const nothing = await call('update_issue', { identifier: 'AR-1' })
+    expect(nothing).toMatchObject({ isError: true, text: 'input: Nothing to update' })
   })
 })

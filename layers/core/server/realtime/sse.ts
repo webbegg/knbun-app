@@ -1,4 +1,4 @@
-import { Duration, Schedule, Stream } from 'effect'
+import { Duration, Effect, Queue, Schedule, Stream } from 'effect'
 import type { Context } from 'effect'
 import { HttpServerResponse } from 'effect/http'
 import type { Events } from './service'
@@ -16,21 +16,31 @@ const frame = (message: { event?: string, data: string }) =>
  * it), as server-sent events, until anything is published to `revokedTopic` (the client lost
  * access) or the client goes away (the subscriptions end with the stream). A `ping` event
  * (ignored by EventSource) every 25 seconds keeps proxies from closing an idle connection.
+ *
+ * The subscriptions start when the stream starts, after the caller checked access; a revoke
+ * in between would go unheard, so once listening `stillAllowed` checks again (false ends
+ * the stream at once). Changes in that gap are not replayed: clients resync on open.
  */
-export function topicEvents(
+export function topicEvents<R>(
   events: Context.Service.Shape<typeof Events>,
   { topics, revokedTopic }: { topics: readonly string[], revokedTopic: string },
-  forClient: (message: Message) => unknown
-): Stream.Stream<string> {
-  const changes = events.subscribe(topics).pipe(
-    Stream.map(forClient),
-    Stream.filter(outgoing => outgoing !== null),
-    Stream.map(outgoing => frame({ data: JSON.stringify(outgoing) }))
-  )
-  const pings = Stream.fromSchedule(Schedule.spaced(HEARTBEAT)).pipe(Stream.map(() => frame({ event: 'ping', data: '' })))
-  return Stream.merge(changes, pings).pipe(
-    Stream.interruptWhen(Stream.runHead(events.subscribe([revokedTopic])))
-  )
+  forClient: (message: Message) => unknown,
+  stillAllowed: Effect.Effect<boolean, never, R>
+): Stream.Stream<string, never, R> {
+  return Stream.unwrap(Effect.gen(function* () {
+    const revoked = yield* events.listen([revokedTopic])
+    const incoming = yield* events.listen(topics)
+    if (!(yield* stillAllowed)) {
+      return Stream.empty
+    }
+    const changes = Stream.fromQueue(incoming).pipe(
+      Stream.map(forClient),
+      Stream.filter(outgoing => outgoing !== null),
+      Stream.map(outgoing => frame({ data: JSON.stringify(outgoing) }))
+    )
+    const pings = Stream.fromSchedule(Schedule.spaced(HEARTBEAT)).pipe(Stream.map(() => frame({ event: 'ping', data: '' })))
+    return Stream.merge(changes, pings).pipe(Stream.interruptWhen(Queue.take(revoked)))
+  }))
 }
 
 /** The response for an event stream, with the headers h3's event streams sent. */

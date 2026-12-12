@@ -2,15 +2,11 @@ import { createServer, request as httpRequest } from 'node:http'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Effect, Fiber, Stream } from 'effect'
-import { TestClock } from 'effect/testing'
 import { createApp, eventHandler, toNodeListener } from 'h3'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db as Database } from '#layers/core/server/db/client'
 import { createEventBus } from '#layers/core/server/realtime/bus'
 import type { EventBus } from '#layers/core/server/realtime/bus'
-import { Events } from '#layers/core/server/realtime/service'
-import { topicEvents } from '#layers/core/server/realtime/sse'
 import { serveApi } from '#layers/core/server/http/bridge'
 import { CLIENT_ID_HEADER, membershipTopic } from '#layers/core/shared/realtime'
 import { callApi, makeTestApp, sessionCookie } from '#layers/core/server/testing'
@@ -69,7 +65,8 @@ async function open(client?: string) {
   const response = await callApi(app, 'GET', `/api/workspaces/acme-rocket/events${client ? `?client=${client}` : ''}`, { as: ana })
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()
-  // The subscriptions (changes, and the revoke signal) start when the body is first pulled.
+  // The subscriptions (changes, and the revoke signal) start with the body stream, which may
+  // be after the response is made. (A revoke before then: see sse.test.ts.)
   const first = reader.read()
   await vi.waitFor(() => expect(listening).toBe(before + 2))
   let pending: Promise<ReadableStreamReadResult<Uint8Array>> | undefined = first
@@ -134,30 +131,6 @@ describe('the live-update stream', () => {
     expect(stranger.status).toBe(404)
     expect(await stranger.json()).toMatchObject({ statusMessage: 'Workspace not found', data: { code: 'not_found' } })
     expect((await callApi(app, 'GET', '/api/workspaces/acme-rocket/events')).status).toBe(401)
-  })
-})
-
-describe('topicEvents heartbeat', () => {
-  it('sends a ping every 25 seconds, not before', async () => {
-    const pings = await Effect.runPromise(Effect.gen(function* () {
-      const events = yield* Events
-      const received: string[] = []
-      const fiber = yield* topicEvents(events, { topics: ['team:t'], revokedTopic: 'membership:w:u' }, message => message).pipe(
-        Stream.runForEach(chunk => Effect.sync(() => received.push(chunk))),
-        Effect.forkChild
-      )
-      yield* TestClock.adjust('24 seconds')
-      const early = received.length
-      yield* TestClock.adjust('1 second')
-      const atFirst = received.length
-      yield* TestClock.adjust('50 seconds')
-      yield* Fiber.interrupt(fiber)
-      return { early, atFirst, received }
-    }).pipe(Effect.provide(Events.layerFrom(createEventBus())), Effect.provide(TestClock.layer())))
-
-    expect(pings.early).toBe(0)
-    expect(pings.atFirst).toBe(1)
-    expect(pings.received).toEqual(Array.from({ length: 3 }, () => 'event: ping\ndata: \n\n'))
   })
 })
 

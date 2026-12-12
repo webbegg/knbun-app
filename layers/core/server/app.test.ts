@@ -1,5 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Effect } from 'effect'
+import { callApi, makeTestApp } from './testing'
+import { users } from '#layers/auth/server/db/schema'
 import { createTestDb } from './db/testing'
 import type { Db as Database } from './db/client'
 import { createEventBus } from './realtime/bus'
@@ -36,5 +38,42 @@ describe('the composed app', () => {
   it('runs Effect code for Nitro-side callers', async () => {
     const client = await app.runtime.runPromise(Effect.flatMap(Effect.service(Db), db => db.client))
     expect(client).toBe(database)
+  })
+})
+
+describe('background jobs', () => {
+  const ana = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
+
+  it('empties old trash as soon as they start', async () => {
+    const db = await createTestDb()
+    await db.insert(users).values({ ...ana, passwordHash: 'x' })
+    const jobsApp = makeTestApp(db)
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    await callApi(jobsApp, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme Rocket' } })
+    await callApi(jobsApp, 'POST', '/api/workspaces/acme-rocket/teams/AR/issues', { as: ana, body: { title: 'Old' } })
+    await callApi(jobsApp, 'DELETE', '/api/workspaces/acme-rocket/issues/AR-1', { as: ana })
+    await db.run(`UPDATE issues SET deleted_at = 0`)
+    const trash = async () => (await (await callApi(jobsApp, 'GET', '/api/workspaces/acme-rocket/trash', { as: ana })).json()).length
+    expect(await trash()).toBe(1)
+
+    jobsApp.startJobs()
+    await vi.waitFor(async () => expect(await trash()).toBe(0))
+    await jobsApp.dispose()
+    vi.restoreAllMocks()
+  })
+
+  it('start once, and stop when the app is disposed', async () => {
+    const jobsApp = makeTestApp(await createTestDb())
+    const log: string[] = []
+    const job = (name: string) => Effect.sync(() => log.push(`${name} started`)).pipe(
+      Effect.andThen(Effect.never),
+      Effect.onInterrupt(() => Effect.sync(() => log.push(`${name} stopped`)))
+    )
+    jobsApp.startJobs([job('first')])
+    jobsApp.startJobs([job('second')])
+    await vi.waitFor(() => expect(log).toEqual(['first started']))
+
+    await jobsApp.dispose()
+    expect(log).toEqual(['first started', 'first stopped'])
   })
 })

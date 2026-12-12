@@ -1,4 +1,5 @@
 import { Fiber, Layer, ManagedRuntime } from 'effect'
+import type { Effect } from 'effect'
 import type { H3Event } from 'h3'
 import { HttpApiBuilder } from 'effect/http-api'
 import { Api } from '#layers/core/shared/api'
@@ -56,13 +57,18 @@ function coreLayer(deps: AppDeps) {
   )
 }
 
+type AppServices = Layer.Success<ReturnType<typeof makeAppLayer>>
+
 export interface App {
   /** For Nitro-side callers (plugins, jobs) that run Effect code. */
   runtime: ManagedRuntime.ManagedRuntime<Layer.Success<ReturnType<typeof makeAppLayer>>, never>
   /** Serves the HttpApi (see the catch-all route). */
   handle: ApiHandler
-  /** Starts the background jobs (the trash purge, which runs at once, then hourly). Nitro calls it at startup. */
-  startJobs: () => void
+  /**
+   * Starts the background jobs (by default the trash purge, which runs at once, then hourly).
+   * Nitro calls it at startup; a second call does nothing.
+   */
+  startJobs: (jobs?: readonly Effect.Effect<void, never, AppServices>[]) => void
   /** Stops the jobs, then closes the handler and the services. */
   dispose: () => Promise<void>
 }
@@ -82,15 +88,21 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })
-  const jobs: Fiber.Fiber<void>[] = []
+  const running: Fiber.Fiber<void>[] = []
+  let started = false
   return {
     runtime,
     handle,
-    startJobs: () => {
-      jobs.push(runtime.runFork(purgeTrash))
+    startJobs: (jobs = [purgeTrash]) => {
+      if (started) {
+        return
+      }
+      started = true
+      running.push(...jobs.map(job => runtime.runFork(job)))
     },
     dispose: async () => {
-      await runtime.runPromise(Fiber.interruptAll(jobs.splice(0)))
+      // Jobs stop first, while the services they use are still open.
+      await runtime.runPromise(Fiber.interruptAll(running.splice(0)))
       await handle.dispose()
       await runtime.dispose()
     }

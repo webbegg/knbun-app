@@ -67,33 +67,41 @@ const LabelIds = Schema.Array(Id).check(Schema.isMaxLength(LABELS_PER_ISSUE_MAX 
   )
 )
 
-// Fields are `optional` (absent or undefined), as zod's `.optional()` was: Promise callers
-// (MCP tools) pass objects with undefined fields. Unknown keys are dropped.
+// Fields are `optionalKey` (absent, never undefined): JSON has no undefined, and the HttpApi
+// JSON codec would read `null` as undefined for an `optional` field, accepting `null` where
+// zod refused it. Promise callers (MCP tools) pass undefined fields, so the facades drop
+// those keys before decoding (`withoutUndefined`). Unknown keys are dropped.
 export const CreateIssuePayload = Schema.Struct({
   title: Title,
-  description: Schema.optional(Description),
-  stateId: Schema.optional(Id),
-  priority: Priority.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
-  assigneeId: Schema.optional(MaybeId),
-  parentId: Schema.optional(MaybeId),
-  labelIds: Schema.optional(LabelIds),
-  projectId: Schema.optional(MaybeId)
+  description: Schema.optionalKey(Description),
+  stateId: Schema.optionalKey(Id),
+  priority: Priority.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+  assigneeId: Schema.optionalKey(MaybeId),
+  parentId: Schema.optionalKey(MaybeId),
+  labelIds: Schema.optionalKey(LabelIds),
+  projectId: Schema.optionalKey(MaybeId)
 })
 /** What a client sends to create an issue. */
 export type CreateIssueInput = typeof CreateIssuePayload.Encoded
 export type NewIssueInput = typeof CreateIssuePayload.Type
 
 export const UpdateIssuePayload = Schema.Struct({
-  title: Schema.optional(Title),
-  description: Schema.optional(Description),
-  stateId: Schema.optional(Id),
-  priority: Schema.optional(Priority),
-  assigneeId: Schema.optional(MaybeId),
-  parentId: Schema.optional(MaybeId),
-  labelIds: Schema.optional(LabelIds),
-  projectId: Schema.optional(MaybeId),
+  title: Schema.optionalKey(Title),
+  description: Schema.optionalKey(Description),
+  stateId: Schema.optionalKey(Id),
+  priority: Schema.optionalKey(Priority),
+  assigneeId: Schema.optionalKey(MaybeId),
+  parentId: Schema.optionalKey(MaybeId),
+  labelIds: Schema.optionalKey(LabelIds),
+  projectId: Schema.optionalKey(MaybeId),
   /** Must be a milestone of the project the issue ends up in. Changing the project clears it. */
-  milestoneId: Schema.optional(MaybeId)
-}).check(Schema.makeFilter(patch => Object.values(patch).some(value => value !== undefined) || 'Nothing to update'))
+  milestoneId: Schema.optionalKey(MaybeId)
+}).check(Schema.makeFilter(patch => Object.keys(patch).length > 0 || 'Nothing to update'))
+
+/** `input` without its undefined fields, as zod's `.optional()` read them: absent. */
+export const withoutUndefined = (input: unknown): unknown =>
+  input !== null && typeof input === 'object' && !Array.isArray(input)
+    ? Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined))
+    : input
 /** A change to an issue (after normalization: trimmed title, unique labels). */
 export type UpdateIssueInput = typeof UpdateIssuePayload.Type
