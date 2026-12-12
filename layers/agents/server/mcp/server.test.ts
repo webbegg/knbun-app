@@ -12,6 +12,9 @@ import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { createCommentRepository } from '#layers/issues/server/infrastructure/comment-repository'
 import { createIssueRepository } from '#layers/issues/server/infrastructure/issue-repository'
 import type { IssueDeps } from '#layers/issues/server/usecases/issues'
+import { createProjectRepository } from '#layers/projects/server/infrastructure/project-repository'
+import { createProjectUpdateRepository } from '#layers/projects/server/infrastructure/project-update-repository'
+import type { ProjectDeps } from '#layers/projects/server/usecases/projects'
 import { createAgentRepository } from '../infrastructure/agent-repository'
 import { createAgent } from '../usecases/agents'
 import { createKnbunMcpServer } from './server'
@@ -54,7 +57,14 @@ describe('knbun MCP server', () => {
       events: { publish: (_topic, change) => published.push(`${change.scope}:${change.identifier}`) }
     }
 
-    const server = createKnbunMcpServer({ userId: agent.id, issues })
+    const projectDeps: ProjectDeps = {
+      projects: createProjectRepository(db),
+      updates: createProjectUpdateRepository(db),
+      workspaces,
+      events: { publish: () => published.push('workspace') }
+    }
+
+    const server = createKnbunMcpServer({ userId: agent.id, issues, projects: projectDeps })
     const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
     await server.connect(serverSide)
     client = new Client({ name: 'test', version: '0' })
@@ -64,7 +74,31 @@ describe('knbun MCP server', () => {
   it('offers the issue tools', async () => {
     const { tools } = await client.listTools()
 
-    expect(tools.map(t => t.name).sort()).toEqual(['add_comment', 'create_issue', 'delete_issue', 'get_issue', 'get_workspace', 'list_issues', 'next_task', 'restore_issue', 'update_issue'])
+    expect(tools.map(t => t.name).sort()).toEqual(['add_comment', 'create_issue', 'delete_issue', 'get_issue', 'get_project', 'get_workspace', 'list_issues', 'next_task', 'post_project_update', 'restore_issue', 'update_issue'])
+  })
+
+  it('posts a project update and reads the project health back', async () => {
+    expect((await call('get_project', { project: 'launch' })).json()).toMatchObject({ name: 'Launch', health: null, updates: [] })
+
+    const posted = await call('post_project_update', { project: 'Launch', health: 'at risk', body: 'Blocked on the vendor' })
+    expect(posted.isError).toBe(false)
+    expect(published).toContain('workspace')
+
+    const project = (await call('get_project', { project: 'Launch' })).json()
+    expect(project).toMatchObject({
+      name: 'Launch',
+      status: 'In Progress',
+      lead: 'Ana',
+      health: 'At risk',
+      updates: [{ by: 'Claude', health: 'At risk', body: 'Blocked on the vendor' }]
+    })
+  })
+
+  it('explains an unknown project or health', async () => {
+    expect((await call('get_project', { project: 'Nope' })).text).toMatch(/Unknown project "Nope". Projects: Beta, Launch|Unknown project "Nope". Projects: Launch, Beta/)
+    const bad = await call('post_project_update', { project: 'Launch', health: 'meh', body: 'x' })
+    expect(bad.isError).toBe(true)
+    expect(bad.text).toMatch(/On track, At risk, Off track/)
   })
 
   it('deletes an issue to the trash and restores it', async () => {

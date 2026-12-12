@@ -10,6 +10,15 @@ export interface ProjectProgress {
   total: number
 }
 
+/** How a project is going, as its latest update says. */
+export const PROJECT_HEALTHS = [
+  { value: 'on_track', label: 'On track', color: '#4cb782', icon: 'i-lucide-circle-check' },
+  { value: 'at_risk', label: 'At risk', color: '#f2994a', icon: 'i-lucide-circle-alert' },
+  { value: 'off_track', label: 'Off track', color: '#eb5757', icon: 'i-lucide-circle-x' }
+] as const
+export type ProjectHealth = typeof PROJECT_HEALTHS[number]['value']
+export const PROJECT_HEALTH_VALUES = PROJECT_HEALTHS.map(h => h.value) as [ProjectHealth, ...ProjectHealth[]]
+
 /** A project as the projects pages show it. Progress only counts issues of the viewer's teams. */
 export interface ProjectSummary extends Project {
   /** Markdown. */
@@ -17,10 +26,46 @@ export interface ProjectSummary extends Project {
   progress: ProjectProgress
   /** Epoch milliseconds. */
   createdAt: number
+  /** From the latest update; null before the first one. */
+  health: ProjectHealth | null
+  /** When the latest update was posted (epoch ms), or null. */
+  lastUpdateAt: number | null
+}
+
+/** A post on a project: how it's going, and why. */
+export interface ProjectUpdate {
+  id: string
+  projectId: string
+  /** Null once the author's account is gone. */
+  authorId: string | null
+  health: ProjectHealth
+  /** Markdown. */
+  body: string
+  /** Epoch milliseconds. */
+  createdAt: number
+  /** Epoch milliseconds of the last edit, or null. */
+  editedAt: number | null
 }
 
 export const PROJECTS_PER_WORKSPACE_MAX = 500
 export const PROJECT_DESCRIPTION_MAX = 10_000
+export const PROJECT_UPDATE_MAX = 10_000
+/** The project page loads them all, so keep it bounded. */
+export const UPDATES_PER_PROJECT_MAX = 1000
+
+const updateBody = z.string().trim().min(1, 'Write what changed').max(PROJECT_UPDATE_MAX)
+
+export const projectUpdateSchema = z.object({
+  health: z.enum(PROJECT_HEALTH_VALUES),
+  body: updateBody
+})
+export type ProjectUpdateInput = z.input<typeof projectUpdateSchema>
+
+export const editProjectUpdateSchema = z.object({
+  health: z.enum(PROJECT_HEALTH_VALUES).optional(),
+  body: updateBody.optional()
+}).refine(patch => patch.health !== undefined || patch.body !== undefined, 'Nothing to update')
+export type EditProjectUpdateInput = z.input<typeof editProjectUpdateSchema>
 
 export const projectNameSchema = z.string().trim().min(1, 'Enter a project name').max(80)
 const id = z.string().min(1).max(64)

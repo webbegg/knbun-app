@@ -6,6 +6,10 @@ import { PRIORITIES, compareIssues } from '#layers/issues/shared/domain'
 import type { Issue, IssueActivity, TimelineEntry } from '#layers/issues/shared/types'
 import { addComment, createIssue, deleteIssue, getIssue, getIssueTimeline, listTeamIssues, restoreIssue, TRASH_DAYS, updateIssue } from '#layers/issues/server/usecases/issues'
 import type { IssueDeps } from '#layers/issues/server/usecases/issues'
+import { getProject, listProjectUpdates, postProjectUpdate } from '#layers/projects/server/usecases/projects'
+import type { ProjectDeps } from '#layers/projects/server/usecases/projects'
+import { PROJECT_HEALTHS } from '#layers/projects/shared/projects'
+import type { ProjectHealth } from '#layers/projects/shared/projects'
 import { getWorkspaceShell, listMyWorkspaces } from '#layers/workspace/server/usecases/workspace'
 import { PROJECT_STATUSES } from '#layers/workspace/shared/domain'
 import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
@@ -16,11 +20,28 @@ export interface McpContext {
   /** The agent (or person) the bearer token belongs to. Every tool acts as them. */
   userId: string
   issues: IssueDeps
+  projects: ProjectDeps
+}
+
+/** How many updates get_project returns, newest first. */
+const PROJECT_UPDATES_SHOWN = 10
+
+const healthLabel = (health: ProjectHealth | null) => PROJECT_HEALTHS.find(h => h.value === health)?.label ?? null
+
+/** A health by label ("At risk"), value ("at_risk") or loosely ("at risk"), in any case. */
+function healthOf(value: string): ProjectHealth {
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  const found = PROJECT_HEALTHS.find(h => h.value === key)
+  if (!found) {
+    throw invalid(`Unknown health "${value.trim()}". Use one of: ${PROJECT_HEALTHS.map(h => h.label).join(', ')}`)
+  }
+  return found.value
 }
 
 const INSTRUCTIONS = `knbun is an issue tracker. You are a member of one workspace, and every change you make is recorded under your name and shown live to the team.
 Refer to things by name: teams by key (e.g. "AR"), issues by identifier ("AR-12"), statuses by name ("In Progress") or kind ("started"), people by name or "me", labels and projects by name ("Bug", "Launch").
 A good loop: next_task to pick up work, update_issue to set it "In Progress", add_comment to report progress or questions, then set it "Done".
+For projects, get_project shows status, progress and health; post_project_update reports how one is going (on track, at risk or off track).
 Use get_workspace to see teams, statuses, members, labels and projects; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues).`
 
 const OPEN_STATE_TYPES = new Set(['backlog', 'unstarted', 'started'])
@@ -50,7 +71,7 @@ async function answer(run: () => Promise<unknown>): Promise<CallToolResult> {
 const assigneeInput = z.string().nullable().describe('"me", a team member\'s name, or null / "none" for nobody')
 const priorityInput = z.union([z.string(), z.number().int()]).describe(`One of: ${PRIORITIES.map(p => p.label).join(', ')} (or 0-4)`)
 
-export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer {
+export function createKnbunMcpServer({ userId, issues, projects }: McpContext): McpServer {
   const workspaceDeps = { workspaces: issues.workspaces }
 
   /** The caller's workspace, and the names in it. Read per call, so renames and new members show up at once. */
@@ -361,6 +382,53 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
     const { slug } = await load()
     const comment = await addComment(issues, userId, slug, identifier.trim().toUpperCase(), { body })
     return { commented: identifier.trim().toUpperCase(), at: new Date(comment.createdAt).toISOString() }
+  }))
+
+  server.registerTool('get_project', {
+    title: 'Project details',
+    description: `One project: status, lead, target date, progress (issues of your teams), health and its latest ${PROJECT_UPDATES_SHOWN} updates, newest first.`,
+    inputSchema: { project: z.string().describe('Project name') },
+    annotations: { readOnlyHint: true }
+  }, ({ project: name }) => answer(async () => {
+    const { vocab, slug } = await load()
+    const id = vocab.project(name)
+    if (!id) {
+      throw invalid('Name a project')
+    }
+    const [project, updates] = await Promise.all([getProject(projects, userId, slug, id), listProjectUpdates(projects, userId, slug, id)])
+    return {
+      name: project.name,
+      status: PROJECT_STATUSES.find(s => s.value === project.status)?.label ?? project.status,
+      lead: project.leadId ? vocab.memberName(project.leadId) : null,
+      targetDate: project.targetDate,
+      progress: `${project.progress.completed} of ${project.progress.total} issues completed`,
+      health: healthLabel(project.health),
+      description: project.description,
+      updates: updates.slice(0, PROJECT_UPDATES_SHOWN).map(u => ({
+        at: new Date(u.createdAt).toISOString(),
+        by: u.authorId ? vocab.memberName(u.authorId) : 'a former member',
+        health: healthLabel(u.health),
+        body: u.body
+      }))
+    }
+  }))
+
+  server.registerTool('post_project_update', {
+    title: 'Post a project update',
+    description: 'Tells the team how a project is going. The newest update sets the project\'s health.',
+    inputSchema: {
+      project: z.string().describe('Project name'),
+      health: z.string().describe(`One of: ${PROJECT_HEALTHS.map(h => h.label).join(', ')}`),
+      body: z.string().describe('Markdown: what changed, what\'s next, what\'s in the way')
+    }
+  }, args => answer(async () => {
+    const { vocab, slug } = await load()
+    const id = vocab.project(args.project)
+    if (!id) {
+      throw invalid('Name a project')
+    }
+    const update = await postProjectUpdate(projects, userId, slug, id, { health: healthOf(args.health), body: args.body })
+    return { posted: vocab.projectName(id), health: healthLabel(update.health), at: new Date(update.createdAt).toISOString() }
   }))
 
   return server

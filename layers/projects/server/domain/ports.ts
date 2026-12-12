@@ -1,5 +1,5 @@
 import type { ProjectStatus } from '#layers/workspace/shared/domain'
-import type { ProjectSummary } from '../../shared/projects'
+import type { ProjectHealth, ProjectSummary, ProjectUpdate } from '../../shared/projects'
 
 export interface NewProject {
   id: string
@@ -25,4 +25,16 @@ export interface ProjectRepository {
   update(id: string, patch: ProjectPatch): Promise<boolean>
   /** Its issues stay, out of any project. */
   delete(id: string): Promise<void>
+}
+
+export interface ProjectUpdateRepository {
+  /** Newest first. */
+  list(projectId: string): Promise<ProjectUpdate[]>
+  find(projectId: string, id: string): Promise<ProjectUpdate | undefined>
+  /** Adds it unless the project already has `max` updates (false); checked in the same statement. */
+  create(update: ProjectUpdate, max: number): Promise<boolean>
+  /** Only the author's own update changes; false if there is none. */
+  edit(id: string, authorId: string, patch: { health?: ProjectHealth, body?: string, editedAt: number }): Promise<ProjectUpdate | undefined>
+  /** Only the author's own update goes; false if there is none. */
+  delete(id: string, authorId: string): Promise<boolean>
 }

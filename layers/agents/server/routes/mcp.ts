@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
     return jsonRpcError(500, 'Internal error')
   }
 
-  const server = createKnbunMcpServer({ userId, issues: useIssueDeps(event) })
+  const server = createKnbunMcpServer({ userId, issues: useIssueDeps(event), projects: useProjectDeps(event) })
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   await server.connect(transport)
   try {

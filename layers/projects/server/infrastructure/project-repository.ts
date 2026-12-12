@@ -3,7 +3,7 @@ import type { Db } from '#layers/core/server/db/client'
 import { nameKey } from '#layers/core/shared/names'
 // Relative imports on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
 import { projects } from '../../../workspace/server/db/schema'
-import type { ProjectSummary } from '../../shared/projects'
+import type { ProjectHealth, ProjectSummary } from '../../shared/projects'
 import type { ProjectRepository } from '../domain/ports'
 
 const isUniqueViolation = (error: unknown) =>
@@ -36,6 +36,11 @@ function issueCount(teamIds: string[], types: string[]) {
       AND s.type IN (${sql.join(types.map(type => sql`${type}`), sql`, `)}))`
 }
 
+/** The latest update's `column`, or null. Spelled out for the same reason as issueCount. */
+const latestUpdate = <T>(column: 'health' | 'created_at') =>
+  sql<T | null>`(SELECT u.${sql.raw(column)} FROM project_updates u WHERE u.project_id = projects.id
+    ORDER BY u.created_at DESC, u.rowid DESC LIMIT 1)`
+
 export function createProjectRepository(db: Db): ProjectRepository {
   const select = (teamIds: string[]) => db
     .select({
@@ -47,7 +52,9 @@ export function createProjectRepository(db: Db): ProjectRepository {
       description: projects.description,
       createdAt: projects.createdAt,
       completed: issueCount(teamIds, ['completed']),
-      total: issueCount(teamIds, ['backlog', 'unstarted', 'started', 'completed'])
+      total: issueCount(teamIds, ['backlog', 'unstarted', 'started', 'completed']),
+      health: latestUpdate<ProjectHealth>('health'),
+      lastUpdateAt: latestUpdate<number>('created_at')
     })
     .from(projects)
 
