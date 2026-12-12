@@ -187,7 +187,16 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
 - **Leaving a team** unassigns your issues in that team only, because an assignee must be in the issue's team. The unassignment statements check that you are in the team and run before the DELETE, all in one transaction. Someone already off the team who is still assigned (a deleted agent) is left alone.
 - **Live access follows team membership.** Joining, leaving or creating a team publishes `membershipTopic`. That user's streams close, the browser reconnects with its new topics, and the resync also refreshes the shell, so the sidebar follows.
 - **Palette actions follow the role:** `useCachedRole()` reads the cached shell, so plugins hide "Create team" and "Invite people" from members.
-- **Known limits:** a rename reaches other people's sidebars only on their next shell refetch. There is no team deletion or archiving yet.
+- **Known limits:** a rename reaches other people's sidebars only on their next shell refetch. ~~There is no team deletion or archiving yet.~~ Archiving came in AR-24, below. Deletion was declined.
+- **Archiving a team (AR-24).** Archiving was chosen over deleting because nothing is lost: the key, numbers and links stay. Owners and admins archive a team from its settings, with a confirm, and unarchive it from the notice there. `teams.archived_at` was added in migration 0011.
+  - **Read-only:** the issue use cases call `assertWritable`, so every create, edit, comment, trash and restore gets 409 "KEY is archived. Unarchive it first." Reading still works. The team can't be renamed, and nobody joins or leaves it; this is checked in the use case and in the SQL. Invites and new agents skip archived teams.
+  - **The workspace keeps one team that isn't archived.** The check is inside the UPDATE, so two archives at once can't remove both.
+  - **Trash:** an archived team's trash isn't purged until the team is unarchived. Restoring it is refused, so purging would lose data. After unarchiving, anything older than 30 days goes at the next hourly purge.
+  - **Client:** the sidebar, home and palette hide archived teams. The shell carries `archived`. On an archived team's pages, `IssueContext.readOnly` turns off issue commands and the issue page is inert, with a notice linking to settings. Archiving publishes a workspace change, so other people's sidebars follow.
+  - **MCP:** `get_workspace` marks archived teams, `next_task` skips them, and team-less calls default to the only team that isn't archived.
+  - **Known limits:**
+    - The archived check on issue writes is in the use case only, so a write that races the archive can land once.
+    - Removing a member, deleting an agent, and deleting a label or project still detach those from an archived team's issues, because the data must stay consistent.
 
 ### As built (slice 9d: trash)
 - **Deleting goes to a trash, like Linear.** `issues.deleted_at` and `deleted_by` mark it. Trashed issues leave every list (team lists, MCP `list_issues` and `next_task`) but still open by identifier, read-only behind a banner with Restore. Changes and comments get 409, and the repository's update re-checks the trash inside its transaction, so a racing delete wins. **Recently deleted** (`/:workspace/trash`, or the palette) lists your teams' trash. An hourly in-process job purges anything older than `TRASH_DAYS` (30), and comments and activity cascade.
