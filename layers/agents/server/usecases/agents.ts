@@ -64,5 +64,5 @@ export async function revokeAgentToken(deps: AgentDeps, actorId: string, slug: s
 
 export async function removeAgent(deps: AgentDeps, actorId: string, slug: string, agentId: string): Promise<void> {
   const workspace = await requireAgent(deps, actorId, slug, agentId)
-  await deps.agents.remove(workspace.id, agentId, (deps.tokens.now ?? Date.now)())
+  await deps.agents.remove(workspace.id, agentId, actorId, (deps.tokens.now ?? Date.now)())
 }

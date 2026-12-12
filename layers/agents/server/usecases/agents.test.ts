@@ -4,7 +4,9 @@ import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
-import { workspaceMembers } from '#layers/workspace/server/db/schema'
+import { eq } from 'drizzle-orm'
+import { teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
+import { issueActivity, issues } from '#layers/issues/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { createAgentRepository } from '../infrastructure/agent-repository'
@@ -93,6 +95,23 @@ describe('agents', () => {
     expect(await workspaces.listTeamsWithStates(workspaceId, agent.id)).toEqual([])
     expect(await listAgents(deps, 'ana', 'acme')).toEqual([])
     expect(await db.select().from(users)).toContainEqual(expect.objectContaining({ id: agent.id, name: 'Claude' }))
+  })
+
+  it('removing an agent unassigns its issues, recorded as done by whoever removed it', async () => {
+    const { agent } = await createAgent(deps, 'ana', 'acme', { name: 'Claude' })
+    const [team] = await db.select().from(teams).where(eq(teams.workspaceId, workspaceId))
+    const [state] = await db.select().from(workflowStates).where(eq(workflowStates.teamId, team!.id)).limit(1)
+    await db.insert(issues).values([
+      { id: 'i1', teamId: team!.id, number: 1, title: 'Agent work', stateId: state!.id, assigneeId: agent.id, creatorId: 'ana' },
+      { id: 'i2', teamId: team!.id, number: 2, title: 'Mia work', stateId: state!.id, assigneeId: 'mia', creatorId: 'ana' }
+    ])
+
+    await removeAgent(deps, 'ana', 'acme', agent.id)
+
+    const rows = await db.select({ id: issues.id, assigneeId: issues.assigneeId }).from(issues).orderBy(issues.id)
+    expect(rows).toEqual([{ id: 'i1', assigneeId: null }, { id: 'i2', assigneeId: 'mia' }])
+    expect(await db.select({ issueId: issueActivity.issueId, actorId: issueActivity.actorId, field: issueActivity.field, from: issueActivity.from, to: issueActivity.to }).from(issueActivity))
+      .toEqual([{ issueId: 'i1', actorId: 'ana', field: 'assignee', from: agent.id, to: null }])
   })
 
   it('rejects empty or overlong names', async () => {

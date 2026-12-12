@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
 import { apiTokens, users } from '#layers/auth/server/db/schema'
 import { teamMembers, teams, workspaceMembers } from '#layers/workspace/server/db/schema'
@@ -40,8 +40,16 @@ export function createAgentRepository(db: Db): AgentRepository {
       return row !== undefined
     },
 
-    async remove(workspaceId, agentId, at) {
+    async remove(workspaceId, agentId, actorId, at) {
+      // Its issues are unassigned like a removed member's (member-repository.ts): the activity
+      // rows first, while assignee_id still names the agent. One transaction with the rest.
+      const workspaceTeams = sql`(SELECT id FROM teams WHERE workspace_id = ${workspaceId})`
       await db.batch([
+        db.run(sql`INSERT INTO issue_activity (id, issue_id, actor_id, field, from_value, to_value, created_at)
+          SELECT lower(hex(randomblob(16))), id, ${actorId}, 'assignee', ${agentId}, NULL, ${at}
+          FROM issues WHERE assignee_id = ${agentId} AND team_id IN ${workspaceTeams}`),
+        db.run(sql`UPDATE issues SET assignee_id = NULL, updated_at = ${at}
+          WHERE assignee_id = ${agentId} AND team_id IN ${workspaceTeams}`),
         db.delete(teamMembers).where(and(eq(teamMembers.userId, agentId), inArray(teamMembers.teamId, teamIdsOf(workspaceId)))),
         db.delete(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, agentId))),
         // An agent belongs to exactly one workspace, so all of its tokens go.

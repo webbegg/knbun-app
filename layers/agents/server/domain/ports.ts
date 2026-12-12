@@ -10,6 +10,9 @@ export interface AgentRepository {
   /** Agents that are currently members of the workspace, oldest first. */
   listInWorkspace(workspaceId: string): Promise<AgentRecord[]>
   isInWorkspace(workspaceId: string, agentId: string): Promise<boolean>
-  /** Removes the agent from the workspace and its teams and revokes its tokens. The account stays, for history. */
-  remove(workspaceId: string, agentId: string, at: number): Promise<void>
+  /**
+   * Removes the agent from the workspace and its teams, unassigns its issues (recorded as
+   * done by `actorId`) and revokes its tokens. The account stays, for history.
+   */
+  remove(workspaceId: string, agentId: string, actorId: string, at: number): Promise<void>
 }
