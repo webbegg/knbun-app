@@ -13,6 +13,15 @@ export const LABEL_COLORS = [
   '#95a2b3', '#5e6ad2', '#26b5ce', '#4cb782', '#f2c94c', '#f2994a', '#eb5757', '#bb87fc', '#4ea7fc', '#0f783c'
 ] as const
 
+/** The color of a label made without choosing one (from a label picker): stable per name. */
+export function defaultLabelColor(name: string): (typeof LABEL_COLORS)[number] {
+  let hash = 0
+  for (const char of name) {
+    hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  }
+  return LABEL_COLORS[hash % LABEL_COLORS.length]!
+}
+
 export const LABELS_PER_WORKSPACE_MAX = 250
 
 export const labelNameSchema = z.string().trim().min(1, 'Enter a label name').max(40)
