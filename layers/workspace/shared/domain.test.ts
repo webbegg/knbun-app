@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_WORKFLOW_STATES, createWorkspaceSchema, deriveTeamKey, isReservedSlug, slugify } from './domain'
+import { Exit, Schema } from 'effect'
+import { CreateWorkspacePayload, DEFAULT_WORKFLOW_STATES, deriveTeamKey, isReservedSlug, slugify, workspaceFormSchema } from './domain'
+
+const decode = Schema.decodeUnknownExit(CreateWorkspacePayload)
 
 describe('slugify', () => {
   it('lowercases, strips accents and joins words with dashes', () => {
@@ -35,17 +38,41 @@ describe('isReservedSlug', () => {
   })
 })
 
-describe('createWorkspaceSchema', () => {
+describe('CreateWorkspacePayload', () => {
   it('derives the slug from the name when none is given', () => {
-    expect(createWorkspaceSchema.parse({ name: 'Acme Inc' })).toEqual({ name: 'Acme Inc', slug: 'acme-inc' })
+    expect(Schema.decodeUnknownSync(CreateWorkspacePayload)({ name: 'Acme Inc' })).toEqual({ name: 'Acme Inc', slug: 'acme-inc' })
+  })
+
+  it('trims the name', () => {
+    expect(Schema.decodeUnknownSync(CreateWorkspacePayload)({ name: '  Acme ', slug: 'acme' })).toEqual({ name: 'Acme', slug: 'acme' })
   })
 
   it('rejects reserved slugs', () => {
-    expect(createWorkspaceSchema.safeParse({ name: 'x', slug: 'settings' }).success).toBe(false)
+    expect(Exit.isFailure(decode({ name: 'x', slug: 'settings' }))).toBe(true)
   })
 
   it('rejects malformed slugs', () => {
-    expect(createWorkspaceSchema.safeParse({ name: 'x', slug: 'Bad Slug' }).success).toBe(false)
+    expect(Exit.isFailure(decode({ name: 'x', slug: 'Bad Slug' }))).toBe(true)
+  })
+
+  it('rejects a name with no usable slug', () => {
+    expect(Exit.isFailure(decode({ name: '!!' }))).toBe(true)
+  })
+})
+
+describe('workspaceFormSchema', () => {
+  const validate = (value: unknown) => workspaceFormSchema['~standard'].validate(value) as Awaited<ReturnType<typeof workspaceFormSchema['~standard']['validate']>>
+
+  it('accepts the fields as the user typed them', () => {
+    expect(validate({ name: 'Acme', slug: 'acme' })).toEqual({ value: { name: 'Acme', slug: 'acme' } })
+  })
+
+  it('reports each bad field by name, with its message', () => {
+    const result = validate({ name: ' ', slug: 'login' })
+    expect(result.issues?.map(i => [i.path?.map(String), i.message])).toEqual([
+      [['name'], 'Enter a workspace name'],
+      [['slug'], 'This URL is reserved']
+    ])
   })
 })
 

@@ -34,6 +34,12 @@ export default defineNuxtConfig({
 
   compatibilityDate: '2026-06-30',
 
+  vite: {
+    // The SPA imports Effect Schema from layers' shared/ code; pre-bundle it so the dev
+    // server does not find it at runtime and reload the page.
+    optimizeDeps: { include: ['effect'] }
+  },
+
   eslint: {
     config: {
       stylistic: {

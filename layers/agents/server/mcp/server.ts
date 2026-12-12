@@ -10,7 +10,7 @@ import { getProject, listProjectUpdates, postProjectUpdate } from '#layers/proje
 import type { ProjectDeps } from '#layers/projects/server/usecases/projects'
 import { issuesProgress, PROJECT_HEALTHS } from '#layers/projects/shared/projects'
 import type { ProjectHealth } from '#layers/projects/shared/projects'
-import { getWorkspaceShell, listMyWorkspaces } from '#layers/workspace/server/usecases/workspace'
+import { getWorkspaceShell, listMyWorkspaces } from '#layers/workspace/server/usecases/facades'
 import { PROJECT_STATUSES } from '#layers/workspace/shared/domain'
 import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
 import { createVocabulary } from './vocabulary'

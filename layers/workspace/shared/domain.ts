@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { Schema, SchemaGetter } from 'effect'
 
 /** Workflow categories, in the order they appear on a board. */
 export const WORKFLOW_STATE_TYPES = ['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const
@@ -69,25 +69,35 @@ export function deriveTeamKey(name: string): string {
   return key.slice(0, words.length > 1 ? 5 : 3)
 }
 
-export const workspaceSlugSchema = z.string()
-  .min(2)
-  .max(SLUG_MAX)
-  .regex(SLUG_PATTERN, 'Use lowercase letters, numbers and dashes')
-  .refine(slug => !isReservedSlug(slug), 'This URL is reserved')
+export const WorkspaceSlug = Schema.String.check(
+  Schema.isMinLength(2),
+  Schema.isMaxLength(SLUG_MAX),
+  Schema.isPattern(SLUG_PATTERN, { message: 'Use lowercase letters, numbers and dashes' }),
+  Schema.makeFilter((slug: string) => !isReservedSlug(slug) || 'This URL is reserved')
+)
 
-const workspaceNameSchema = z.string().trim().min(1, 'Enter a workspace name').max(60)
+/** Trimmed, then 1 to 60 characters. */
+const WorkspaceName = Schema.Trim.check(
+  Schema.isMinLength(1, { message: 'Enter a workspace name' }),
+  Schema.isMaxLength(60)
+)
 
-/** Form-level validation: both fields as the user sees them, no transforms. */
-export const workspaceFormSchema = z.object({
-  name: workspaceNameSchema,
-  slug: workspaceSlugSchema
-})
+/** Form-level validation: both fields as the user sees them, no slug derivation. */
+export const workspaceFormSchema = Schema.toStandardSchemaV1(Schema.Struct({
+  name: WorkspaceName,
+  slug: WorkspaceSlug
+}))
 
-/** API input: the slug is optional and derived from the name when missing. */
-export const createWorkspaceSchema = z.object({
-  name: workspaceNameSchema,
-  slug: workspaceSlugSchema.optional()
-}).transform(({ name, slug }) => ({ name, slug: slug ?? slugify(name) }))
-  .pipe(z.object({ name: z.string(), slug: workspaceSlugSchema }))
+/** API input: the slug is optional and derived from the (trimmed) name when missing. */
+export const CreateWorkspacePayload = Schema.Struct({
+  name: WorkspaceName,
+  slug: Schema.optionalKey(WorkspaceSlug)
+}).pipe(Schema.decodeTo(Schema.Struct({ name: Schema.String, slug: WorkspaceSlug }), {
+  decode: SchemaGetter.transform(({ name, slug }) => ({ name, slug: slug ?? slugify(name) })),
+  encode: SchemaGetter.transform(input => input)
+}))
 
-export type CreateWorkspaceInput = z.input<typeof createWorkspaceSchema>
+/** What a client sends to create a workspace. */
+export type CreateWorkspaceInput = typeof CreateWorkspacePayload.Encoded
+/** The same, decoded: trimmed name, slug always present and valid. */
+export type NewWorkspaceInput = typeof CreateWorkspacePayload.Type

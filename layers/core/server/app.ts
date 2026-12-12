@@ -17,6 +17,8 @@ import { SessionStore } from '#layers/auth/server/session/session'
 import { PasswordHasher } from '#layers/auth/server/session/hasher'
 import { AuthenticationLive } from '#layers/auth/server/http/authentication'
 import { SessionHandlers } from '#layers/auth/server/http/session'
+import { WorkspacesHandlers } from '#layers/workspace/server/http/workspaces'
+import { WorkspacesLive } from '#layers/workspace/server/infrastructure/workspaces-layer'
 
 /** What the app is built from: the live values in Nitro, test doubles in tests. */
 export interface AppDeps {
@@ -28,8 +30,12 @@ export interface AppDeps {
   session: SessionSettings
 }
 
-/** Every service the use-cases and handlers need. */
+/** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
+  return WorkspacesLive.pipe(Layer.provideMerge(coreLayer(deps)))
+}
+
+function coreLayer(deps: AppDeps) {
   return Layer.mergeAll(
     Db.layerFrom(deps.db.open, deps.db.ready),
     Mail.layerFrom(deps.mailer),
@@ -58,6 +64,7 @@ export function makeApp(deps: AppDeps): App {
   const runtime = ManagedRuntime.make(services)
   const handle = makeApiHandler(HttpApiBuilder.layer(Api).pipe(
     Layer.provide(SessionHandlers),
+    Layer.provide(WorkspacesHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })

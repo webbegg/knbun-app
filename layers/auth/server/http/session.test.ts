@@ -1,24 +1,21 @@
-import { afterAll, describe, expect, it } from 'vitest'
-import { Layer } from 'effect'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { unsealSession, updateSession } from 'h3'
-import { HttpApiBuilder } from 'effect/http-api'
-import { Api } from '#layers/core/shared/api'
-import { makeApiHandler } from '#layers/core/server/http/handler'
+import { createTestDb } from '#layers/core/server/db/testing'
 import { createTestEvent, handleForTest } from '#layers/core/server/http/testing'
+import { TEST_SESSION, makeTestApp } from '#layers/core/server/testing'
+import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
-import { SessionConfig, sessionSettings } from '#layers/auth/server/session/config'
-import { SessionStore, writeSession } from '#layers/auth/server/session/session'
-import { SessionHandlers } from './session'
+import { writeSession } from '#layers/auth/server/session/session'
 
 const ada: User = { id: 'u1', email: 'ada@example.com', name: 'Ada' }
-const settings = sessionSettings({ password: 'a-test-password-that-is-long-enough!', secure: true })
+const settings = TEST_SESSION
 
-const handle = makeApiHandler(HttpApiBuilder.layer(Api).pipe(
-  Layer.provide(SessionHandlers),
-  Layer.provide(SessionStore.layer),
-  Layer.provide(SessionConfig.layer(settings))
-))
-afterAll(() => handle.dispose())
+// The whole app, so the session handlers (./session) are served as in Nitro.
+let app: App
+beforeAll(async () => {
+  app = makeTestApp(await createTestDb())
+})
+afterAll(() => app.dispose())
 
 /** A cookie for Ada, as an old Nitro route would write it (same functions, same settings). */
 async function adaCookie() {
@@ -29,7 +26,7 @@ async function adaCookie() {
 }
 
 const call = (method: string, cookie?: string) =>
-  handleForTest(handle, new Request('http://localhost/api/auth/session', { method, headers: cookie ? { cookie } : {} }))
+  handleForTest(app.handle, new Request('http://localhost/api/auth/session', { method, headers: cookie ? { cookie } : {} }))
 
 describe('GET /api/auth/session', () => {
   it('answers {} when signed out', async () => {
