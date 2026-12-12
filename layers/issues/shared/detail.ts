@@ -1,12 +1,12 @@
-import { z } from 'zod'
+import { Schema } from 'effect'
 import type { ActivityField, IssueActivity, IssueComment, TimelineEntry } from './types'
 
 export const COMMENT_MAX = 10_000
 
-export const commentInputSchema = z.object({
-  body: z.string().trim().min(1, 'Write a comment').max(COMMENT_MAX)
+export const CommentPayload = Schema.Struct({
+  body: Schema.Trim.check(Schema.isMinLength(1, { message: 'Write a comment' }), Schema.isMaxLength(COMMENT_MAX))
 })
-export type CommentInput = z.infer<typeof commentInputSchema>
+export type CommentInput = typeof CommentPayload.Type
 
 interface TrackedFields {
   title: string

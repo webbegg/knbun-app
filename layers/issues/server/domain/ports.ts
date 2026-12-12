@@ -1,3 +1,6 @@
+import { Context } from 'effect'
+import type { Effect } from 'effect'
+import type { Effectful } from '#layers/core/server/db/port'
 import type { UpdateIssueInput } from '../../shared/domain'
 import type { IssueChange } from '../../shared/events'
 import type { ActivityField, IssueActivity, IssueComment } from '../../shared/types'
@@ -92,3 +95,16 @@ export interface CommentRepository {
   update(commentId: string, body: string): Promise<IssueComment | undefined>
   delete(commentId: string): Promise<void>
 }
+
+// The same ports for Effect use-cases. A database failure is a defect.
+export class Issues extends Context.Service<Issues, Effectful<IssueRepository>>()('knbun/issues/Issues') {}
+
+export class Comments extends Context.Service<Comments, Effectful<CommentRepository>>()('knbun/issues/Comments') {}
+
+/**
+ * Tells subscribers of a topic that an issue changed. Provided per request: the change is
+ * tagged with the tab that made it, so that tab's own stream skips it.
+ */
+export class IssueEvents extends Context.Service<IssueEvents, {
+  readonly publish: (topic: string, change: IssueChange) => Effect.Effect<void>
+}>()('knbun/issues/IssueEvents') {}

@@ -8,8 +8,8 @@ import { createWorkspaceRepository } from '#layers/workspace/server/infrastructu
 import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { createCommentRepository } from '../infrastructure/comment-repository'
 import { createIssueRepository } from '../infrastructure/issue-repository'
-import { createIssue, deleteIssue, getIssue, getIssueTimeline, listProjectIssues, listTeamIssues, updateIssue } from './issues'
-import type { IssueDeps } from './issues'
+import { createIssue, deleteIssue, getIssue, getIssueTimeline, listProjectIssues, listTeamIssues, updateIssue } from './facades'
+import type { IssueDeps } from './facades'
 
 describe('issue projects', () => {
   let db: Db

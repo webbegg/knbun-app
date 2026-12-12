@@ -11,7 +11,7 @@ import { createWorkspaceRepository } from '#layers/workspace/server/infrastructu
 import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { createCommentRepository } from '#layers/issues/server/infrastructure/comment-repository'
 import { createIssueRepository } from '#layers/issues/server/infrastructure/issue-repository'
-import type { IssueDeps } from '#layers/issues/server/usecases/issues'
+import type { IssueDeps } from '#layers/issues/server/usecases/facades'
 import { createProjectRepository } from '#layers/projects/server/infrastructure/project-repository'
 import { createProjectUpdateRepository } from '#layers/projects/server/infrastructure/project-update-repository'
 import { createProjectMilestoneRepository } from '#layers/projects/server/infrastructure/project-milestone-repository'
@@ -274,7 +274,19 @@ describe('knbun MCP server', () => {
     const missing = await call('get_issue', { identifier: 'AR-99' })
     expect(missing).toMatchObject({ isError: true, text: 'Issue not found' })
 
+    // Access is checked before the input, as before: a missing issue says so.
     const empty = await call('update_issue', { identifier: 'AR-99' })
-    expect(empty.isError).toBe(true)
+    expect(empty).toMatchObject({ isError: true, text: 'Issue not found' })
+  })
+
+  it('answers invalid input with each problem as path: message', async () => {
+    const blank = await call('create_issue', { title: '   ' })
+    expect(blank).toMatchObject({ isError: true, text: 'title: Enter a title' })
+    // Every problem, as zod listed them.
+    const two = await call('create_issue', { title: ' ', description: 'x'.repeat(10_001) })
+    expect(two.text).toMatch(/^title: Enter a title; description: /)
+    await call('create_issue', { title: 'Real' })
+    const nothing = await call('update_issue', { identifier: 'AR-1' })
+    expect(nothing).toMatchObject({ isError: true, text: 'input: Nothing to update' })
   })
 })

@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { Effect, Schema, SchemaGetter } from 'effect'
 
 /** Priority values as stored. 0 means "no priority" and sorts last. */
 export const PRIORITIES = [
@@ -50,39 +50,58 @@ export function groupIssuesByState<S extends { id: string }, I extends { stateId
   }))
 }
 
-const title = z.string().trim().min(1, 'Enter a title').max(TITLE_MAX)
-const description = z.string().max(DESCRIPTION_MAX)
-const priority = z.number().int().min(0).max(4)
-const id = z.string().min(1).max(64)
+const Title = Schema.Trim.check(Schema.isMinLength(1, { message: 'Enter a title' }), Schema.isMaxLength(TITLE_MAX))
+const Description = Schema.String.check(Schema.isMaxLength(DESCRIPTION_MAX))
+const Priority = Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 4 }))
+const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))
+const MaybeId = Schema.NullOr(Id)
 
 export const LABELS_PER_ISSUE_MAX = 20
 /** The issue's whole set of labels; repeats are dropped before counting. */
-const labelIds = z.array(id).max(LABELS_PER_ISSUE_MAX * 5)
-  .transform(ids => [...new Set(ids)])
-  .refine(ids => ids.length <= LABELS_PER_ISSUE_MAX, `An issue can have up to ${LABELS_PER_ISSUE_MAX} labels`)
+const LabelIds = Schema.Array(Id).check(Schema.isMaxLength(LABELS_PER_ISSUE_MAX * 5)).pipe(
+  Schema.decodeTo(
+    Schema.mutable(Schema.Array(Schema.String)).check(
+      Schema.isMaxLength(LABELS_PER_ISSUE_MAX, { message: `An issue can have up to ${LABELS_PER_ISSUE_MAX} labels` })
+    ),
+    { decode: SchemaGetter.transform(ids => [...new Set(ids)]), encode: SchemaGetter.transform(ids => ids) }
+  )
+)
 
-export const createIssueSchema = z.object({
-  title,
-  description: description.optional(),
-  stateId: id.optional(),
-  priority: priority.default(0),
-  assigneeId: id.nullable().optional(),
-  parentId: id.nullable().optional(),
-  labelIds: labelIds.optional(),
-  projectId: id.nullable().optional()
+// Fields are `optionalKey` (absent, never undefined): JSON has no undefined, and the HttpApi
+// JSON codec would read `null` as undefined for an `optional` field, accepting `null` where
+// zod refused it. Promise callers (MCP tools) pass undefined fields, so the facades drop
+// those keys before decoding (`withoutUndefined`). Unknown keys are dropped.
+export const CreateIssuePayload = Schema.Struct({
+  title: Title,
+  description: Schema.optionalKey(Description),
+  stateId: Schema.optionalKey(Id),
+  priority: Priority.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+  assigneeId: Schema.optionalKey(MaybeId),
+  parentId: Schema.optionalKey(MaybeId),
+  labelIds: Schema.optionalKey(LabelIds),
+  projectId: Schema.optionalKey(MaybeId)
 })
-export type CreateIssueInput = z.input<typeof createIssueSchema>
+/** What a client sends to create an issue. */
+export type CreateIssueInput = typeof CreateIssuePayload.Encoded
+export type NewIssueInput = typeof CreateIssuePayload.Type
 
-export const updateIssueSchema = z.object({
-  title: title.optional(),
-  description: description.optional(),
-  stateId: id.optional(),
-  priority: priority.optional(),
-  assigneeId: id.nullable().optional(),
-  parentId: id.nullable().optional(),
-  labelIds: labelIds.optional(),
-  projectId: id.nullable().optional(),
+export const UpdateIssuePayload = Schema.Struct({
+  title: Schema.optionalKey(Title),
+  description: Schema.optionalKey(Description),
+  stateId: Schema.optionalKey(Id),
+  priority: Schema.optionalKey(Priority),
+  assigneeId: Schema.optionalKey(MaybeId),
+  parentId: Schema.optionalKey(MaybeId),
+  labelIds: Schema.optionalKey(LabelIds),
+  projectId: Schema.optionalKey(MaybeId),
   /** Must be a milestone of the project the issue ends up in. Changing the project clears it. */
-  milestoneId: id.nullable().optional()
-}).refine(patch => Object.values(patch).some(value => value !== undefined), 'Nothing to update')
-export type UpdateIssueInput = z.infer<typeof updateIssueSchema>
+  milestoneId: Schema.optionalKey(MaybeId)
+}).check(Schema.makeFilter(patch => Object.keys(patch).length > 0 || 'Nothing to update'))
+
+/** `input` without its undefined fields, as zod's `.optional()` read them: absent. */
+export const withoutUndefined = (input: unknown): unknown =>
+  input !== null && typeof input === 'object' && !Array.isArray(input)
+    ? Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined))
+    : input
+/** A change to an issue (after normalization: trimmed title, unique labels). */
+export type UpdateIssueInput = typeof UpdateIssuePayload.Type

@@ -1,4 +1,5 @@
-import { Layer, ManagedRuntime } from 'effect'
+import { Fiber, Layer, ManagedRuntime } from 'effect'
+import type { Effect } from 'effect'
 import type { H3Event } from 'h3'
 import { HttpApiBuilder } from 'effect/http-api'
 import { Api } from '#layers/core/shared/api'
@@ -22,6 +23,9 @@ import { AuthHandlers } from '#layers/auth/server/http/auth'
 import { AuthPortsLive } from '#layers/auth/server/infrastructure/auth-layers'
 import { WorkspacesHandlers } from '#layers/workspace/server/http/workspaces'
 import { WorkspacesLive } from '#layers/workspace/server/infrastructure/workspaces-layer'
+import { IssuesHandlers } from '#layers/issues/server/http/issues'
+import { IssuesPortsLive } from '#layers/issues/server/infrastructure/issues-layers'
+import { purgeTrash } from '#layers/issues/server/jobs/purge-trash'
 
 /** What the app is built from: the live values in Nitro, test doubles in tests. */
 export interface AppDeps {
@@ -37,7 +41,7 @@ export interface AppDeps {
 
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
-  return Layer.mergeAll(AuthPortsLive, WorkspacesLive).pipe(Layer.provideMerge(coreLayer(deps)))
+  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive).pipe(Layer.provideMerge(coreLayer(deps)))
 }
 
 function coreLayer(deps: AppDeps) {
@@ -53,11 +57,19 @@ function coreLayer(deps: AppDeps) {
   )
 }
 
+type AppServices = Layer.Success<ReturnType<typeof makeAppLayer>>
+
 export interface App {
   /** For Nitro-side callers (plugins, jobs) that run Effect code. */
   runtime: ManagedRuntime.ManagedRuntime<Layer.Success<ReturnType<typeof makeAppLayer>>, never>
   /** Serves the HttpApi (see the catch-all route). */
   handle: ApiHandler
+  /**
+   * Starts the background jobs (by default the trash purge, which runs at once, then hourly).
+   * Nitro calls it at startup; a second call does nothing.
+   */
+  startJobs: (jobs?: readonly Effect.Effect<void, never, AppServices>[]) => void
+  /** Stops the jobs, then closes the handler and the services. */
   dispose: () => Promise<void>
 }
 
@@ -72,13 +84,25 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(SessionHandlers),
     Layer.provide(AuthHandlers),
     Layer.provide(WorkspacesHandlers),
+    Layer.provide(IssuesHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })
+  const running: Fiber.Fiber<void>[] = []
+  let started = false
   return {
     runtime,
     handle,
+    startJobs: (jobs = [purgeTrash]) => {
+      if (started) {
+        return
+      }
+      started = true
+      running.push(...jobs.map(job => runtime.runFork(job)))
+    },
     dispose: async () => {
+      // Jobs stop first, while the services they use are still open.
+      await runtime.runPromise(Fiber.interruptAll(running.splice(0)))
       await handle.dispose()
       await runtime.dispose()
     }

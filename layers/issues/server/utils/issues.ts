@@ -1,5 +1,5 @@
 import type { H3Event } from 'h3'
-import type { IssueDeps } from '#layers/issues/server/usecases/issues'
+import type { IssueDeps } from '#layers/issues/server/usecases/facades'
 import type { IssueEvent } from '#layers/issues/shared/events'
 import { createCommentRepository } from '#layers/issues/server/infrastructure/comment-repository'
 import { createIssueRepository } from '#layers/issues/server/infrastructure/issue-repository'
