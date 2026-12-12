@@ -1,22 +1,21 @@
-import { z } from 'zod'
+import { Schema } from 'effect'
 import { MEMBER_ROLES } from '#layers/workspace/shared/domain'
 import type { MemberRole } from '#layers/workspace/shared/domain'
 
 /** Someone in the workspace, as the members page lists them. */
-export interface WorkspaceMember {
-  id: string
-  name: string
-  email: string
-  kind: 'human' | 'agent'
-  role: MemberRole
-  joinedAt: number
-}
-
-export const updateMemberSchema = z.object({
-  role: z.enum(MEMBER_ROLES)
+export const WorkspaceMember = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  email: Schema.String,
+  kind: Schema.Literals(['human', 'agent']),
+  role: Schema.Literals(MEMBER_ROLES),
+  joinedAt: Schema.Number
 })
+export type WorkspaceMember = typeof WorkspaceMember.Type
+export const WorkspaceMembers = Schema.mutable(Schema.Array(WorkspaceMember))
 
-export type UpdateMemberInput = z.input<typeof updateMemberSchema>
+export const UpdateMemberPayload = Schema.Struct({ role: Schema.Literals(MEMBER_ROLES) })
+export type UpdateMemberInput = typeof UpdateMemberPayload.Encoded
 
 type Actor = { id: string, role: MemberRole }
 type Target = { id: string, role: MemberRole, kind: 'human' | 'agent' }

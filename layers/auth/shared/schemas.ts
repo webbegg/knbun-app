@@ -3,8 +3,8 @@ import { Schema, SchemaTransformation } from 'effect'
 /** The address check zod's `z.email()` applied, kept so the same addresses are accepted. */
 const EMAIL_PATTERN = /^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/
 
-/** Trimmed and lowercased, then at most 254 characters and a well-formed address. */
-const Email = Schema.Trim.pipe(
+/** Trimmed and lowercased, then at most 254 characters and a well-formed address. Invites use it too, so the invited address matches the account. */
+export const Email = Schema.Trim.pipe(
   Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()),
   Schema.check(
     Schema.isMaxLength(254),

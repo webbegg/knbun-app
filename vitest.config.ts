@@ -14,6 +14,7 @@ export default defineConfig({
       '#layers/workspace': layer('workspace'),
       '#layers/issues': layer('issues'),
       '#layers/teams': layer('teams'),
+      '#layers/members': layer('members'),
       '#layers/projects': layer('projects')
     }
   },

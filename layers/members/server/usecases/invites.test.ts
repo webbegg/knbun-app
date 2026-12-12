@@ -9,8 +9,8 @@ import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { INVITE_TTL_MS } from '../../shared/invites'
 import { workspaceInvites } from '../db/schema'
 import { createInviteRepository } from '../infrastructure/invite-repository'
-import { acceptInvite, createInvite, listInvites, previewInvite, revokeInvite } from './invites'
-import type { InviteDeps } from './invites'
+import { acceptInvite, createInvite, listInvites, previewInvite, revokeInvite } from './facades'
+import type { InviteDeps } from './facades'
 import { hashSecret as hashOf } from '#layers/auth/server/domain/secrets'
 
 describe('invites', () => {
@@ -75,8 +75,10 @@ describe('invites', () => {
     })
 
     it('rejects an invalid email or an owner role', async () => {
-      await expect(createInvite(deps, 'ana', 'acme', { email: 'not an email' })).rejects.toThrow()
-      await expect(createInvite(deps, 'ana', 'acme', { email: 'bob@example.com', role: 'owner' as never })).rejects.toThrow()
+      await expect(createInvite(deps, 'ana', 'acme', { email: 'not an email' })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(createInvite(deps, 'ana', 'acme', { email: 'bob@example.com', role: 'owner' as never })).rejects.toMatchObject({ code: 'invalid' })
+      // Bad input is refused before access: even an outsider gets invalid, not not_found.
+      await expect(createInvite(deps, 'eve', 'acme', { email: 'not an email' })).rejects.toMatchObject({ code: 'invalid' })
     })
   })
 
