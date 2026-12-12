@@ -280,6 +280,25 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
     - Changes publish a workspace event, and the updates' query key is under `projectKeys.root`, so other people's pages refresh live.
   - **MCP:** `get_project` returns the status, lead, target date, progress, health and the latest 10 updates. `post_project_update` takes the health loosely ("at risk", "at_risk"). This makes the agents layer also depend on projects; there is no cycle.
   - **Known limit:** the health is only checked in the application. The table has no CHECK constraint.
+- **Project milestones (AR-27)** split a project into stages. Each has a name, which is unique within the project in any case, and an optional target date. They are ordered by date, with undated ones last.
+  - **Who:** any member can add, rename, re-date or delete them. Outsiders get 404, and so does a milestone reached through another project's path.
+  - **Storage:** migration 0013 adds `project_milestones`, which are deleted with their project, and `issues.milestone_id`. Its `ON DELETE SET NULL` was hand-edited in, like 0008. A project has up to 50 milestones, checked in the INSERT.
+  - **Delivery:** milestones reach the apps through the workspace shell (`WorkspaceShell.milestones`), so the issues layer can use them without depending on projects.
+  - **An issue's milestone** must belong to the project the issue ends up in.
+    - The use case refuses any other with 400.
+    - The repository's UPDATE also only stores a milestone of the resulting project. It checks the patched project, or the row's current one when the project doesn't change.
+    - Moving an issue to another project clears its milestone unless one of that project is named. The client does the same at once (`withMilestoneCleared`), so undo puts both back.
+    - Changes are recorded as `milestone` activity.
+  - **UI:**
+    - The project page has a Milestones section. You can add a milestone (name and date), rename it with a double-click or the menu, change its date, or delete it. Each milestone shows its progress.
+    - The project's issues are listed by milestone, then "No milestone", each by team.
+    - The palette has "Add milestone", and the issue page has a Milestone property for issues in a project.
+  - **MCP:** `update_issue` takes a `milestone` by name, resolved in the issue's resulting project. Issue summaries name the milestone, and `get_project` lists milestones with their progress.
+  - **Known limits:**
+    - Name uniqueness uses SQLite's ASCII `lower()`, not the Unicode name key that labels and projects use.
+    - Undoing a project move fails if the old milestone was deleted meanwhile; the error toast says so.
+    - Deleting a milestone records no activity on its issues, the same as deleting a project.
+    - There is no milestone filter or grouping in team views yet.
 
 ## 6. Proposed delivery slices
 
