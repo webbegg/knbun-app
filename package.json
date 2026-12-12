@@ -30,6 +30,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.345",
     "@effect/language-service": "0.87.5",
     "@effect/vitest": "4.2.1",
     "@nuxt/eslint": "^1.17.0",

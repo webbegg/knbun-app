@@ -7,3 +7,4 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@nuxt/ui'
+  - '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.345'
