@@ -1,4 +1,4 @@
-import { Clock, Effect, Layer, Schema } from 'effect'
+import { Clock, Effect, Layer, Schema, SchemaIssue } from 'effect'
 import { Invalid } from '#layers/core/shared/errors'
 import type { WorkspaceEvents } from '#layers/core/shared/realtime'
 import { runFacade } from '#layers/core/server/facade'
@@ -8,6 +8,7 @@ import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import type { WorkspaceRepository, Workspaces } from '#layers/workspace/server/domain/ports'
 import { workspacesLayer } from '#layers/workspace/server/infrastructure/workspaces-layer'
 import type { Milestone } from '#layers/workspace/shared/types'
+import { withoutUndefined } from '#layers/issues/shared/domain'
 import {
   CreateMilestonePayload, CreateProjectPayload, EditProjectUpdatePayload, MILESTONES_PER_PROJECT_MAX, ProjectUpdatePayload,
   PROJECTS_PER_WORKSPACE_MAX, UpdateMilestonePayload, UpdateProjectPayload, UPDATES_PER_PROJECT_MAX
@@ -52,9 +53,16 @@ const run = <A, E>(deps: ProjectDeps, effect: Effect.Effect<A, E, Services>) => 
   Effect.provideService(Clock.Clock, clockAt(deps.now ?? Date.now))
 ))
 
-/** Validates `input` as the API does (and the old use-cases did, before anything else). */
+const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/**
+ * Validates `input` as the API does, before anything else. An invalid one rejects with
+ * `invalid`, its message listing each problem as `path: message`, as MCP showed before.
+ */
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(Effect.mapError(error => new Invalid({ message: error.message })))
+  Schema.decodeUnknownEffect(schema)(withoutUndefined(input), { errors: 'all' }).pipe(Effect.mapError(error => new Invalid({
+    message: formatIssues(error.issue).issues.map(({ path, message }) => `${(path ?? []).map(String).join('.') || 'input'}: ${message}`).join('; ')
+  })))
 
 /** Decodes `input`, then runs `use` on it. */
 const withInput = <S extends Schema.Decoder<unknown>, A, E>(deps: ProjectDeps, schema: S, input: unknown, use: (data: S['Type']) => Effect.Effect<A, E, Services>) =>

@@ -108,9 +108,30 @@ describe('projects', () => {
     expect(await edited.json()).toMatchObject({ id, name: 'Liftoff', status: 'paused', leadId: null, targetDate: null })
     expect(announced).toEqual([quiet])
 
+    // Only declared fields are written: another workspace's id, the id and createdAt are dropped.
+    const before = await (await callApi(app, 'GET', `${base}/${id}`, { as: ana })).json()
+    const sneaky = await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { name: 'Moved', workspaceId: 'elsewhere', id: 'other', createdAt: 0 } })
+    expect(await sneaky.json()).toEqual({ ...before, name: 'Moved' })
+    expect((await (await callApi(app, 'GET', base, { as: ana })).json()).map((p: { id: string }) => p.id)).toEqual([id])
+
     const empty = await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { foo: 1 } })
     expect(empty.status).toBe(400)
     expect((await empty.json()).data.issues).toEqual([expect.objectContaining({ message: 'Nothing to update' })])
+
+    await create({ name: 'Other' })
+    const taken = await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { name: 'other' } })
+    expect(taken.status).toBe(409)
+    expect(await taken.json()).toMatchObject({ statusMessage: 'There is already a project called "other"', data: { code: 'conflict' } })
+  })
+
+  it('keeps the description as written, up to 10,000 characters', async () => {
+    const { id } = await create()
+    const written = '  # Plan\n\n- ship  \n'
+    expect(await (await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { description: written } })).json()).toMatchObject({ description: written })
+    expect((await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { description: 'x'.repeat(10_000) } })).status).toBe(200)
+    const long = await callApi(app, 'POST', base, { as: ana, body: { name: 'Long', description: 'x'.repeat(10_001) } })
+    expect(long.status).toBe(400)
+    expect((await long.json()).data.issues).toEqual([{ path: ['description'], message: 'Use at most 10000 characters' }])
   })
 
   it('DELETE is for owners and admins (403 for members), 204 with no body, telling issues to reload', async () => {
@@ -194,7 +215,9 @@ describe('project updates', () => {
     const edited = await callApi(app, 'PATCH', `${base}/${id}/updates/${updateId}`, { as: mia, body: { health: 'off_track' } })
     expect(edited.status).toBe(200)
     expect(await edited.json()).toMatchObject({ id: updateId, health: 'off_track', body: 'Slipping', editedAt: expect.any(Number) })
-    expect((await callApi(app, 'PATCH', `${base}/${id}/updates/${updateId}`, { as: mia, body: {} })).status).toBe(400)
+    const nothing = await callApi(app, 'PATCH', `${base}/${id}/updates/${updateId}`, { as: mia, body: { foo: 1 } })
+    expect(nothing.status).toBe(400)
+    expect((await nothing.json()).data.issues).toEqual([expect.objectContaining({ message: 'Nothing to update' })])
 
     expect((await callApi(app, 'DELETE', `${base}/${id}/updates/${updateId}`, { as: ana })).status).toBe(403)
     const deleted = await callApi(app, 'DELETE', `${base}/${id}/updates/${updateId}`, { as: mia })
@@ -239,7 +262,23 @@ describe('project milestones', () => {
     const taken = await callApi(app, 'POST', `${base}/${id}/milestones`, { as: ana, body: { name: 'alpha' } })
     expect(taken.status).toBe(409)
     expect(await taken.json()).toMatchObject({ statusMessage: 'This project already has a milestone called "alpha"', data: { code: 'conflict' } })
-    expect((await callApi(app, 'PATCH', `${base}/${id}/milestones/${alpha}`, { as: ana, body: {} })).status).toBe(400)
+    const nothing = await callApi(app, 'PATCH', `${base}/${id}/milestones/${alpha}`, { as: ana, body: { foo: 1 } })
+    expect(nothing.status).toBe(400)
+    expect((await nothing.json()).data.issues).toEqual([expect.objectContaining({ message: 'Nothing to update' })])
+    await callApi(app, 'POST', `${base}/${id}/milestones`, { as: ana, body: { name: 'Beta' } })
+    const renamed = await callApi(app, 'PATCH', `${base}/${id}/milestones/${alpha}`, { as: ana, body: { name: 'beta' } })
+    expect(renamed.status).toBe(409)
+    expect(await renamed.json()).toMatchObject({ statusMessage: 'This project already has a milestone called "beta"' })
+  })
+
+  it('caps a project at 50 milestones', async () => {
+    const { id } = await create()
+    for (let n = 0; n < 50; n++) {
+      expect((await callApi(app, 'POST', `${base}/${id}/milestones`, { as: ana, body: { name: `M${n}` } })).status).toBe(201)
+    }
+    const full = await callApi(app, 'POST', `${base}/${id}/milestones`, { as: ana, body: { name: 'One more' } })
+    expect(full.status).toBe(400)
+    expect(await full.json()).toMatchObject({ statusMessage: 'A project can have up to 50 milestones.' })
   })
 })
 

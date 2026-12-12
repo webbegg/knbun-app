@@ -109,6 +109,11 @@ describe('knbun MCP server', () => {
     expect(bad.text).toMatch(/On track, At risk, Off track/)
   })
 
+  it('explains an invalid update body as path: message', async () => {
+    expect(await call('post_project_update', { project: 'Launch', health: 'on track', body: '   ' }))
+      .toMatchObject({ isError: true, text: 'body: Write what changed' })
+  })
+
   it('deletes an issue to the trash and restores it', async () => {
     await call('create_issue', { title: 'Oops', assignee: 'me' })
 
