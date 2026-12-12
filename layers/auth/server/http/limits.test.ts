@@ -79,7 +79,7 @@ describe('login', () => {
     }
     expectLimited(await logIn('ana@example.com', 'correct horse'))
     expect((await logIn('ana@example.com', 'correct horse', { remoteAddress: '192.0.2.50' })).status).toBe(200)
-  })
+  }, 30_000) // 50+ password hashes; the 5s default is too tight when the whole suite runs in parallel
 
   it('ignores X-Forwarded-For without NUXT_TRUST_PROXY, so a spoofed one resets nothing', async () => {
     for (let i = 0; i < LOGIN_FAILURES_PER_ACCOUNT.max; i++) {

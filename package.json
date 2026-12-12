@@ -1,6 +1,16 @@
 {
   "name": "knbun-app",
   "private": true,
+  "description": "A fast, keyboard-first issue tracker built with Nuxt 4, with an MCP server for AI agents.",
+  "license": "MIT",
+  "author": "Marcos Juan",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/webbegg/knbun-app"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
   "type": "module",
   "scripts": {
     "build": "nuxt build",

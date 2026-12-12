@@ -1,9 +1,68 @@
 # knbun
 
-A fast, keyboard-first issue tracker. Its UX takes cues from the best modern trackers: dense, calm, command-driven.
-Built with Nuxt 4 (client-only SPA plus a Nitro API), Nuxt UI v4, Drizzle and libsql.
+A fast, keyboard-first issue tracker with a command palette, list and board views, and an MCP server so AI agents can work in it too.
 
-Design study and architecture: [`docs/research/linear-ux-architecture.md`](docs/research/linear-ux-architecture.md).
+[![CI](https://github.com/webbegg/knbun-app/actions/workflows/ci.yml/badge.svg)](https://github.com/webbegg/knbun-app/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Nuxt 4](https://img.shields.io/badge/Nuxt-4-00DC82?logo=nuxt&logoColor=white)](https://nuxt.com)
+[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+
+<!-- screenshot -->
+
+## Why
+
+I wanted to see how far a Linear-style experience (dense, calm, driven by the keyboard) could go in a small open codebase. knbun pairs that UX with a layered architecture, where each bounded context is its own Nuxt layer with framework-free use-cases, and with an API that agents can use as first-class workspace members.
+
+The UX study behind it is in [`docs/research/linear-ux-architecture.md`](docs/research/linear-ux-architecture.md). It is a design study of Linear's public UX patterns; no Linear code or assets are used.
+
+## Features
+
+- **Issues** with team-scoped numbering (`ENG-42`), workflow states, priorities, assignees, labels, sub-issues, Markdown descriptions, comments and an activity timeline.
+- **List and board views** per team, with filters, grouping, ordering and visible-property options. Each team's view is remembered in the browser.
+- **Keyboard and command palette**: `J`/`K` navigation, peek, multi-select, single-key pickers, undo, and a palette that features contribute commands to.
+- **Projects** with status, lead, members, milestones, progress, health and project updates.
+- **Teams and workspaces**: multiple workspaces, teams with their own workflow states, members, roles (owner, admin, member) and invite links.
+- **Trash**: deleted issues can be restored for 30 days.
+- **Accounts**: email and password signup, email verification, change email, sealed-cookie sessions, rate-limited signup and login.
+- **Agents (MCP)**: agent members with API tokens and an MCP server at `/mcp`.
+- **Live updates**: changes show up in open tabs through server-sent events.
+
+## Tech stack
+
+- [Nuxt 4](https://nuxt.com) (client-only SPA plus a Nitro API) and [Nuxt UI v4](https://ui.nuxt.com), Tailwind CSS 4
+- TypeScript, [Effect](https://effect.website) for use-cases and schemas, Zod for MCP tool inputs
+- [Drizzle ORM](https://orm.drizzle.team) on libsql (a local SQLite file, or Turso)
+- Pinia and Pinia Colada for client state and data fetching
+- [Model Context Protocol](https://modelcontextprotocol.io) SDK
+- Vitest for tests, ESLint (`@nuxt/eslint`) for linting, GitHub Actions for CI
+
+## Quick start
+
+Prerequisites: Node.js `^22.18.0` or `>=24.11.0` (CI runs Node 24) and [pnpm](https://pnpm.io) (the version is pinned in `packageManager`).
+
+```bash
+pnpm install
+
+# The server refuses to start without a session password (32+ characters).
+echo "NUXT_SESSION_PASSWORD=$(openssl rand -base64 32)" > .env
+
+pnpm dev          # http://localhost:3000, migrations apply on first request
+```
+
+Create an account on the signup page and follow the onboarding to make a workspace. With no email key set, dev prints each email (and its link) to the server log. Other settings are covered below under [Database](#database), [Email](#email) and [Rate limits](#rate-limits).
+
+## Scripts
+
+| Script | What it does |
+|---|---|
+| `pnpm dev` | Start the dev server on http://localhost:3000 |
+| `pnpm build` | Build for production (`nuxt build`) |
+| `pnpm preview` | Preview the production build locally |
+| `pnpm lint` | Lint with ESLint |
+| `pnpm typecheck` | Type-check with `nuxt typecheck` |
+| `pnpm test` | Run the Vitest suite |
+| `pnpm db:generate` | Generate SQL migrations from the Drizzle schemas |
+| `pnpm postinstall` | Runs `nuxt prepare` automatically after install |
 
 ## Architecture
 
@@ -11,12 +70,16 @@ Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-fur
 
 | Layer | Owns | Depends on |
 |---|---|---|
-| `core` | DB connection and migrations, domain error → HTTP mapping, Pinia Colada, event bus and server-sent event streams | — |
+| `core` | DB connection and migrations, domain error → HTTP mapping, Pinia Colada, event bus and server-sent event streams, mail, rate limiting | — |
 | `ui` | Design tokens, theme, `focus` layout, command palette and shortcut registry | core |
-| `auth` | Accounts, password login, sealed-cookie sessions, API tokens | core |
-| `workspace` | Workspaces, members, teams, workflow states, the app shell | core, ui, auth |
-| `issues` | Issues (`ENG-42` numbering), property pickers, the team list and board with filters and display options, the issue page with sub-issues, comments and activity | core, ui, auth, workspace |
-| `agents` | Agent members, their tokens, and the MCP server at `/mcp` | core, ui, auth, workspace, issues |
+| `auth` | Accounts, password login, email verification, sealed-cookie sessions, API tokens | core |
+| `workspace` | Workspaces, teams, workflow states, the app shell | core, ui, auth |
+| `issues` | Issues (`ENG-42` numbering), property pickers, the team list and board with filters and display options, the issue page with sub-issues, comments and activity, trash | core, ui, auth, workspace |
+| `agents` | Agent members, their tokens, and the MCP server at `/mcp` | core, ui, auth, workspace, issues, projects |
+| `members` | Invites, the members page, roles and removal | core, ui, auth, workspace |
+| `teams` | Creating teams and choosing who is in them | core, ui, auth, workspace, issues |
+| `labels` | The labels settings page (issues show and set labels) | core, ui, auth, workspace, issues |
+| `projects` | The projects list and project pages: milestones, members, updates and health | core, ui, auth, workspace, issues |
 
 Inside a domain layer:
 
@@ -49,11 +112,11 @@ knbun is built for AI agents to organize their work. An agent is a workspace mem
    claude mcp add --transport http knbun http://localhost:3000/mcp --header "Authorization: Bearer knbun_…"
    ```
 
-Tools: `get_workspace`, `list_issues`, `get_issue`, `next_task`, `create_issue`, `update_issue` and `add_comment`. They take names rather than ids: team keys, `AR-12`, "In Progress", "High", a member's name or "me". A mistake comes back with the valid options. Agents' changes go through the same use-cases as people's, so they are permission-checked, recorded in the activity under the agent's name, and shown live in open tabs.
+Tools: `get_workspace`, `list_issues`, `get_issue`, `next_task`, `create_issue`, `update_issue`, `delete_issue`, `restore_issue`, `add_comment`, `get_project` and `post_project_update`. They take names rather than ids: team keys, `AR-12`, "In Progress", "High", a member's name or "me". A mistake comes back with the valid options. Agents' changes go through the same use-cases as people's, so they are permission-checked, recorded in the activity under the agent's name, and shown live in open tabs.
 
 Revoking a token or removing the agent cuts access at once. `/mcp` only accepts bearer tokens and the rest of the API only accepts session cookies, so neither can stand in for the other.
 
-### Keyboard (team issues)
+## Keyboard (team issues)
 
 | Keys | Action |
 |---|---|
@@ -75,15 +138,7 @@ On the board, drag a card (or the whole selection) to another column to set its 
 
 On an issue page, the same `S`/`P`/`A`/`I`/`C` keys act on the open issue, `Esc` leaves an editor and then returns to the list, and `⌘/Ctrl Enter` posts a comment.
 
-## Development
-
-```bash
-pnpm install
-pnpm dev          # http://localhost:3000, migrations apply on first request
-pnpm test         # domain + use-case tests (in-memory libsql)
-pnpm lint
-pnpm typecheck
-```
+## Configuration
 
 ### Database
 
@@ -117,3 +172,17 @@ Each open tab keeps one server-sent event stream (`/api/workspaces/:slug/events`
 
 - Serve over HTTP/2 in production. Over HTTP/1.1 (like `pnpm dev`) browsers allow about 6 connections per host across all tabs, so with 6+ tabs open on a workspace, API requests stall.
 - Events go through an in-process bus, so run a single server instance. Several instances would need a shared broker (Redis, Postgres `LISTEN`) behind the same `EventBus` interface.
+
+## Testing
+
+```bash
+pnpm test         # domain, use-case and HTTP tests (in-memory libsql)
+pnpm lint
+pnpm typecheck
+```
+
+Tests live next to the code as `layers/**/*.test.ts` and run in plain Node with Vitest. Use-cases are framework-free, so most tests run against an in-memory libsql database with the real migrations applied. CI runs lint, typecheck and tests on every push.
+
+## License
+
+[MIT](LICENSE). The project started from the Nuxt UI template; see the license file for both copyright lines.

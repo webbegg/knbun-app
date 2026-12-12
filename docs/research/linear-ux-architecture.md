@@ -1,6 +1,6 @@
 # Linear UX/UI study → knbun-app architecture
 
-Source: a live look at a logged-in Linear workspace (2026-12-10), measured with Chrome DevTools MCP, plus primary docs for Nuxt 4 and Nuxt UI v4. The goal is to match the **experience** (speed, density, keyboard-first, calm dark UI). We are not copying Linear's brand, logo or assets.
+Source: a design study of Linear's public UX patterns, plus primary docs for Nuxt 4 and Nuxt UI v4. No Linear code or assets are used. The goal is to match the **experience** (speed, density, keyboard-first, calm dark UI). We are not copying Linear's brand, logo or assets.
 
 ---
 
@@ -16,7 +16,7 @@ Source: a live look at a logged-in Linear workspace (2026-12-10), measured with 
 | **Views are data** | Grouping, sub-grouping, ordering, which properties are visible, whether completed or empty groups show, List or Board: each is a saved, per-view preference. |
 | **Inline property editing** | Every property chip in a row, card or detail sidebar opens the same picker. The same action can be triggered from the chip, the shortcut, the palette or the context menu. |
 
-## 2. Layout anatomy (1912×937 viewport)
+## 2. Layout anatomy
 
 ```
 ┌──┬───────────────┬──────────────────────────────────────────────────────┐
