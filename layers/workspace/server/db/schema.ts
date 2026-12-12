@@ -84,6 +84,22 @@ export const projects = sqliteTable('projects', {
   uniqueIndex('projects_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)
 ])
 
+/**
+ * Stages of a project. An issue in the project can be in one (issues.milestone_id).
+ * Ordered by target date, undated ones last, then by when they were added.
+ */
+export const projectMilestones = sqliteTable('project_milestones', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** "YYYY-MM-DD". */
+  targetDate: text('target_date'),
+  createdAt: createdAt()
+}, t => [
+  // Unique per project whatever the case (ASCII), like the label and project names' backstop.
+  uniqueIndex('project_milestones_project_name_idx').on(t.projectId, sql`lower(${t.name})`)
+])
+
 /** Short posts on a project, each with how it's going. The latest one is the project's health. */
 export const projectUpdates = sqliteTable('project_updates', {
   id: text('id').primaryKey(),

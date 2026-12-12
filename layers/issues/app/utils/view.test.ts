@@ -45,6 +45,7 @@ function issue(patch: Partial<Issue> = {}): Issue {
     parentId: null,
     labelIds: [],
     projectId: null,
+    milestoneId: null,
     creatorId: 'ana',
     createdAt: seq,
     updatedAt: seq,

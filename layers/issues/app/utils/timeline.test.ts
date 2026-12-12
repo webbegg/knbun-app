@@ -25,9 +25,10 @@ describe('describeActivity', () => {
     memberName: (id: string) => ({ u1: 'Ana' })[id],
     issueIdentifier: (id: string) => ({ i1: 'AR-1' })[id],
     labelName: (id: string) => ({ l1: 'Bug' })[id],
-    projectName: (id: string) => ({ p1: 'Launch' })[id]
+    projectName: (id: string) => ({ p1: 'Launch' })[id],
+    milestoneName: (id: string) => ({ m1: 'Alpha' })[id]
   }
-  const entry = (field: 'title' | 'state' | 'priority' | 'assignee' | 'parent' | 'label' | 'project', from: string | null, to: string | null) =>
+  const entry = (field: 'title' | 'state' | 'priority' | 'assignee' | 'parent' | 'label' | 'project' | 'milestone', from: string | null, to: string | null) =>
     ({ field, from, to })
 
   it.each([
@@ -45,7 +46,10 @@ describe('describeActivity', () => {
     [entry('label', null, 'gone'), 'added a deleted label'],
     [entry('project', null, 'p1'), 'moved the issue to the project Launch'],
     [entry('project', 'p1', null), 'removed the issue from the project Launch'],
-    [entry('project', 'p1', 'gone'), 'moved the issue to a deleted project']
+    [entry('project', 'p1', 'gone'), 'moved the issue to a deleted project'],
+    [entry('milestone', null, 'm1'), 'moved the issue to the milestone Alpha'],
+    [entry('milestone', 'm1', null), 'removed the issue from the milestone Alpha'],
+    [entry('milestone', 'gone', null), 'removed the issue from a deleted milestone']
   ])('%j', (change, expected) => {
     expect(describeActivity(change, lookup)).toBe(expected)
   })

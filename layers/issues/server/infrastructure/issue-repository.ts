@@ -25,6 +25,14 @@ const workspaceProject = (projectId: string | null, teamId: string | ReturnType<
   ? null
   : sql`(SELECT p.id FROM projects p JOIN teams t ON t.workspace_id = p.workspace_id WHERE p.id = ${projectId} AND t.id = ${teamId})`
 
+/**
+ * The milestone, if it belongs to `project` (a project expression, or the issues row's own
+ * column for an unchanged project), else null.
+ */
+const projectMilestone = (milestoneId: string | null, project: ReturnType<typeof sql> | null) => milestoneId === null || project === null
+  ? null
+  : sql`(SELECT m.id FROM project_milestones m WHERE m.id = ${milestoneId} AND m.project_id = ${project})`
+
 const toRecord = ({ createdAt, updatedAt, deletedAt, ...row }: IssueRow, labelIds: string[]): IssueRecord => ({
   ...row,
   labelIds,
@@ -127,20 +135,23 @@ export function createIssueRepository(db: Db): IssueRepository {
       return (await byId(input.id))!
     },
 
-    async update(id, { labelIds, projectId, ...patch }, { actorId, changes }) {
+    async update(id, { labelIds, projectId, milestoneId, ...patch }, { actorId, changes }) {
       // Explicit ms timestamps: the column default only has second precision.
       const now = new Date()
       // One transaction: the change and its activity land together, and only while the
       // issue is out of the trash (a delete may have landed since the use-case checked).
+      const project = projectId === undefined ? undefined : workspaceProject(projectId, sql`issues.team_id`)
       const updated = await db.transaction(async (tx) => {
         const [row] = await tx.update(issues)
           .set({
             ...patch,
-            ...projectId !== undefined && { projectId: workspaceProject(projectId, sql`issues.team_id`) },
+            ...project !== undefined && { projectId: project },
+            // The right-hand side sees the row as it was, so an unchanged project is the column.
+            ...milestoneId !== undefined && { milestoneId: projectMilestone(milestoneId, project === undefined ? sql`issues.project_id` : project) },
             updatedAt: now
           })
           .where(and(eq(issues.id, id), isNull(issues.deletedAt)))
-          .returning({ id: issues.id, projectId: issues.projectId })
+          .returning({ id: issues.id, projectId: issues.projectId, milestoneId: issues.milestoneId })
         if (!row) {
           return false
         }
@@ -154,9 +165,10 @@ export function createIssueRepository(db: Db): IssueRepository {
         }
         // Record what was stored, not what was asked for: a project that isn't the workspace's
         // (say, deleted meanwhile) was stored as none, and a label deleted meanwhile was skipped.
+        const stored = { project: row.projectId, milestone: row.milestoneId } as const
         const recorded = changes
-          .map(change => change.field === 'project' ? { ...change, to: row.projectId } : change)
-          .filter(change => change.field !== 'project' || change.from !== change.to)
+          .map(change => change.field === 'project' || change.field === 'milestone' ? { ...change, to: stored[change.field] } : change)
+          .filter(change => (change.field !== 'project' && change.field !== 'milestone') || change.from !== change.to)
           .filter(change => change.field !== 'label' || change.to === null || attached?.has(change.to))
         if (recorded.length) {
           await tx.insert(issueActivity).values(recorded.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))

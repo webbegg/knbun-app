@@ -1,4 +1,5 @@
 import type { ProjectStatus } from '#layers/workspace/shared/domain'
+import type { Milestone } from '#layers/workspace/shared/types'
 import type { ProjectHealth, ProjectSummary, ProjectUpdate } from '../../shared/projects'
 
 export interface NewProject {
@@ -24,6 +25,19 @@ export interface ProjectRepository {
   /** False if the new name is taken. */
   update(id: string, patch: ProjectPatch): Promise<boolean>
   /** Its issues stay, out of any project. */
+  delete(id: string): Promise<void>
+}
+
+export interface ProjectMilestoneRepository {
+  find(projectId: string, id: string): Promise<Milestone | undefined>
+  /**
+   * Adds it unless the project already has `max` milestones (`full`) or one of that name in
+   * any case (`taken`). The cap is checked in the same statement as the insert.
+   */
+  create(milestone: Milestone, max: number): Promise<'created' | 'taken' | 'full'>
+  /** False if the new name is taken in the project. */
+  update(id: string, patch: Partial<Pick<Milestone, 'name' | 'targetDate'>>): Promise<boolean>
+  /** Its issues stay in the project, with no milestone. */
   delete(id: string): Promise<void>
 }
 

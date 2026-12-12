@@ -29,6 +29,9 @@ const shell: WorkspaceShell = {
   ],
   projects: [
     { id: 'p-launch', name: 'Launch', status: 'started', leadId: 'ana', targetDate: null }
+  ],
+  milestones: [
+    { id: 'm-alpha', projectId: 'p-launch', name: 'Alpha', targetDate: null }
   ]
 }
 
@@ -99,16 +102,25 @@ describe('MCP vocabulary', () => {
     expect(() => vocab.project('Gamma')).toThrow('Unknown project "Gamma". Projects: Launch')
   })
 
+  it('resolves milestones within a project', () => {
+    expect(vocab.milestone('p-launch', 'ALPHA')).toBe('m-alpha')
+    expect(vocab.milestone('p-launch', 'no milestone')).toBeNull()
+    expect(vocab.milestone(null, null)).toBeNull()
+    expect(() => vocab.milestone('p-launch', 'Beta')).toThrow('Unknown milestone "Beta" in Launch. Milestones: Alpha')
+    expect(() => vocab.milestone(null, 'Alpha')).toThrow('Put the issue in a project before choosing a milestone')
+  })
+
   it('describes an issue with names instead of ids', () => {
     const issue: Issue = {
       id: 'i1', teamId: 't-ar', number: 2, identifier: 'AR-2', title: 'Fix', description: 'Body', stateId: 's-doing',
-      priority: 2, assigneeId: 'ana', parentId: 'i0', labelIds: ['l-bug', 'l-gone'], projectId: 'p-launch', creatorId: 'bot', createdAt: 0, updatedAt: 0, deletedAt: null, deletedBy: null
+      priority: 2, assigneeId: 'ana', parentId: 'i0', labelIds: ['l-bug', 'l-gone'], projectId: 'p-launch', milestoneId: 'm-alpha', creatorId: 'bot', createdAt: 0, updatedAt: 0, deletedAt: null, deletedBy: null
     }
 
     expect(vocab.describe(issue, new Map([['i0', 'AR-1']]))).toEqual({
-      identifier: 'AR-2', title: 'Fix', status: 'In Progress', priority: 'High', assignee: 'Ana Lopez', parent: 'AR-1', labels: ['Bug'], project: 'Launch'
+      identifier: 'AR-2', title: 'Fix', status: 'In Progress', priority: 'High', assignee: 'Ana Lopez', parent: 'AR-1', labels: ['Bug'], project: 'Launch', milestone: 'Alpha'
     })
     expect(vocab.describe({ ...issue, projectId: 'p-gone' }, new Map()).project).toBeNull()
+    expect(vocab.describe({ ...issue, milestoneId: 'm-gone' }, new Map()).milestone).toBeNull()
     expect(vocab.describe({ ...issue, assigneeId: null, parentId: null, priority: 0 }, new Map())).toMatchObject({ assignee: null, parent: null, priority: 'No priority' })
   })
 })

@@ -5,22 +5,7 @@ import { nameKey } from '#layers/core/shared/names'
 import { projects } from '../../../workspace/server/db/schema'
 import type { ProjectHealth, ProjectSummary } from '../../shared/projects'
 import type { ProjectRepository } from '../domain/ports'
-
-const isUniqueViolation = (error: unknown) =>
-  error instanceof Error && /UNIQUE constraint failed/i.test(`${error.message} ${(error.cause as Error | undefined)?.message ?? ''}`)
-
-/** Runs a write that may hit the unique name index: false if it did. */
-async function unlessTaken(write: () => Promise<unknown>): Promise<boolean> {
-  try {
-    await write()
-    return true
-  } catch (error) {
-    if (isUniqueViolation(error)) {
-      return false
-    }
-    throw error
-  }
-}
+import { unlessTaken } from './unique'
 
 /**
  * How many of the project's live issues in these teams have a status of `types`.

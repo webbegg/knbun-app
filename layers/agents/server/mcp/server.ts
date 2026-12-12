@@ -4,11 +4,11 @@ import { z, ZodError } from 'zod'
 import { DomainError, invalid } from '#layers/core/shared/errors'
 import { PRIORITIES, compareIssues } from '#layers/issues/shared/domain'
 import type { Issue, IssueActivity, TimelineEntry } from '#layers/issues/shared/types'
-import { addComment, createIssue, deleteIssue, getIssue, getIssueTimeline, listTeamIssues, restoreIssue, TRASH_DAYS, updateIssue } from '#layers/issues/server/usecases/issues'
+import { addComment, createIssue, deleteIssue, getIssue, getIssueTimeline, listProjectIssues, listTeamIssues, restoreIssue, TRASH_DAYS, updateIssue } from '#layers/issues/server/usecases/issues'
 import type { IssueDeps } from '#layers/issues/server/usecases/issues'
 import { getProject, listProjectUpdates, postProjectUpdate } from '#layers/projects/server/usecases/projects'
 import type { ProjectDeps } from '#layers/projects/server/usecases/projects'
-import { PROJECT_HEALTHS } from '#layers/projects/shared/projects'
+import { issuesProgress, PROJECT_HEALTHS } from '#layers/projects/shared/projects'
 import type { ProjectHealth } from '#layers/projects/shared/projects'
 import { getWorkspaceShell, listMyWorkspaces } from '#layers/workspace/server/usecases/workspace'
 import { PROJECT_STATUSES } from '#layers/workspace/shared/domain'
@@ -121,6 +121,10 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
       case 'project': {
         const project = (id: string) => vocab.projectName(id) ? `the project ${vocab.projectName(id)}` : 'a deleted project'
         return entry.to ? `moved it to ${project(entry.to)}` : `removed it from ${project(entry.from ?? '')}`
+      }
+      case 'milestone': {
+        const milestone = (id: string) => vocab.milestoneName(id) ? `the milestone ${vocab.milestoneName(id)}` : 'a deleted milestone'
+        return entry.to ? `moved it to ${milestone(entry.to)}` : `removed it from ${milestone(entry.from ?? '')}`
       }
     }
   }
@@ -310,7 +314,7 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
 
   server.registerTool('update_issue', {
     title: 'Update an issue',
-    description: 'Changes any of title, description, status, priority, assignee, parent, labels or project. Only the fields you pass change.',
+    description: 'Changes any of title, description, status, priority, assignee, parent, labels, project or milestone. Only the fields you pass change.',
     inputSchema: {
       identifier: z.string(),
       title: z.string().optional(),
@@ -322,7 +326,8 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
       labels: z.array(z.string()).optional().describe('Label names; replaces all the labels ([] removes them)'),
       add_labels: z.array(z.string()).optional().describe('Label names to add, keeping the others'),
       remove_labels: z.array(z.string()).optional().describe('Label names to remove'),
-      project: z.string().nullable().optional().describe('Project name, or null to take it out of its project')
+      project: z.string().nullable().optional().describe('Project name, or null to take it out of its project'),
+      milestone: z.string().nullable().optional().describe('A milestone of the issue\'s project (after any project change), or null. Changing the project without one clears it.')
     },
     annotations: { idempotentHint: true }
   }, args => answer(async () => {
@@ -335,6 +340,11 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
       const removed = new Set(vocab.labels(args.remove_labels ?? []))
       labelIds = [...new Set([...base, ...vocab.labels(args.add_labels ?? [])])].filter(labelId => !removed.has(labelId))
     }
+    const projectId = args.project === undefined ? undefined : vocab.project(args.project)
+    let milestoneId: string | null | undefined
+    if (args.milestone !== undefined) {
+      milestoneId = vocab.milestone(projectId === undefined ? (await getIssue(issues, userId, slug, id)).projectId : projectId, args.milestone)
+    }
     const updated = await updateIssue(issues, userId, slug, id, {
       title: args.title,
       description: args.description,
@@ -343,7 +353,8 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
       assigneeId: args.assignee === undefined ? undefined : vocab.assignee(team, args.assignee),
       parentId: await parentId(slug, team, args.parent),
       labelIds,
-      projectId: args.project === undefined ? undefined : vocab.project(args.project)
+      projectId,
+      milestoneId
     })
     return vocab.describe(updated, (await teamIssues(slug, team)).identifiers)
   }))
@@ -386,16 +397,25 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
 
   server.registerTool('get_project', {
     title: 'Project details',
-    description: `One project: status, lead, target date, progress (issues of your teams), health and its latest ${PROJECT_UPDATES_SHOWN} updates, newest first.`,
+    description: `One project: status, lead, target date, progress (issues of your teams), health, its milestones with their progress, and its latest ${PROJECT_UPDATES_SHOWN} updates, newest first.`,
     inputSchema: { project: z.string().describe('Project name') },
     annotations: { readOnlyHint: true }
   }, ({ project: name }) => answer(async () => {
-    const { vocab, slug } = await load()
+    const { shell, vocab, slug } = await load()
     const id = vocab.project(name)
     if (!id) {
       throw invalid('Name a project')
     }
-    const [project, updates] = await Promise.all([getProject(projects, userId, slug, id), listProjectUpdates(projects, userId, slug, id)])
+    const [project, updates, projectIssues] = await Promise.all([
+      getProject(projects, userId, slug, id),
+      listProjectUpdates(projects, userId, slug, id),
+      listProjectIssues(issues, userId, slug, id)
+    ])
+    const stateType = new Map(shell.teams.flatMap(team => team.states.map(s => [s.id, s.type] as const)))
+    const milestones = shell.milestones.filter(m => m.projectId === id).map((m) => {
+      const progress = issuesProgress(projectIssues.filter(i => i.milestoneId === m.id), stateType)
+      return { name: m.name, targetDate: m.targetDate, progress: `${progress.completed} of ${progress.total} issues completed` }
+    })
     return {
       name: project.name,
       status: PROJECT_STATUSES.find(s => s.value === project.status)?.label ?? project.status,
@@ -404,6 +424,7 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
       progress: `${project.progress.completed} of ${project.progress.total} issues completed`,
       health: healthLabel(project.health),
       description: project.description,
+      milestones,
       updates: updates.slice(0, PROJECT_UPDATES_SHOWN).map(u => ({
         at: new Date(u.createdAt).toISOString(),
         by: u.authorId ? vocab.memberName(u.authorId) : 'a former member',

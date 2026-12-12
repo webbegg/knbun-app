@@ -15,6 +15,7 @@ export interface IssueSummary {
   parent: string | null
   labels: string[]
   project: string | null
+  milestone: string | null
 }
 
 /** The rule the unique name indexes use, so a name matches exactly what it collides with. */
@@ -31,6 +32,7 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
   const stateName = new Map(shell.teams.flatMap(t => t.states.map(s => [s.id, s.name] as const)))
   const labelName = new Map(shell.labels.map(l => [l.id, l.name]))
   const projectName = new Map(shell.projects.map(p => [p.id, p.name]))
+  const milestoneName = new Map(shell.milestones.map(m => [m.id, m.name]))
   const teamMembers = (team: TeamWithStates) => shell.members.filter(m => team.memberIds.includes(m.id))
 
   return {
@@ -114,6 +116,22 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
       return project.id
     },
 
+    /** A milestone of the project by name (any case), or none (null, "none", "no milestone"). */
+    milestone(projectId: string | null, value: string | null): string | null {
+      if (value === null || same(value, 'none') || same(value, 'no milestone')) {
+        return null
+      }
+      if (!projectId) {
+        throw invalid('Put the issue in a project before choosing a milestone')
+      }
+      const milestones = shell.milestones.filter(m => m.projectId === projectId)
+      const milestone = milestones.find(m => same(m.name, value))
+      if (!milestone) {
+        throw invalid(`Unknown milestone "${value.trim()}" in ${projectName.get(projectId) ?? 'its project'}. Milestones: ${milestones.length ? list(milestones.map(m => m.name)) : 'none yet; people add them on the project page'}`)
+      }
+      return milestone.id
+    },
+
     /** `identifiers` maps issue ids to identifiers, to name the parent. */
     describe(issue: Issue, identifiers: ReadonlyMap<string, string>): IssueSummary {
       return {
@@ -125,7 +143,8 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
         parent: issue.parentId ? identifiers.get(issue.parentId) ?? null : null,
         // A label deleted since the issue was read is left out.
         labels: issue.labelIds.flatMap(id => labelName.get(id) ?? []),
-        project: issue.projectId ? projectName.get(issue.projectId) ?? null : null
+        project: issue.projectId ? projectName.get(issue.projectId) ?? null : null,
+        milestone: issue.milestoneId ? milestoneName.get(issue.milestoneId) ?? null : null
       }
     },
 
@@ -134,7 +153,9 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
     /** Undefined once the label is deleted. */
     labelName: (id: string) => labelName.get(id),
     /** Undefined once the project is deleted. */
-    projectName: (id: string) => projectName.get(id)
+    projectName: (id: string) => projectName.get(id),
+    /** Undefined once the milestone is deleted. */
+    milestoneName: (id: string) => milestoneName.get(id)
   }
 }
 

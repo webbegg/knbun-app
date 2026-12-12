@@ -95,6 +95,23 @@ export const updateProjectSchema = z.object({
 }).refine(patch => Object.values(patch).some(value => value !== undefined), 'Nothing to update')
 export type UpdateProjectInput = z.input<typeof updateProjectSchema>
 
+/** The workspace shell loads every project's, so keep them bounded. */
+export const MILESTONES_PER_PROJECT_MAX = 50
+
+const milestoneName = z.string().trim().min(1, 'Enter a milestone name').max(80)
+
+export const createMilestoneSchema = z.object({
+  name: milestoneName,
+  targetDate: targetDate.nullable().optional()
+})
+export type CreateMilestoneInput = z.input<typeof createMilestoneSchema>
+
+export const updateMilestoneSchema = z.object({
+  name: milestoneName.optional(),
+  targetDate: targetDate.nullable().optional()
+}).refine(patch => patch.name !== undefined || patch.targetDate !== undefined, 'Nothing to update')
+export type UpdateMilestoneInput = z.input<typeof updateMilestoneSchema>
+
 /** Anyone creates and edits projects; only owners and admins delete them, as that takes every issue out. */
 export function canDeleteProjects(role: MemberRole): boolean {
   return role !== 'member'

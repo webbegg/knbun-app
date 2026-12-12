@@ -131,6 +131,26 @@ async function assertWorkspaceProject({ workspaces }: IssueDeps, userId: string,
   }
 }
 
+/**
+ * The milestone the issue will have after `patch`: it must be one of the project the issue
+ * ends up in. Moving to another project without naming a milestone clears it.
+ */
+async function resultingMilestone({ workspaces }: IssueDeps, userId: string, slug: string, record: IssueRecord, patch: UpdateIssueInput) {
+  const projectId = patch.projectId === undefined ? record.projectId : patch.projectId
+  if (patch.milestoneId === undefined) {
+    return projectId !== record.projectId && record.milestoneId !== null ? null : undefined
+  }
+  if (patch.milestoneId === null) {
+    return null
+  }
+  const membership = await workspaces.findMembership(slug, userId)
+  const milestones = membership ? await workspaces.listMilestones(membership.workspace.id) : []
+  if (!projectId || !milestones.some(m => m.id === patch.milestoneId && m.projectId === projectId)) {
+    throw invalid(projectId ? 'That milestone is not in the issue\'s project' : 'Put the issue in a project before choosing a milestone')
+  }
+  return patch.milestoneId
+}
+
 const toIssue = (team: TeamWithStates, record: IssueRecord): Issue => ({
   ...record,
   identifier: issueIdentifier(team.key, record.number)
@@ -185,7 +205,11 @@ export async function updateIssue(deps: IssueDeps, userId: string, slug: string,
   await assertValidParent(deps, team, record.id, parsed.parentId)
   await assertWorkspaceProject(deps, userId, slug, parsed.projectId)
   // Activity is worked out from what will really be set.
-  const patch = { ...parsed, labelIds: await workspaceLabels(deps, userId, slug, parsed.labelIds) }
+  const patch = {
+    ...parsed,
+    labelIds: await workspaceLabels(deps, userId, slug, parsed.labelIds),
+    milestoneId: await resultingMilestone(deps, userId, slug, record, parsed)
+  }
 
   const updated = await deps.issues.update(record.id, patch, { actorId: userId, changes: issueChanges(record, patch) })
   if (!updated) {
