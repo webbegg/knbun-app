@@ -57,9 +57,6 @@ export async function createProject(deps: ProjectDeps, actorId: string, slug: st
   await assertLead(deps, workspace.id, data.leadId)
   // Every member's app loads them all, so keep the list bounded.
   const max = deps.maxProjects ?? PROJECTS_PER_WORKSPACE_MAX
-  if (await deps.projects.count(workspace.id) >= max) {
-    throw invalid(`A workspace can have up to ${max} projects. Delete some you no longer need first.`)
-  }
   const project = {
     id: crypto.randomUUID(),
     name: data.name,
@@ -68,7 +65,11 @@ export async function createProject(deps: ProjectDeps, actorId: string, slug: st
     leadId: data.leadId ?? null,
     targetDate: data.targetDate ?? null
   }
-  if (!await deps.projects.create(workspace.id, project)) {
+  const result = await deps.projects.create(workspace.id, project, max)
+  if (result === 'full') {
+    throw invalid(`A workspace can have up to ${max} projects. Delete some you no longer need first.`)
+  }
+  if (result === 'taken') {
     throw taken(project.name)
   }
   deps.events.publish(workspace.id, { issues: false })

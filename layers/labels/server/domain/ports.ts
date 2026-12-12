@@ -5,9 +5,11 @@ export interface LabelRepository {
   /** The workspace's labels by name, with how many live issues have each. */
   list(workspaceId: string): Promise<LabelSummary[]>
   find(workspaceId: string, id: string): Promise<LabelSummary | undefined>
-  count(workspaceId: string): Promise<number>
-  /** False if the workspace already has a label of that name (in any case). */
-  create(workspaceId: string, label: Label): Promise<boolean>
+  /**
+   * Adds the label unless the workspace already has `max` labels (`full`) or one of that
+   * name in any case (`taken`). The cap is checked in the same statement as the insert.
+   */
+  create(workspaceId: string, label: Label, max: number): Promise<'created' | 'taken' | 'full'>
   /** False if the new name is taken. */
   update(id: string, patch: { name?: string, color?: string }): Promise<boolean>
   /** Also takes it off every issue. */

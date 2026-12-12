@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
@@ -80,6 +81,22 @@ describe('issue labels', () => {
     expect(updated.labelIds).toEqual(['api', 'bug'])
     const activity = (await getIssueTimeline(deps, 'ana', 'acme-rocket', 'AR-1')).filter(e => e.kind === 'activity')
     expect(activity.map(e => e.kind === 'activity' && [e.field, e.from, e.to])).toEqual([['label', null, 'api']])
+  })
+
+  it('does not record adding a label that was deleted after the check', async () => {
+    await createIssue(deps, 'ana', 'acme-rocket', 'AR', { title: 'One' })
+    // "ui" passes the use-case check, then is deleted just before the write.
+    const write = deps.issues.update
+    deps.issues.update = async (...args) => {
+      await db.delete(labels).where(eq(labels.id, 'ui'))
+      return write(...args)
+    }
+
+    const updated = await updateIssue(deps, 'ana', 'acme-rocket', 'AR-1', { labelIds: ['bug', 'ui'] })
+
+    expect(updated.labelIds).toEqual(['bug'])
+    const activity = (await getIssueTimeline(deps, 'ana', 'acme-rocket', 'AR-1')).filter(e => e.kind === 'activity')
+    expect(activity.map(e => e.kind === 'activity' && [e.field, e.from, e.to])).toEqual([['label', null, 'bug']])
   })
 
   it('does not attach another workspace\'s label even if the use-case check is bypassed', async () => {

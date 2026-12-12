@@ -144,16 +144,20 @@ export function createIssueRepository(db: Db): IssueRepository {
         if (!row) {
           return false
         }
-        // A project that isn't the workspace's (say, deleted meanwhile) was stored as none:
-        // record that, not what was asked for.
-        const recorded = changes
-          .map(change => change.field === 'project' ? { ...change, to: row.projectId } : change)
-          .filter(change => change.field !== 'project' || change.from !== change.to)
+        let attached: Set<string> | undefined
         if (labelIds) {
           for (const statement of setLabels(tx, id, labelIds)) {
             await statement
           }
+          const links = await tx.select({ labelId: issueLabels.labelId }).from(issueLabels).where(eq(issueLabels.issueId, id))
+          attached = new Set(links.map(link => link.labelId))
         }
+        // Record what was stored, not what was asked for: a project that isn't the workspace's
+        // (say, deleted meanwhile) was stored as none, and a label deleted meanwhile was skipped.
+        const recorded = changes
+          .map(change => change.field === 'project' ? { ...change, to: row.projectId } : change)
+          .filter(change => change.field !== 'project' || change.from !== change.to)
+          .filter(change => change.field !== 'label' || change.to === null || attached?.has(change.to))
         if (recorded.length) {
           await tx.insert(issueActivity).values(recorded.map(change => ({ ...change, id: crypto.randomUUID(), issueId: id, actorId, createdAt: now })))
         }

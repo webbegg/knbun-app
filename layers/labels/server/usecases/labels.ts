@@ -43,10 +43,11 @@ export async function createLabel(deps: LabelDeps, actorId: string, slug: string
   const { workspace } = await requireMember(deps, actorId, slug)
   // Every member's app loads them all, so keep the list bounded.
   const max = deps.maxLabels ?? LABELS_PER_WORKSPACE_MAX
-  if (await deps.labels.count(workspace.id) >= max) {
+  const result = await deps.labels.create(workspace.id, label, max)
+  if (result === 'full') {
     throw invalid(`A workspace can have up to ${max} labels. Delete some you no longer use first.`)
   }
-  if (!await deps.labels.create(workspace.id, label)) {
+  if (result === 'taken') {
     throw taken(label.name)
   }
   deps.events.publish(workspace.id, { issues: false })
