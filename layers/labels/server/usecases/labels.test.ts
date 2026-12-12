@@ -15,10 +15,16 @@ describe('labels', () => {
   let db: Db
   let deps: LabelDeps
   let workspaceId: string
+  let published: Array<{ workspaceId: string, issues: boolean }>
 
   beforeEach(async () => {
     db = await createTestDb()
-    deps = { labels: createLabelRepository(db), workspaces: createWorkspaceRepository(db) }
+    published = []
+    deps = {
+      labels: createLabelRepository(db),
+      workspaces: createWorkspaceRepository(db),
+      events: { publish: (workspaceId, change) => published.push({ workspaceId, ...change }) }
+    }
     await db.insert(users).values([
       { id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' },
       { id: 'mia', email: 'mia@example.com', name: 'Mia', passwordHash: 'x' },
@@ -87,6 +93,21 @@ describe('labels', () => {
 
     expect(await listLabels(deps, 'ana', 'acme')).toEqual([])
     expect(await db.select().from(issueLabels)).toEqual([])
+  })
+
+  it('tells the workspace\'s open apps about every change; deleting changes issues too', async () => {
+    const bug = await createLabel(deps, 'ana', 'acme', { name: 'Bug', color: '#eb5757' })
+    await updateLabel(deps, 'mia', 'acme', bug.id, { color: '#f2994a' })
+    await expect(createLabel(deps, 'ana', 'acme', { name: 'bug', color: '#eb5757' })).rejects.toThrow()
+    await expect(deleteLabel(deps, 'mia', 'acme', bug.id)).rejects.toThrow()
+    await deleteLabel(deps, 'ana', 'acme', bug.id)
+
+    // Failed attempts publish nothing.
+    expect(published).toEqual([
+      { workspaceId, issues: false },
+      { workspaceId, issues: false },
+      { workspaceId, issues: true }
+    ])
   })
 
   it('hides workspaces and their labels from outsiders', async () => {

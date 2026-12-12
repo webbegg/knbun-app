@@ -1,11 +1,14 @@
+import { labelKeys } from '#layers/labels/app/composables/useLabels'
+
 /**
- * Puts the labels page in the command palette. A plugin, so the shell (workspace
- * layer) doesn't need to know about label management.
+ * Puts the labels page in the command palette, and keeps the labels list live. A plugin,
+ * so the shell (workspace layer) doesn't need to know about label management.
  */
 export default defineNuxtPlugin({
   name: 'labels:commands',
   setup() {
     const route = useRoute()
+    registerWorkspaceData('labels', labelKeys.list)
     registerCommands('labels:navigation', () => {
       const slug = route.params.workspace
       const to = `/${slug}/settings/labels`

@@ -155,6 +155,7 @@ The layer folders have no numeric prefixes (`core`, `ui`, `auth`, `workspace`). 
 - **Core owns the transport.** `core/server` has an in-process `EventBus` and `streamTopics()` (h3 `createEventStream`, a 25 s ping, cleanup on close). `GET /api/workspaces/:slug/events` in `issues` resolves the user's team topics (`listEventTopics`: non-members get 404, anonymous users 401) and streams them. One process only; a broker can replace the bus behind the same interface.
 - **No echoes, no leaked ids.** Every `/api/` request carries the tab's id (`x-knbun-client`, added by a core `$fetch` plugin), and the stream is opened with `?client=<id>`. The server drops a tab's own changes from its stream and strips the origin from everyone else's, so tab ids never reach other users.
 - **Client.** A client plugin in `issues` follows the route's workspace (the shell stays unaware of issues) with `useEventStream` from core. On an event it invalidates the team list, the issue and its timeline. After a reconnect it invalidates the whole workspace, since events may have been missed. Refreshes go through a write gate: while this tab has writes in flight they are queued, and any refetch already running when a write starts is cancelled and redone afterwards, so an old response can't wipe an optimistic change.
+- **Workspace-wide data (added with AR-18).** Every member's stream also follows `workspace:<id>`. Creating, editing or deleting a label or project publishes `{ scope: 'workspace', issues }` there through a `WorkspaceEvents` port (`useWorkspaceEvents` in core). `issues` is true for deletes, which take the label or project off its issues. The client refetches the shell and the queries that layers registered with `registerWorkspaceData` (the labels list, the projects), plus the issue lists and timelines when `issues` is true.
 - **Undo.** Status, priority and assignee changes, single or bulk, show a toast such as "3 issues moved to Todo" with Undo, also `⌘/Ctrl Z` while the toast is showing. Undo puts back the values from before the change and only for the issues whose write succeeded. Title and description edits don't toast; editors have their own undo.
 - Known limits: a stream keeps the topics it opened with, so a member removed from a team keeps getting that team's change notices (identifiers only) until they reconnect. Changes made between the first page load and the stream opening aren't replayed. Undo overwrites any change someone else made to the same field in between. Over HTTP/1.1 each tab's stream uses one of about 6 connections per host.
 
@@ -230,7 +231,7 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
   - `create_issue` and `update_issue` take `labels`, `add_labels` and `remove_labels` by name.
   - `list_issues` and `next_task` take a `label`.
 - **Known limits:**
-  - Label changes reach other people's apps only on their next refetch, because no event is published.
+  - ~~Label changes reach other people's apps only on their next refetch.~~ They are live since AR-18 (see slice 6).
   - Labels can't be created inline from the picker yet.
   - A label deleted between the check and the write can leave an "added a deleted label" activity row.
 
@@ -257,7 +258,7 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
   - `create_issue` and `update_issue` take a `project` by name, or null for none.
   - `list_issues` and `next_task` take a `project`.
 - **Known limits:**
-  - Project changes reach other people's apps only on their next refetch, because no event is published.
+  - ~~Project changes reach other people's apps only on their next refetch.~~ They are live since AR-18 (see slice 6).
   - The 500-project cap is checked before the insert, not atomically.
   - There are no project milestones, members or updates yet.
 

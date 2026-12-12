@@ -2,7 +2,7 @@ import type { MaybeRefOrGetter } from 'vue'
 import type { CreateIssueInput, UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { CommentInput } from '#layers/issues/shared/detail'
 import type { Issue, IssueComment, TimelineEntry } from '#layers/issues/shared/types'
-import { parseIssueEvent } from '#layers/issues/shared/events'
+import { parseLiveChange } from '#layers/issues/shared/events'
 import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
 
 export const issueKeys = {
@@ -41,6 +41,8 @@ function beginWrite(queryCache: ReturnType<typeof useQueryCache>, key: readonly 
 /**
  * Live updates for one workspace: other people's (and other tabs') changes refresh
  * the affected queries. Refreshes wait for this tab's own writes to settle.
+ * Workspace-wide data (labels, projects) is refreshed through the queries other layers
+ * registered with registerWorkspaceData.
  */
 export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) {
   const queryCache = useQueryCache()
@@ -52,9 +54,19 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
     return current ? `${api(current)}/events?client=${encodeURIComponent(tabClientId)}` : null
   }, {
     onMessage(raw) {
-      const event = parseIssueEvent(raw)
+      const event = parseLiveChange(raw)
       const current = toValue(slug)
       if (!event || !current) {
+        return
+      }
+      if (event.scope === 'workspace') {
+        refresh(workspaceKeys.shell(current))
+        workspaceDataKeys(current).forEach(refresh)
+        // A label or project was deleted: it left its issues, and their activity names it.
+        if (event.issues) {
+          refresh(issueKeys.workspace(current))
+          refresh(['issue-timeline', current])
+        }
         return
       }
       if (event.scope === 'issue') {
@@ -71,6 +83,7 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
       const current = toValue(slug)
       if (current) {
         refresh(workspaceKeys.shell(current))
+        workspaceDataKeys(current).forEach(refresh)
         refresh(issueKeys.workspace(current))
         refresh(['issue-timeline', current])
       }

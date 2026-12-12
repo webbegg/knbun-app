@@ -15,10 +15,16 @@ describe('projects', () => {
   let db: Db
   let deps: ProjectDeps
   let workspaceId: string
+  let published: Array<{ workspaceId: string, issues: boolean }>
 
   beforeEach(async () => {
     db = await createTestDb()
-    deps = { projects: createProjectRepository(db), workspaces: createWorkspaceRepository(db) }
+    published = []
+    deps = {
+      projects: createProjectRepository(db),
+      workspaces: createWorkspaceRepository(db),
+      events: { publish: (workspaceId, change) => published.push({ workspaceId, ...change }) }
+    }
     await db.insert(users).values([
       { id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' },
       { id: 'mia', email: 'mia@example.com', name: 'Mia', passwordHash: 'x' },
@@ -96,6 +102,21 @@ describe('projects', () => {
     expect((await getProject(deps, 'mia', 'acme', launch.id)).progress).toEqual({ completed: 0, total: 0 })
     await db.insert(teamMembers).values({ teamId: team!.id, userId: 'mia' })
     expect((await listProjects(deps, 'mia', 'acme'))[0]!.progress).toEqual({ completed: 2, total: 3 })
+  })
+
+  it('tells the workspace\'s open apps about every change; deleting changes issues too', async () => {
+    const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch' })
+    await updateProject(deps, 'mia', 'acme', launch.id, { status: 'started' })
+    await expect(createProject(deps, 'ana', 'acme', { name: 'launch' })).rejects.toThrow()
+    await expect(deleteProject(deps, 'mia', 'acme', launch.id)).rejects.toThrow()
+    await deleteProject(deps, 'ana', 'acme', launch.id)
+
+    // Failed attempts publish nothing.
+    expect(published).toEqual([
+      { workspaceId, issues: false },
+      { workspaceId, issues: false },
+      { workspaceId, issues: true }
+    ])
   })
 
   it('lets only owners and admins delete a project; its issues stay, out of it', async () => {
