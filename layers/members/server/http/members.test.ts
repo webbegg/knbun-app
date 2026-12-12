@@ -8,7 +8,9 @@ import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
+import { eq } from 'drizzle-orm'
 import { INVITE_TTL_MS } from '../../shared/invites'
+import { workspaceInvites } from '../db/schema'
 
 // Parity with the old Nitro routes (layers/members/server/api/...): same paths, statuses,
 // bodies and headers.
@@ -113,7 +115,9 @@ describe('workspace invites', () => {
   it('POST answers a bad body with 400, a member with 403, an existing member with 409', async () => {
     const bad = await callApi(app, 'POST', invites, { as: ana, body: { email: 'nope', role: 'owner' } })
     expect(bad.status).toBe(400)
-    expect((await bad.json()).data.issues).toEqual(expect.arrayContaining([
+    const badBody = await bad.json()
+    expect(badBody).toMatchObject({ statusMessage: 'Invalid request', data: { code: 'invalid' } })
+    expect(badBody.data.issues).toEqual(expect.arrayContaining([
       { path: ['email'], message: 'Enter a valid email address' },
       expect.objectContaining({ path: ['role'] })
     ]))
@@ -190,6 +194,28 @@ describe('invite links', () => {
     const revoked = await callApi(app, 'POST', `/api/invites/${revokedToken}/accept`, { as: eve })
     expect(revoked.status).toBe(409)
     expect(await revoked.json()).toMatchObject({ statusMessage: 'This invite was revoked. Ask for a new one.', data: { code: 'conflict' } })
+  })
+
+  it('POST accept refuses an unverified account (403), an expired link (409) and a link someone else used (409)', async () => {
+    const { token } = await invite()
+    await db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, bob.id))
+    const unverified = await callApi(app, 'POST', `/api/invites/${token}/accept`, { as: bob })
+    expect(unverified.status).toBe(403)
+    expect(await unverified.json()).toMatchObject({ statusMessage: 'Verify your email address first: we sent a link to bob@example.com.', data: { code: 'forbidden' } })
+
+    const expiring = (await invite('eve@example.com')).token
+    await db.update(workspaceInvites).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(workspaceInvites.email, 'eve@example.com'))
+    const expired = await callApi(app, 'POST', `/api/invites/${expiring}/accept`, { as: eve })
+    expect(expired.status).toBe(409)
+    expect(await expired.json()).toMatchObject({ statusMessage: 'This invite has expired. Ask for a new one.', data: { code: 'conflict' } })
+
+    // Eve's own invite, used by Eve, then removed from the workspace: following it again is refused.
+    const used = (await invite('eve@example.com')).token
+    expect((await callApi(app, 'POST', `/api/invites/${used}/accept`, { as: eve })).status).toBe(200)
+    await callApi(app, 'DELETE', `${members}/eve`, { as: ana })
+    const again = await callApi(app, 'POST', `/api/invites/${used}/accept`, { as: eve })
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({ statusMessage: 'This invite has already been used', data: { code: 'conflict' } })
   })
 
   it('needs a session on every remaining endpoint (401)', async () => {

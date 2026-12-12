@@ -75,8 +75,10 @@ describe('invites', () => {
     })
 
     it('rejects an invalid email or an owner role', async () => {
-      await expect(createInvite(deps, 'ana', 'acme', { email: 'not an email' })).rejects.toThrow()
-      await expect(createInvite(deps, 'ana', 'acme', { email: 'bob@example.com', role: 'owner' as never })).rejects.toThrow()
+      await expect(createInvite(deps, 'ana', 'acme', { email: 'not an email' })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(createInvite(deps, 'ana', 'acme', { email: 'bob@example.com', role: 'owner' as never })).rejects.toMatchObject({ code: 'invalid' })
+      // Bad input is refused before access: even an outsider gets invalid, not not_found.
+      await expect(createInvite(deps, 'eve', 'acme', { email: 'not an email' })).rejects.toMatchObject({ code: 'invalid' })
     })
   })
 

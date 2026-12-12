@@ -84,7 +84,8 @@ describe('members', () => {
       await expect(changeMemberRole(deps, 'mia', 'acme', 'max', { role: 'member' })).rejects.toMatchObject({ code: 'forbidden' })
       await expect(changeMemberRole(deps, 'ana', 'acme', 'bot', { role: 'admin' })).rejects.toMatchObject({ code: 'forbidden' })
       await expect(changeMemberRole(deps, 'ana', 'acme', 'eve', { role: 'admin' })).rejects.toMatchObject({ code: 'not_found' })
-      await expect(changeMemberRole(deps, 'ana', 'acme', 'mia', { role: 'boss' as 'admin' })).rejects.toThrow()
+      await expect(changeMemberRole(deps, 'ana', 'acme', 'mia', { role: 'boss' as 'admin' })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(changeMemberRole(deps, 'eve', 'acme', 'mia', { role: 'boss' as 'admin' })).rejects.toMatchObject({ code: 'invalid' })
       await expect(changeMemberRole(deps, 'eve', 'acme', 'mia', { role: 'admin' })).rejects.toMatchObject({ code: 'not_found' })
     })
 
