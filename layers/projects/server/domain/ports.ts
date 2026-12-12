@@ -1,3 +1,5 @@
+import { Context } from 'effect'
+import type { Effectful } from '#layers/core/server/db/port'
 import type { ProjectStatus } from '#layers/workspace/shared/domain'
 import type { Milestone } from '#layers/workspace/shared/types'
 import type { ProjectHealth, ProjectSummary, ProjectUpdate } from '../../shared/projects'
@@ -58,3 +60,8 @@ export interface ProjectUpdateRepository {
   /** Only the author's own update goes; false if there is none. */
   delete(id: string, authorId: string): Promise<boolean>
 }
+
+// The same ports for Effect use-cases. A database failure is a defect.
+export class Projects extends Context.Service<Projects, Effectful<ProjectRepository>>()('knbun/projects/Projects') {}
+export class ProjectMilestones extends Context.Service<ProjectMilestones, Effectful<ProjectMilestoneRepository>>()('knbun/projects/ProjectMilestones') {}
+export class ProjectUpdates extends Context.Service<ProjectUpdates, Effectful<ProjectUpdateRepository>>()('knbun/projects/ProjectUpdates') {}

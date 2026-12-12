@@ -8,8 +8,8 @@ import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { createProjectMilestoneRepository } from '../infrastructure/project-milestone-repository'
 import { createProjectRepository } from '../infrastructure/project-repository'
 import { createProjectUpdateRepository } from '../infrastructure/project-update-repository'
-import { addProjectMember, createProject, getProject, listProjects, removeProjectMember } from './projects'
-import type { ProjectDeps } from './projects'
+import { addProjectMember, createProject, getProject, listProjects, removeProjectMember } from './facades'
+import type { ProjectDeps } from './facades'
 
 describe('project members', () => {
   let db: Db

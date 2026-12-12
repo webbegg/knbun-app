@@ -8,8 +8,8 @@ import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { createProjectRepository } from '../infrastructure/project-repository'
 import { createProjectUpdateRepository } from '../infrastructure/project-update-repository'
 import { createProjectMilestoneRepository } from '../infrastructure/project-milestone-repository'
-import { createProject, deleteProject, deleteProjectUpdate, editProjectUpdate, getProject, listProjects, listProjectUpdates, postProjectUpdate } from './projects'
-import type { ProjectDeps } from './projects'
+import { createProject, deleteProject, deleteProjectUpdate, editProjectUpdate, getProject, listProjects, listProjectUpdates, postProjectUpdate } from './facades'
+import type { ProjectDeps } from './facades'
 
 describe('project updates', () => {
   let db: Db
@@ -65,9 +65,9 @@ describe('project updates', () => {
   })
 
   it('rejects an empty or overlong update, or an unknown health', async () => {
-    await expect(postProjectUpdate(deps, 'ana', 'acme', projectId, { health: 'on_track', body: '   ' })).rejects.toThrow()
-    await expect(postProjectUpdate(deps, 'ana', 'acme', projectId, { health: 'on_track', body: 'x'.repeat(10_001) })).rejects.toThrow()
-    await expect(postProjectUpdate(deps, 'ana', 'acme', projectId, { health: 'fine' as never, body: 'Hi' })).rejects.toThrow()
+    await expect(postProjectUpdate(deps, 'ana', 'acme', projectId, { health: 'on_track', body: '   ' })).rejects.toMatchObject({ code: 'invalid' })
+    await expect(postProjectUpdate(deps, 'ana', 'acme', projectId, { health: 'on_track', body: 'x'.repeat(10_001) })).rejects.toMatchObject({ code: 'invalid' })
+    await expect(postProjectUpdate(deps, 'ana', 'acme', projectId, { health: 'fine' as never, body: 'Hi' })).rejects.toMatchObject({ code: 'invalid' })
     expect(await db.select().from(projectUpdates)).toEqual([])
   })
 

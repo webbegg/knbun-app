@@ -10,8 +10,8 @@ import { issues } from '#layers/issues/server/db/schema'
 import { createProjectRepository } from '../infrastructure/project-repository'
 import { createProjectUpdateRepository } from '../infrastructure/project-update-repository'
 import { createProjectMilestoneRepository } from '../infrastructure/project-milestone-repository'
-import { createProject, deleteProject, getProject, listProjects, updateProject } from './projects'
-import type { ProjectDeps } from './projects'
+import { createProject, deleteProject, getProject, listProjects, updateProject } from './facades'
+import type { ProjectDeps } from './facades'
 
 describe('projects', () => {
   let db: Db
@@ -95,8 +95,8 @@ describe('projects', () => {
 
   it('takes only a workspace member as lead, and only real dates', async () => {
     await expect(createProject(deps, 'ana', 'acme', { name: 'X', leadId: 'eve' })).rejects.toMatchObject({ code: 'invalid' })
-    await expect(createProject(deps, 'ana', 'acme', { name: 'X', targetDate: '2027-02-30' })).rejects.toThrow()
-    await expect(createProject(deps, 'ana', 'acme', { name: 'X', status: 'nope' as never })).rejects.toThrow()
+    await expect(createProject(deps, 'ana', 'acme', { name: 'X', targetDate: '2027-02-30' })).rejects.toMatchObject({ code: 'invalid' })
+    await expect(createProject(deps, 'ana', 'acme', { name: 'X', status: 'nope' as never })).rejects.toMatchObject({ code: 'invalid' })
   })
 
   it('lets any member edit a project, and clear its lead and date', async () => {
@@ -131,8 +131,8 @@ describe('projects', () => {
   it('tells the workspace\'s open apps about every change; deleting changes issues too', async () => {
     const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch' })
     await updateProject(deps, 'mia', 'acme', launch.id, { status: 'started' })
-    await expect(createProject(deps, 'ana', 'acme', { name: 'launch' })).rejects.toThrow()
-    await expect(deleteProject(deps, 'mia', 'acme', launch.id)).rejects.toThrow()
+    await expect(createProject(deps, 'ana', 'acme', { name: 'launch' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(deleteProject(deps, 'mia', 'acme', launch.id)).rejects.toMatchObject({ code: 'forbidden' })
     await deleteProject(deps, 'ana', 'acme', launch.id)
 
     // Failed attempts publish nothing.
