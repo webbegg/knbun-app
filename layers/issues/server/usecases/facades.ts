@@ -34,7 +34,7 @@ const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
  * listing each problem as `path: message` (`input: …` for the whole), as MCP showed before.
  */
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(withoutUndefined(input)).pipe(Effect.mapError(error => new Invalid({
+  Schema.decodeUnknownEffect(schema)(withoutUndefined(input), { errors: 'all' }).pipe(Effect.mapError(error => new Invalid({
     message: formatIssues(error.issue).issues.map(({ path, message }) => `${(path ?? []).map(String).join('.') || 'input'}: ${message}`).join('; ')
   })))
 

@@ -282,6 +282,9 @@ describe('knbun MCP server', () => {
   it('answers invalid input with each problem as path: message', async () => {
     const blank = await call('create_issue', { title: '   ' })
     expect(blank).toMatchObject({ isError: true, text: 'title: Enter a title' })
+    // Every problem, as zod listed them.
+    const two = await call('create_issue', { title: ' ', description: 'x'.repeat(10_001) })
+    expect(two.text).toMatch(/^title: Enter a title; description: /)
     await call('create_issue', { title: 'Real' })
     const nothing = await call('update_issue', { identifier: 'AR-1' })
     expect(nothing).toMatchObject({ isError: true, text: 'input: Nothing to update' })
