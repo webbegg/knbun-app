@@ -2,8 +2,7 @@ import { Context, Effect, Layer } from 'effect'
 import type { H3Event } from 'h3'
 import { HttpMethod, HttpRouter, HttpServer, HttpServerRequest } from 'effect/http'
 import { UnsupportedMediaType } from '#layers/core/shared/errors'
-import { JsonBody } from '#layers/core/shared/http'
-import { CurrentEvent } from './bridge'
+import { CurrentEvent, JsonBody } from '#layers/core/shared/http'
 import { answerUnhandled, domainErrorResponse } from './errors'
 
 /** See `answerUnhandled`: the last word on every request, for all routes. */

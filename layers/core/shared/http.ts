@@ -1,5 +1,13 @@
+import { Context } from 'effect'
 import { HttpApi, HttpApiMiddleware } from 'effect/http-api'
 import type { HttpApiGroup } from 'effect/http-api'
+import type { H3Event } from 'h3'
+
+/**
+ * The Nitro request being served, for what still needs h3 (the session cookie, the client
+ * address). Server-only at runtime; defined here so shared middleware can require it.
+ */
+export class CurrentEvent extends Context.Service<CurrentEvent, H3Event>()('knbun/core/CurrentEvent') {}
 
 /**
  * Every endpoint with a body accepts only `application/json` (else 415). This blocks

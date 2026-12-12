@@ -13,7 +13,7 @@ Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-fur
 |---|---|---|
 | `core` | DB connection and migrations, domain error → HTTP mapping, Pinia Colada, event bus and server-sent event streams | — |
 | `ui` | Design tokens, theme, `focus` layout, command palette and shortcut registry | core |
-| `auth` | Accounts, password login, sessions (`nuxt-auth-utils`), API tokens | core |
+| `auth` | Accounts, password login, sealed-cookie sessions, API tokens | core |
 | `workspace` | Workspaces, members, teams, workflow states, the app shell | core, ui, auth |
 | `issues` | Issues (`ENG-42` numbering), property pickers, the team list and board with filters and display options, the issue page with sub-issues, comments and activity | core, ui, auth, workspace |
 | `agents` | Agent members, their tokens, and the MCP server at `/mcp` | core, ui, auth, workspace, issues |
@@ -93,7 +93,7 @@ pnpm typecheck
 
 ### Sessions
 
-`nuxt-auth-utils` seals sessions with `NUXT_SESSION_PASSWORD`, which must be at least 32 characters. Dev writes one into `.env`; set it explicitly in production.
+Sessions are sealed cookies (`knbun-session`, see `layers/auth/server/session`), sealed with `NUXT_SESSION_PASSWORD`, which must be at least 32 characters. It is required everywhere, dev included: the server refuses to start without it. For dev, put one in `.env`, e.g. `NUXT_SESSION_PASSWORD=$(openssl rand -base64 32)`.
 
 ### Email
 

@@ -1,10 +1,6 @@
-import { Context } from 'effect'
 import { getRequestURL, getRequestWebStream } from 'h3'
 import type { H3Event } from 'h3'
 import type { ApiHandler } from './handler'
-
-/** The Nitro request being served, for the services that still need h3 (session cookie, client IP). */
-export class CurrentEvent extends Context.Service<CurrentEvent, H3Event>()('knbun/core/CurrentEvent') {}
 
 /**
  * Turns a Nitro request into the web `Request` the Effect handler takes, and its `Response`

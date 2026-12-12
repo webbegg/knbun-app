@@ -1,6 +1,7 @@
 import { loginSchema } from '#layers/auth/shared/schemas'
 import { logIn } from '#layers/auth/server/usecases/auth'
 import { DomainError } from '#layers/core/shared/errors'
+import { writeSession } from '#layers/auth/server/session/session'
 
 export default defineApiHandler(async (event) => {
   const input = await readValidated(event, loginSchema)
@@ -14,8 +15,8 @@ export default defineApiHandler(async (event) => {
   try {
     const user = await logIn(useAuthDeps(), input)
     release()
-    // Replace, don't merge, any previous session.
-    await replaceUserSession(event, { user })
+    // Replaces, doesn't merge, any previous session.
+    await writeSession(event, useSessionSettings(), { user })
     return user
   } catch (error) {
     if (!(error instanceof DomainError && error.code === 'unauthorized')) {
