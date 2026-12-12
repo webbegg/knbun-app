@@ -56,7 +56,10 @@ export const labels = sqliteTable('labels', {
   createdAt: createdAt()
 }, t => [
   // Names are unique per workspace whatever their case: "Bug" and "bug" would be confusing.
-  uniqueIndex('labels_workspace_name_key_idx').on(t.workspaceId, t.nameKey)
+  uniqueIndex('labels_workspace_name_key_idx').on(t.workspaceId, t.nameKey),
+  // Weaker (ASCII-only) but needs no backfill: it still guards rows without a key yet,
+  // and an older release running on this schema.
+  uniqueIndex('labels_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)
 ])
 
 /** Workspace-wide projects; an issue of any team can be in one (issues.project_id). */
@@ -74,7 +77,9 @@ export const projects = sqliteTable('projects', {
   createdAt: createdAt(),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull().default(sql`(unixepoch() * 1000)`)
 }, t => [
-  uniqueIndex('projects_workspace_name_key_idx').on(t.workspaceId, t.nameKey)
+  uniqueIndex('projects_workspace_name_key_idx').on(t.workspaceId, t.nameKey),
+  // See labels: kept as a backstop.
+  uniqueIndex('projects_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)
 ])
 
 export const workflowStates = sqliteTable('workflow_states', {

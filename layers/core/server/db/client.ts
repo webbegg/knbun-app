@@ -17,5 +17,8 @@ export function createDb(url: string, authToken?: string): Db {
 export async function migrateDb(db: Db, migrationsFolder: string): Promise<void> {
   await migrate(db, { migrationsFolder })
   // Data SQL can't compute; each step is a no-op once done.
-  await backfillNameKeys(db)
+  const collisions = await backfillNameKeys(db)
+  if (collisions.length > 0) {
+    console.warn(`[knbun] These names count as the same now that case is ignored in every language. Rename all but one in each group; the next start finishes the upgrade:\n${collisions.join('\n')}`)
+  }
 }

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "53de7a0a-1810-4d47-aac8-1a95895d0851",
+  "id": "e7503540-b54a-4619-997a-af4a623bfab9",
   "prevId": "6c073992-ba69-414c-b5e1-74fbb9395271",
   "tables": {
     "api_tokens": {
@@ -962,6 +962,14 @@
             "name_key"
           ],
           "isUnique": true
+        },
+        "labels_workspace_name_idx": {
+          "name": "labels_workspace_name_idx",
+          "columns": [
+            "workspace_id",
+            "lower(\"name\")"
+          ],
+          "isUnique": true
         }
       },
       "foreignKeys": {
@@ -1066,6 +1074,14 @@
           "columns": [
             "workspace_id",
             "name_key"
+          ],
+          "isUnique": true
+        },
+        "projects_workspace_name_idx": {
+          "name": "projects_workspace_name_idx",
+          "columns": [
+            "workspace_id",
+            "lower(\"name\")"
           ],
           "isUnique": true
         }
@@ -1450,6 +1466,21 @@
     "columns": {}
   },
   "internal": {
-    "indexes": {}
+    "indexes": {
+      "labels_workspace_name_idx": {
+        "columns": {
+          "lower(\"name\")": {
+            "isExpression": true
+          }
+        }
+      },
+      "projects_workspace_name_idx": {
+        "columns": {
+          "lower(\"name\")": {
+            "isExpression": true
+          }
+        }
+      }
+    }
   }
 }
