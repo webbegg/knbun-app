@@ -34,11 +34,13 @@ export function createVocabulary(shell: WorkspaceShell, selfId: string) {
   const teamMembers = (team: TeamWithStates) => shell.members.filter(m => team.memberIds.includes(m.id))
 
   return {
+    /** By key; without one, the only team that isn't archived (an archived one must be named). */
     team(key: string | undefined): TeamWithStates {
       const keys = shell.teams.map(t => t.key)
       if (key === undefined) {
-        if (shell.teams.length === 1) {
-          return shell.teams[0]!
+        const active = shell.teams.filter(t => !t.archived)
+        if (active.length === 1) {
+          return active[0]!
         }
         throw invalid(`Say which team: ${list(keys)}`)
       }

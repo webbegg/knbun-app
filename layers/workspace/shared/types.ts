@@ -21,6 +21,8 @@ export interface Team {
 }
 
 export interface TeamWithStates extends Team {
+  /** Archived teams are hidden from the sidebar and their issues are read-only. */
+  archived: boolean
   states: WorkflowState[]
   memberIds: string[]
 }

@@ -43,5 +43,12 @@ export function useTeams(slug: MaybeRefOrGetter<string>) {
     onSettled: refresh
   })
 
-  return { query, create, rename, addMember, removeMember }
+  /** Archives (true) or unarchives (false) a team. */
+  const setArchived = useMutation({
+    mutation: ({ key, archived }: { key: string, archived: boolean }) =>
+      $fetch<TeamSummary>(`${api(toValue(slug))}/${encodeURIComponent(key)}/archive`, { method: archived ? 'POST' : 'DELETE' }),
+    onSettled: refresh
+  })
+
+  return { query, create, rename, addMember, removeMember, setArchived }
 }

@@ -6,6 +6,8 @@ export interface TeamSummary {
   id: string
   name: string
   key: string
+  /** Hidden from the sidebar, its issues read-only, until unarchived. */
+  archived: boolean
   memberIds: string[]
 }
 
@@ -24,7 +26,7 @@ export type RenameTeamInput = z.input<typeof renameTeamSchema>
 
 interface Actor { id: string, role: MemberRole }
 
-/** Owners and admins create and rename teams. */
+/** Owners and admins create, rename, archive and unarchive teams. */
 export function canManageTeams(role: MemberRole): boolean {
   return role !== 'member'
 }

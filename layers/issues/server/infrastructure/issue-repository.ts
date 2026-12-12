@@ -184,8 +184,13 @@ export function createIssueRepository(db: Db): IssueRepository {
 
     async purgeDeletedBefore(cutoff) {
       // Comments, activity and labels go with it (ON DELETE CASCADE); sub-issues lose the parent.
+      // An archived team's trash can't be restored, so it waits until the team is unarchived.
       const rows = await db.delete(issues)
-        .where(and(isNotNull(issues.deletedAt), lt(issues.deletedAt, new Date(cutoff))))
+        .where(and(
+          isNotNull(issues.deletedAt),
+          lt(issues.deletedAt, new Date(cutoff)),
+          sql`${issues.teamId} NOT IN (SELECT id FROM teams WHERE archived_at IS NOT NULL)`
+        ))
         .returning({ id: issues.id })
       return rows.length
     },

@@ -9,7 +9,7 @@ import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import { createTeamRepository } from '../infrastructure/team-repository'
-import { addTeamMember, createTeam, listTeams, removeTeamMember, renameTeam } from './teams'
+import { addTeamMember, archiveTeam, createTeam, listTeams, removeTeamMember, renameTeam, unarchiveTeam } from './teams'
 import type { TeamDeps } from './teams'
 
 describe('teams', () => {
@@ -17,6 +17,7 @@ describe('teams', () => {
   let deps: TeamDeps
   let workspaceId: string
   let revoked: string[]
+  let published: string[]
   const clock = Date.UTC(2026, 11, 11)
 
   const teamId = async (key: string) => {
@@ -38,7 +39,14 @@ describe('teams', () => {
   beforeEach(async () => {
     db = await createTestDb()
     revoked = []
-    deps = { teams: createTeamRepository(db), workspaces: createWorkspaceRepository(db), events: { revoke: topic => revoked.push(topic) }, now: () => clock }
+    published = []
+    deps = {
+      teams: createTeamRepository(db),
+      workspaces: createWorkspaceRepository(db),
+      events: { revoke: topic => revoked.push(topic) },
+      workspaceEvents: { publish: id => published.push(id) },
+      now: () => clock
+    }
     await db.insert(users).values([
       { id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' },
       { id: 'max', email: 'max@example.com', name: 'Max', passwordHash: 'x' },
@@ -62,9 +70,9 @@ describe('teams', () => {
 
       const list = await listTeams(deps, 'mia', 'acme')
 
-      expect(list.map(t => [t.key, t.name, t.memberIds])).toEqual([
-        ['ACM', 'Acme', ['ana', 'max', 'mia']],
-        ['DES', 'Design', ['max']]
+      expect(list.map(t => [t.key, t.name, t.archived, t.memberIds])).toEqual([
+        ['ACM', 'Acme', false, ['ana', 'max', 'mia']],
+        ['DES', 'Design', false, ['max']]
       ])
     })
 
@@ -107,6 +115,67 @@ describe('teams', () => {
       await expect(renameTeam(deps, 'mia', 'acme', 'ACM', { name: 'Mine' })).rejects.toMatchObject({ code: 'forbidden' })
       await expect(renameTeam(deps, 'ana', 'acme', 'EVI', { name: 'Taken' })).rejects.toMatchObject({ code: 'not_found' })
       await expect(renameTeam(deps, 'eve', 'acme', 'ACM', { name: 'Taken' })).rejects.toMatchObject({ code: 'not_found' })
+    })
+  })
+
+  describe('archiveTeam', () => {
+    beforeEach(async () => {
+      await createTeam(deps, 'ana', 'acme', { name: 'Design', key: 'DES' })
+      published = []
+    })
+
+    it('archives a team and tells the workspace, and unarchiving brings it back', async () => {
+      expect(await archiveTeam(deps, 'max', 'acme', 'des')).toMatchObject({ key: 'DES', archived: true })
+      expect((await db.select().from(teams).where(eq(teams.key, 'DES')))[0]!.archivedAt).toEqual(new Date(clock))
+      expect((await listTeams(deps, 'mia', 'acme')).map(t => [t.key, t.archived])).toEqual([['ACM', false], ['DES', true]])
+
+      expect(await unarchiveTeam(deps, 'max', 'acme', 'DES')).toMatchObject({ key: 'DES', archived: false })
+      expect(published).toEqual([workspaceId, workspaceId])
+    })
+
+    it('does nothing twice', async () => {
+      await archiveTeam(deps, 'ana', 'acme', 'DES')
+      await archiveTeam(deps, 'ana', 'acme', 'DES')
+      await unarchiveTeam(deps, 'ana', 'acme', 'DES')
+      await unarchiveTeam(deps, 'ana', 'acme', 'DES')
+
+      expect(published).toEqual([workspaceId, workspaceId])
+    })
+
+    it('keeps at least one team that is not archived', async () => {
+      await archiveTeam(deps, 'ana', 'acme', 'DES')
+
+      await expect(archiveTeam(deps, 'ana', 'acme', 'ACM'))
+        .rejects.toMatchObject({ code: 'conflict', message: 'A workspace needs at least one team that isn\'t archived' })
+      expect((await listTeams(deps, 'ana', 'acme')).map(t => t.archived)).toEqual([false, true])
+    })
+
+    it('keeps one team even when the last two are archived at once', async () => {
+      const results = await Promise.allSettled([archiveTeam(deps, 'ana', 'acme', 'ACM'), archiveTeam(deps, 'max', 'acme', 'DES')])
+
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+      expect((await listTeams(deps, 'ana', 'acme')).filter(t => !t.archived)).toHaveLength(1)
+    })
+
+    it('is for owners and admins of this workspace only', async () => {
+      await expect(archiveTeam(deps, 'mia', 'acme', 'DES')).rejects.toMatchObject({ code: 'forbidden', message: 'Only owners and admins can archive teams' })
+      // Unchanged wording for the older actions.
+      await expect(renameTeam(deps, 'mia', 'acme', 'DES', { name: 'X' })).rejects.toMatchObject({ message: 'Only owners and admins can create and rename teams' })
+      await expect(archiveTeam(deps, 'eve', 'acme', 'DES')).rejects.toMatchObject({ code: 'not_found' })
+      await expect(archiveTeam(deps, 'ana', 'acme', 'EVI')).rejects.toMatchObject({ code: 'not_found' })
+      await archiveTeam(deps, 'ana', 'acme', 'DES')
+      await expect(unarchiveTeam(deps, 'mia', 'acme', 'DES')).rejects.toMatchObject({ code: 'forbidden' })
+      expect(published).toEqual([workspaceId])
+    })
+
+    it('freezes the team: no renaming and nobody joins or leaves until it is unarchived', async () => {
+      await archiveTeam(deps, 'ana', 'acme', 'DES')
+      const frozen = { code: 'conflict', message: 'DES is archived. Unarchive it first.' }
+
+      await expect(renameTeam(deps, 'ana', 'acme', 'DES', { name: 'Other' })).rejects.toMatchObject(frozen)
+      await expect(addTeamMember(deps, 'mia', 'acme', 'DES', 'mia')).rejects.toMatchObject(frozen)
+      await expect(removeTeamMember(deps, 'ana', 'acme', 'DES', 'ana')).rejects.toMatchObject(frozen)
+      expect(await membersOf('DES')).toEqual(['ana'])
     })
   })
 

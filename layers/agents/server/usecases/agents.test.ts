@@ -43,6 +43,14 @@ describe('agents', () => {
     expect(await workspaces.listTeamsWithStates(workspaceId, agent.id)).toHaveLength(1)
   })
 
+  it('does not put a new agent in archived teams', async () => {
+    await db.insert(teams).values({ id: 'old', workspaceId, name: 'Old', key: 'OLD', archivedAt: new Date() })
+
+    const { agent } = await createAgent(deps, 'ana', 'acme', { name: 'Claude' })
+
+    expect((await workspaces.listTeamsWithStates(workspaceId, agent.id)).map(t => t.key)).toEqual(['ACM'])
+  })
+
   it('lists only agents, with their active tokens', async () => {
     const { agent } = await createAgent(deps, 'ana', 'acme', { name: 'Claude' })
     await createAgentToken(deps, 'ana', 'acme', agent.id, { name: 'CI' })

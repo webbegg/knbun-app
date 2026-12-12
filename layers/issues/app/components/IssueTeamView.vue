@@ -10,7 +10,7 @@ import type { IssueGroup } from '../utils/view'
 const props = defineProps<{ team: TeamWithStates }>()
 
 const context = provideIssueContext(computed(() => props.team))
-const { slug, members, labels, projects } = context
+const { slug, members, labels, projects, readOnly } = context
 const { data: issues, error, isPending } = useTeamIssuesQuery(slug, () => props.team.key)
 const view = useViewOptions(slug, () => props.team.key)
 
@@ -174,6 +174,7 @@ defineShortcuts(computed(() => overlayOpen.value
             v-model:open="displayOpen"
           />
           <UTooltip
+            v-if="!readOnly"
             text="Create new issue"
             :kbds="['c']"
           >
@@ -187,6 +188,15 @@ defineShortcuts(computed(() => overlayOpen.value
           </UTooltip>
         </template>
       </UDashboardNavbar>
+      <div
+        v-if="readOnly"
+        class="border-b border-default px-4 py-3"
+      >
+        <IssueArchivedNotice
+          :slug="slug"
+          :team="team"
+        />
+      </div>
       <UDashboardToolbar
         v-if="hasFilters"
         :ui="{ root: 'min-h-11' }"
@@ -226,6 +236,7 @@ defineShortcuts(computed(() => overlayOpen.value
           No issues in {{ team.name }} yet.
         </p>
         <UButton
+          v-if="!readOnly"
           label="Create issue"
           @click="openCreate()"
         >
@@ -266,7 +277,7 @@ defineShortcuts(computed(() => overlayOpen.value
         :focused-id="focusedId"
         :selected="selected"
         :properties="view.properties"
-        :droppable="view.grouping !== 'none'"
+        :droppable="view.grouping !== 'none' && !readOnly"
         @focus="focusedId = $event"
         @toggle="toggle"
         @open="openIssue"
@@ -300,7 +311,7 @@ defineShortcuts(computed(() => overlayOpen.value
         leave-active-class="transition duration-100"
       >
         <div
-          v-if="selectedCount > 0"
+          v-if="selectedCount > 0 && !readOnly"
           class="pointer-events-auto absolute inset-x-0 bottom-4 z-10 mx-auto flex w-fit items-center gap-1 rounded-full border border-default bg-elevated py-1 pe-1 ps-3 shadow-xl"
           role="toolbar"
           aria-label="Selection actions"

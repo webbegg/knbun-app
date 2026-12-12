@@ -3,7 +3,7 @@ import type { Issue } from '#layers/issues/shared/types'
 import { labelsOnAll, labelsOnSome, propertyOptions, propertyPatch, propertyValue, toggleLabelPatches } from './properties'
 
 const team = {
-  id: 't', name: 'Eng', key: 'ENG', memberIds: ['ana'],
+  id: 't', name: 'Eng', key: 'ENG', archived: false, memberIds: ['ana'],
   states: [{ id: 's1', name: 'Todo', type: 'unstarted' as const, color: '#fff', position: 0 }]
 }
 const members = [{ id: 'ana', name: 'Ana', kind: 'human' as const }, { id: 'bob', name: 'Bob', kind: 'human' as const }]

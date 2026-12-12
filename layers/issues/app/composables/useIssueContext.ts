@@ -11,6 +11,8 @@ export type IssuePatch = UpdateIssueInput | ((issue: Issue) => UpdateIssueInput 
 export interface IssueContext {
   slug: ComputedRef<string>
   team: ComputedRef<TeamWithStates>
+  /** The team is archived: its issues can be read, not changed (the server refuses too). */
+  readOnly: ComputedRef<boolean>
   members: ComputedRef<Member[]>
   memberById: ComputedRef<Map<string, Member>>
   /** The workspace's labels, by name. */
@@ -51,6 +53,15 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
   const { mutate, mutateAsync } = useUpdateIssueMutation(slug)
   const trash = useTrashMutations(slug)
   const toast = useToast()
+  const readOnly = computed(() => team.value.archived)
+
+  /** True, with a toast saying why, when the team is archived. */
+  function refuseArchived() {
+    if (readOnly.value) {
+      toast.add({ title: `${team.value.key} is archived`, description: 'Unarchive it in the team\'s settings to make changes.', icon: 'i-lucide-archive', color: 'warning' })
+    }
+    return readOnly.value
+  }
 
   function offerUndo(title: string, revert: () => void, icon?: string) {
     let toastId: string | number = ''
@@ -82,6 +93,9 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
   }
 
   function update(issues: readonly Issue[], patch: IssuePatch, options: { title?: string } = {}) {
+    if (refuseArchived()) {
+      return
+    }
     // Drafts (number 0) are still being created and have no identifier to patch yet.
     const changes = issues
       .filter(i => i.number > 0)
@@ -109,6 +123,9 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
   }
 
   function remove(issues: readonly Issue[]) {
+    if (refuseArchived()) {
+      return
+    }
     // Drafts (number 0) are not saved yet; trashed ones are already gone.
     const targets = issues.filter(i => i.number > 0 && i.deletedAt === null)
     if (targets.length === 0) {
@@ -138,7 +155,11 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
     }]
   }))
 
-  const context: IssueContext = { slug, team, members, memberById, labels, labelById, projects, projectById, optionsFor, update, remove, restore: trash.restore }
+  function restore(issue: Issue) {
+    return refuseArchived() ? Promise.resolve() : trash.restore(issue)
+  }
+
+  const context: IssueContext = { slug, team, readOnly, members, memberById, labels, labelById, projects, projectById, optionsFor, update, remove, restore }
   provide(KEY, context)
   return context
 }

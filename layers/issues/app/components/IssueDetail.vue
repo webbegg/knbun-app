@@ -9,9 +9,11 @@ const props = defineProps<{
 }>()
 
 const context = provideIssueContext(computed(() => props.team))
-const { slug, update, memberById } = context
+const { slug, update, memberById, readOnly } = context
 // A deleted issue is read-only: no command acts on it until it's restored.
 const deleted = computed(() => props.issue.deletedAt !== null)
+// So is every issue of an archived team.
+const frozen = computed(() => deleted.value || readOnly.value)
 const { picker, labeler, creator, openCreate } = useIssueActions(context, () => deleted.value ? [] : [props.issue])
 
 const restoring = ref(false)
@@ -26,7 +28,7 @@ registerCommands('issues:trash', () => ({
   id: 'issues:trash',
   label: 'Issue',
   order: 6,
-  items: deleted.value
+  items: deleted.value && !readOnly.value
     ? [{ id: 'issue-restore', label: `Restore ${props.issue.identifier}`, icon: 'i-lucide-archive-restore', onSelect: restore }]
     : []
 }))
@@ -80,6 +82,12 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
 
     <template #body>
       <article class="min-w-0 flex-1 overflow-y-auto px-6 py-8">
+        <IssueArchivedNotice
+          v-if="readOnly"
+          class="mx-auto mb-6 max-w-[780px]"
+          :slug="slug"
+          :team="team"
+        />
         <UAlert
           v-if="deleted"
           class="mx-auto mb-6 max-w-[780px]"
@@ -88,11 +96,11 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
           icon="i-lucide-trash-2"
           :title="`Deleted by ${deletedBy} on ${deletedOn}`"
           :description="`It stays in Recently deleted for ${TRASH_DAYS} days, then it's gone for good. Its number won't be reused.`"
-          :actions="[{ label: 'Restore', color: 'neutral', variant: 'outline', icon: 'i-lucide-archive-restore', loading: restoring, onClick: restore }]"
+          :actions="readOnly ? [] : [{ label: 'Restore', color: 'neutral', variant: 'outline', icon: 'i-lucide-archive-restore', loading: restoring, onClick: restore }]"
         />
         <div
           class="mx-auto max-w-[780px] space-y-8"
-          :inert="deleted"
+          :inert="frozen"
           :class="{ 'opacity-60': deleted }"
         >
           <div class="space-y-3">
@@ -139,7 +147,7 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
       <aside
         class="shrink-0 border-default p-4 lg:w-72 lg:border-s"
         :class="{ 'opacity-60': deleted }"
-        :inert="deleted"
+        :inert="frozen"
         aria-label="Properties"
       >
         <p class="pb-2 text-mini font-medium text-dimmed">

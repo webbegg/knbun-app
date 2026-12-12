@@ -10,7 +10,9 @@ export function createAgentRepository(db: Db): AgentRepository {
 
   return {
     async create(workspaceId, { id, name, createdAt }) {
-      const teamRows = await teamIdsOf(workspaceId)
+      // Every team but archived ones: nobody joins those.
+      const teamRows = await db.select({ id: teams.id }).from(teams)
+        .where(and(eq(teams.workspaceId, workspaceId), isNull(teams.archivedAt)))
       // batch() runs as one implicit transaction: all rows land or none do.
       await db.batch([
         // The address is never used to log in (login refuses agents); it only fills the unique column.

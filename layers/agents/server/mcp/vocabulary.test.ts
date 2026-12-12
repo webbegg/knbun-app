@@ -14,8 +14,8 @@ const shell: WorkspaceShell = {
   workspace: { id: 'w', name: 'Acme', slug: 'acme' },
   role: 'member',
   teams: [
-    { id: 't-ar', name: 'Rocket', key: 'AR', states: [...states], memberIds: ['bot', 'ana', 'ann'] },
-    { id: 't-ops', name: 'Ops', key: 'OPS', states: [...states], memberIds: ['bot'] }
+    { id: 't-ar', name: 'Rocket', key: 'AR', archived: false, states: [...states], memberIds: ['bot', 'ana', 'ann'] },
+    { id: 't-ops', name: 'Ops', key: 'OPS', archived: false, states: [...states], memberIds: ['bot'] }
   ],
   members: [
     { id: 'bot', name: 'Claude', kind: 'agent' },
@@ -41,6 +41,13 @@ describe('MCP vocabulary', () => {
     expect(() => vocab.team(undefined)).toThrow(/AR, OPS/)
     expect(() => vocab.team('XX')).toThrow(/Unknown team "XX".*AR, OPS/)
     expect(createVocabulary({ ...shell, teams: [ar] }, 'bot').team(undefined).id).toBe('t-ar')
+  })
+
+  it('needs an archived team named, so the only other one is the default', () => {
+    const withArchive = createVocabulary({ ...shell, teams: [ar, { ...shell.teams[1]!, archived: true }] }, 'bot')
+
+    expect(withArchive.team(undefined).id).toBe('t-ar')
+    expect(withArchive.team('ops').id).toBe('t-ops')
   })
 
   it('reads a status by name or by kind', () => {

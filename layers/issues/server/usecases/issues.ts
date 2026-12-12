@@ -53,9 +53,23 @@ async function requireIssue(deps: IssueDeps, userId: string, slug: string, ident
   return { team, record }
 }
 
+/** An archived team's issues are read-only, trash included, until it is unarchived. */
+function assertWritable(team: TeamWithStates) {
+  if (team.archived) {
+    throw conflict(`${team.key} is archived. Unarchive it first.`)
+  }
+}
+
+/** Like requireIssue, for changes to the issue itself (not trashing or restoring it). */
+async function requireWritableIssue(deps: IssueDeps, userId: string, slug: string, identifier: string) {
+  const found = await requireIssue(deps, userId, slug, identifier)
+  assertWritable(found.team)
+  return found
+}
+
 /** Like requireIssue, for changes: an issue in the trash is read-only until restored. */
 async function requireLiveIssue(deps: IssueDeps, userId: string, slug: string, identifier: string) {
-  const found = await requireIssue(deps, userId, slug, identifier)
+  const found = await requireWritableIssue(deps, userId, slug, identifier)
   if (found.record.deletedAt !== null) {
     throw conflict(`${issueIdentifier(found.team.key, found.record.number)} is deleted. Restore it first.`)
   }
@@ -130,6 +144,7 @@ export async function listTeamIssues(deps: IssueDeps, userId: string, slug: stri
 
 export async function createIssue(deps: IssueDeps, userId: string, slug: string, teamKey: string, input: CreateIssueInput): Promise<Issue> {
   const team = await requireTeam(deps, userId, slug, teamKey)
+  assertWritable(team)
   const data = createIssueSchema.parse(input)
   assertBelongsToTeam(team, data)
   const id = crypto.randomUUID()
@@ -235,7 +250,7 @@ export { TRASH_DAYS }
  * Deleting one that is already there returns it unchanged.
  */
 export async function deleteIssue(deps: IssueDeps, userId: string, slug: string, identifier: string): Promise<Issue> {
-  const { team, record } = await requireIssue(deps, userId, slug, identifier)
+  const { team, record } = await requireWritableIssue(deps, userId, slug, identifier)
   const trashed = record.deletedAt === null ? await deps.issues.trash(record.id, userId) : undefined
   if (trashed) {
     publish(deps, team, 'issue', trashed.number)
@@ -245,7 +260,7 @@ export async function deleteIssue(deps: IssueDeps, userId: string, slug: string,
 
 /** Takes an issue out of the trash, sub-issues and all. Restoring one that isn't there returns it unchanged. */
 export async function restoreIssue(deps: IssueDeps, userId: string, slug: string, identifier: string): Promise<Issue> {
-  const { team, record } = await requireIssue(deps, userId, slug, identifier)
+  const { team, record } = await requireWritableIssue(deps, userId, slug, identifier)
   const restored = record.deletedAt === null ? undefined : await deps.issues.restore(record.id)
   if (restored) {
     publish(deps, team, 'issue', restored.number)

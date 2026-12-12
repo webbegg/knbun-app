@@ -21,7 +21,8 @@ const { needsVerification } = useEmailVerification()
 
 const mainLinks = useSidebarLinks(slug)
 
-const teamLinks = computed<NavigationMenuItem[]>(() => (shell.value?.teams ?? []).map(team => ({
+// Archived teams stay reachable by link and from the teams settings, not the sidebar.
+const teamLinks = computed<NavigationMenuItem[]>(() => (shell.value?.teams ?? []).filter(team => !team.archived).map(team => ({
   label: team.name,
   icon: 'i-lucide-box',
   type: 'trigger',

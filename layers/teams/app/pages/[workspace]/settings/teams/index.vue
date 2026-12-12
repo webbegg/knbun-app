@@ -95,14 +95,22 @@ async function toggle(team: TeamSummary) {
               :to="`/${slug}/settings/teams/${team.key}`"
               class="min-w-0 flex-1 hover:underline"
             >
-              <p class="truncate text-highlighted">
+              <p class="flex items-center gap-2 truncate text-highlighted">
                 {{ team.name }}
+                <UBadge
+                  v-if="team.archived"
+                  label="Archived"
+                  color="neutral"
+                  variant="subtle"
+                  size="sm"
+                />
               </p>
               <p class="text-mini text-dimmed">
                 {{ team.key }} · {{ team.memberIds.length }} {{ team.memberIds.length === 1 ? 'member' : 'members' }}
               </p>
             </NuxtLink>
             <UButton
+              v-if="!team.archived"
               :label="isIn(team) ? 'Leave' : 'Join'"
               :color="isIn(team) ? 'neutral' : 'primary'"
               :variant="isIn(team) ? 'ghost' : 'soft'"

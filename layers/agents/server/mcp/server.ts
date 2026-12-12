@@ -158,6 +158,8 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
       teams: shell.teams.map(team => ({
         key: team.key,
         name: team.name,
+        // Read-only: its issues can be read but not changed.
+        ...team.archived && { archived: true },
         statuses: team.states.map(s => ({ name: s.name, type: s.type })),
         members: shell.members.filter(m => team.memberIds.includes(m.id)).map(m => m.name)
       })),
@@ -229,7 +231,8 @@ export function createKnbunMcpServer({ userId, issues }: McpContext): McpServer 
     const labelId = args.label === undefined ? undefined : vocab.labels([args.label])[0]!
     const projectId = args.project === undefined ? undefined : vocab.project(args.project)
     const mine: { issue: Issue, team: TeamWithStates, rank: number }[] = []
-    for (const team of shell.teams) {
+    // Archived teams' issues can't be worked on.
+    for (const team of shell.teams.filter(t => !t.archived)) {
       const typeOf = new Map(team.states.map(s => [s.id, s.type]))
       for (const issue of (await teamIssues(slug, team)).all) {
         const rank = NEXT_TASK_ORDER.indexOf(typeOf.get(issue.stateId) as typeof NEXT_TASK_ORDER[number])
