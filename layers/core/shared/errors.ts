@@ -46,4 +46,10 @@ export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited'
 /** The mail provider failed: not the person's doing. */
 export class MailUnavailable extends Schema.TaggedError<MailUnavailable>()('MailUnavailable', {}, { httpApiStatus: 503 }) {}
 
-export type DomainFailure = NotFound | Conflict | Forbidden | Unauthorized | Invalid | UnsupportedMediaType | RateLimited | MailUnavailable
+/** Every domain failure class; `DomainFailure` is derived from this list, so the two cannot drift. */
+export const DOMAIN_FAILURES = [NotFound, Conflict, Forbidden, Unauthorized, Invalid, UnsupportedMediaType, RateLimited, MailUnavailable] as const
+
+export type DomainFailure = InstanceType<(typeof DOMAIN_FAILURES)[number]>
+
+export const isDomainFailure = (error: unknown): error is DomainFailure =>
+  DOMAIN_FAILURES.some(failure => error instanceof failure)

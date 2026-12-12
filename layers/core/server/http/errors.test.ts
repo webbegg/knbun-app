@@ -22,7 +22,8 @@ class Probe extends HttpApiGroup.make('probe').add(
   HttpApiEndpoint.get('fail', '/api/probe/fail/:code', { params: { code: Schema.String }, success: Schema.String }),
   HttpApiEndpoint.post('echo', '/api/probe/echo', { payload: Schema.Struct({ name: Schema.NonEmptyString, size: Schema.Number }), success: Schema.Struct({ name: Schema.String }) }),
   HttpApiEndpoint.get('defect', '/api/probe/defect', { success: Schema.String }),
-  HttpApiEndpoint.get('escaped', '/api/probe/escaped', { success: Schema.String })
+  HttpApiEndpoint.get('escaped', '/api/probe/escaped', { success: Schema.String }),
+  HttpApiEndpoint.get('lookalike', '/api/probe/lookalike', { success: Schema.String })
 ) {}
 
 const ProbeApi = finishApi(HttpApi.make('probe').add(Probe))
@@ -32,7 +33,8 @@ const ProbeHandlers = HttpApiBuilder.group(ProbeApi, 'probe', handlers => handle
   .handle('echo', ({ payload }) => Effect.succeed({ name: payload.name }))
   .handle('defect', () => Effect.die(new Error('secret internal detail')))
   // A handler that forgot respondErrors and let a domain failure through as a defect.
-  .handle('escaped', () => Effect.die(new NotFound({ message: 'No such team' }))))
+  .handle('escaped', () => Effect.die(new NotFound({ message: 'No such team' })))
+  .handle('lookalike', () => Effect.die(Object.assign(new Error('internal'), { _tag: 'NotFound' }))))
 
 const handle = makeApiHandler(HttpApiBuilder.layer(ProbeApi).pipe(Layer.provide(ProbeHandlers)))
 afterAll(() => handle.dispose())
@@ -107,10 +109,20 @@ describe('API error responses', () => {
     expect(await response.json()).toMatchObject({ statusCode: 400, statusMessage: 'Invalid request', data: { code: 'invalid' } })
   })
 
-  it('still answers a domain failure that escaped respondErrors with its own status', async () => {
+  it('still answers a domain failure that escaped respondErrors with its own status, and warns', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const response = await call('/api/probe/escaped')
     expect(response.status).toBe(404)
     expect(await response.json()).toMatchObject({ statusMessage: 'No such team', data: { code: 'not_found' } })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('NotFound'))
+    warn.mockRestore()
+  })
+
+  it('does not take a lookalike error for a domain failure', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await call('/api/probe/lookalike')
+    expect(response.status).toBe(500)
+    log.mockRestore()
   })
 
   it('answers an unknown path with 404', async () => {

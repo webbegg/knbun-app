@@ -1,6 +1,7 @@
 import { Cause, Effect, Option, SchemaIssue } from 'effect'
 import { HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { HttpApiError } from 'effect/http-api'
+import { isDomainFailure } from '#layers/core/shared/errors'
 import type { DomainFailure } from '#layers/core/shared/errors'
 
 /**
@@ -69,11 +70,6 @@ export function domainErrorResponse(error: DomainFailure) {
 export const respondErrors = <A, E extends DomainFailure, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A | HttpServerResponse.HttpServerResponse, never, R> =>
   Effect.catch(effect, error => domainErrorResponse(error))
 
-const DOMAIN_TAGS = new Set<string>(['NotFound', 'Conflict', 'Forbidden', 'Unauthorized', 'Invalid', 'UnsupportedMediaType', 'RateLimited', 'MailUnavailable'])
-
-const isDomainFailure = (error: unknown): error is DomainFailure =>
-  typeof error === 'object' && error !== null && DOMAIN_TAGS.has((error as { _tag?: string })._tag ?? '') && 'message' in error
-
 /** Request decode failures that are the client's fault: 400, as zod failures were. */
 const CLIENT_DECODE_KINDS = new Set(['Params', 'Headers', 'Query', 'Payload'])
 
@@ -89,9 +85,13 @@ export const answerUnhandled = (cause: Cause.Cause<unknown>) => {
     return Effect.failCause(cause)
   }
   const error = Cause.squash(cause)
-  // A domain failure a handler let through without `respondErrors`: still its own status.
+  // A domain failure a handler let through without `respondErrors`: still its own status,
+  // and a warning so the handler gets fixed.
   if (isDomainFailure(error)) {
-    return domainErrorResponse(error)
+    return Effect.flatMap(
+      Effect.sync(() => console.warn(`[knbun] a ${error._tag} reached the API edge without respondErrors`)),
+      () => domainErrorResponse(error)
+    )
   }
   if (HttpApiError.HttpApiSchemaError.is(error) && CLIENT_DECODE_KINDS.has(error.kind)) {
     const { issues } = formatIssues(error.cause.issue)
