@@ -120,8 +120,8 @@ describe('labels', () => {
   it('tells the workspace\'s open apps about every change; deleting changes issues too', async () => {
     const bug = await createLabel(deps, 'ana', 'acme', { name: 'Bug', color: '#eb5757' })
     await updateLabel(deps, 'mia', 'acme', bug.id, { color: '#f2994a' })
-    await expect(createLabel(deps, 'ana', 'acme', { name: 'bug', color: '#eb5757' })).rejects.toThrow()
-    await expect(deleteLabel(deps, 'mia', 'acme', bug.id)).rejects.toThrow()
+    await expect(createLabel(deps, 'ana', 'acme', { name: 'bug', color: '#eb5757' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(deleteLabel(deps, 'mia', 'acme', bug.id)).rejects.toMatchObject({ code: 'forbidden' })
     await deleteLabel(deps, 'ana', 'acme', bug.id)
 
     // Failed attempts publish nothing.

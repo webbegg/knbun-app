@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { defaultLabelColor, LABEL_COLORS } from './labels'
+import { Schema } from 'effect'
+import { CreateLabelPayload, defaultLabelColor, isLabelName, LABEL_COLORS } from './labels'
+
+describe('isLabelName', () => {
+  it('accepts 1 to 40 characters once trimmed', () => {
+    expect(isLabelName(' Bug ')).toBe(true)
+    expect(isLabelName(`  ${'x'.repeat(40)}  `)).toBe(true)
+    expect(isLabelName('')).toBe(false)
+    expect(isLabelName('   ')).toBe(false)
+    expect(isLabelName('x'.repeat(41))).toBe(false)
+  })
+})
+
+describe('CreateLabelPayload', () => {
+  it('refuses names over 40 characters with a message', () => {
+    const decoded = Schema.decodeUnknownExit(CreateLabelPayload)({ name: 'x'.repeat(41), color: '#eb5757' })
+    expect(String(decoded)).toContain('Use at most 40 characters')
+  })
+})
 
 describe('defaultLabelColor', () => {
   it('picks one of the offered colors, the same one for the same name', () => {

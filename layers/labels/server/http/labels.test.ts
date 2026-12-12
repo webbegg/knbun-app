@@ -82,6 +82,19 @@ describe('labels', () => {
     expect(empty.status).toBe(400)
     expect((await empty.json()).data.issues).toEqual([expect.objectContaining({ message: 'Nothing to update' })])
 
+    const onlyUnknown = await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { foo: 1 } })
+    expect(onlyUnknown.status).toBe(400)
+    expect((await onlyUnknown.json()).data.issues).toEqual([expect.objectContaining({ message: 'Nothing to update' })])
+
+    const tooLong = await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { name: 'x'.repeat(41) } })
+    expect(tooLong.status).toBe(400)
+    expect((await tooLong.json()).data.issues).toEqual([{ path: ['name'], message: 'Use at most 40 characters' }])
+
+    // Only name and color are written: another workspace's id is dropped, the label stays here.
+    const moved = await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { name: 'Moved', workspaceId: 'elsewhere', id: 'other' } })
+    expect(await moved.json()).toEqual({ id, name: 'Moved', color: '#eb5757', issueCount: 0 })
+    expect((await (await callApi(app, 'GET', base, { as: ana })).json()).map((l: { id: string }) => l.id)).toEqual([id])
+
     const missing = await callApi(app, 'PATCH', `${base}/nope`, { as: ana, body: { name: 'X' } })
     expect(missing.status).toBe(404)
     expect(await missing.json()).toMatchObject({ statusMessage: 'Label not found' })
