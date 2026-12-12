@@ -5,11 +5,12 @@ import { verifyEmail } from '#layers/auth/server/usecases/verification'
 // It never signs anyone in; it only updates the session of the account it verified.
 export default defineApiHandler(async (event) => {
   const { token } = await readValidated(event, verifyEmailSchema)
-  const { userId } = await verifyEmail(useVerificationDeps(event), token)
+  const { userId, email } = await verifyEmail(useVerificationDeps(event), token)
   const session = await getUserSession(event)
   const signedIn = session.user?.id === userId
   if (signedIn) {
-    await setUserSession(event, { user: { ...session.user!, emailVerified: true } })
+    await setUserSession(event, { user: { ...session.user!, emailVerified: true, ...email ? { email } : {} } })
   }
-  return { verified: true, signedIn }
+  // `email` only for a change, so the page can say which address the account now uses.
+  return { verified: true, signedIn, ...email ? { email } : {} }
 })

@@ -9,16 +9,19 @@ const { loggedIn, fetch: refreshSession } = useUserSession()
 
 const state = ref<'verifying' | 'verified' | 'failed'>('verifying')
 const problem = ref('')
+// Set when the link changed the account's address.
+const changedTo = ref('')
 
 onMounted(async () => {
   try {
-    const { signedIn } = await $fetch<{ signedIn: boolean }>('/api/auth/verify-email', {
+    const { signedIn, email } = await $fetch<{ signedIn: boolean, email?: string }>('/api/auth/verify-email', {
       method: 'POST',
       body: { token: String(route.params.token ?? '') }
     })
     if (signedIn) {
       await refreshSession()
     }
+    changedTo.value = email ?? ''
     state.value = 'verified'
   } catch (cause) {
     const error = cause as { data?: { statusMessage?: string }, statusMessage?: string }
@@ -46,8 +49,14 @@ onMounted(async () => {
         class="mx-auto size-8 text-primary"
       />
       <h1 class="text-lg font-medium text-highlighted">
-        Your email is verified
+        {{ changedTo ? 'Your email is changed' : 'Your email is verified' }}
       </h1>
+      <p
+        v-if="changedTo"
+        class="break-words text-muted"
+      >
+        You now sign in with {{ changedTo }}.
+      </p>
       <UButton
         block
         size="md"
