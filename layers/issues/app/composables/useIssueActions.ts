@@ -10,8 +10,9 @@ export type IssueCreateDefaults = Pick<CreateIssueInput, 'stateId' | 'priority' 
  * Issue commands for the palette and keyboard (C, S, P, A, ⇧P, L, I, ⌘⌫). They act on
  * whatever `targets` returns: the selection or focused row in a list, or the open issue.
  * Takes the context explicitly because the caller is usually the component that provides it.
+ * An archived team gets none of them.
  */
-export function useIssueActions({ update, remove }: IssueContext, targets: () => Issue[]) {
+export function useIssueActions({ update, remove, readOnly }: IssueContext, targets: () => Issue[]) {
   const { user } = useUserSession()
 
   const picker = reactive({ open: false, kind: 'state' as IssuePropertyKind, targets: [] as Issue[] })
@@ -20,7 +21,7 @@ export function useIssueActions({ update, remove }: IssueContext, targets: () =>
 
   function openPicker(kind: IssuePropertyKind) {
     const issues = targets()
-    if (issues.length === 0) {
+    if (issues.length === 0 || readOnly.value) {
       return
     }
     Object.assign(picker, { kind, targets: issues, open: true })
@@ -28,13 +29,16 @@ export function useIssueActions({ update, remove }: IssueContext, targets: () =>
 
   function openLabels() {
     const issues = targets()
-    if (issues.length > 0) {
+    if (issues.length > 0 && !readOnly.value) {
       Object.assign(labeler, { targets: issues, open: true })
     }
   }
 
   /** Opens the create modal, optionally prefilled (a group's status, priority…) or as a sub-issue of `parent`. */
   function openCreate(initial: IssueCreateDefaults = {}, parent?: Issue) {
+    if (readOnly.value) {
+      return
+    }
     Object.assign(creator, { initial, parent, open: true })
   }
 
@@ -51,20 +55,22 @@ export function useIssueActions({ update, remove }: IssueContext, targets: () =>
       id: 'issue',
       label: 'Issues',
       order: 5,
-      items: [
-        { id: 'issue-create', label: 'Create new issue', icon: 'i-lucide-square-pen', shortcut: 'c', onSelect: () => openCreate() },
-        ...(['state', 'priority', 'assignee', 'project'] as const).map(kind => ({
-          id: `issue-${kind}`,
-          label: `${PROPERTY_META[kind].label}…`,
-          icon: { state: 'i-lucide-circle-dot', priority: 'i-lucide-signal-high', assignee: 'i-lucide-user-round', project: 'i-lucide-box' }[kind],
-          shortcut: PROPERTY_META[kind].shortcut,
-          disabled: none,
-          onSelect: () => openPicker(kind)
-        })),
-        { id: 'issue-labels', label: `${LABEL_META.label}…`, icon: 'i-lucide-tag', shortcut: LABEL_META.shortcut, disabled: none, onSelect: openLabels },
-        { id: 'issue-assign-me', label: 'Assign to me', icon: 'i-lucide-user-round-check', shortcut: 'i', disabled: none, onSelect: assignToMe },
-        { id: 'issue-delete', label: 'Delete issue', icon: 'i-lucide-trash-2', shortcut: 'meta_backspace', disabled: none, onSelect: () => remove(targets()) }
-      ]
+      items: readOnly.value
+        ? []
+        : [
+            { id: 'issue-create', label: 'Create new issue', icon: 'i-lucide-square-pen', shortcut: 'c', onSelect: () => openCreate() },
+            ...(['state', 'priority', 'assignee', 'project'] as const).map(kind => ({
+              id: `issue-${kind}`,
+              label: `${PROPERTY_META[kind].label}…`,
+              icon: { state: 'i-lucide-circle-dot', priority: 'i-lucide-signal-high', assignee: 'i-lucide-user-round', project: 'i-lucide-box' }[kind],
+              shortcut: PROPERTY_META[kind].shortcut,
+              disabled: none,
+              onSelect: () => openPicker(kind)
+            })),
+            { id: 'issue-labels', label: `${LABEL_META.label}…`, icon: 'i-lucide-tag', shortcut: LABEL_META.shortcut, disabled: none, onSelect: openLabels },
+            { id: 'issue-assign-me', label: 'Assign to me', icon: 'i-lucide-user-round-check', shortcut: 'i', disabled: none, onSelect: assignToMe },
+            { id: 'issue-delete', label: 'Delete issue', icon: 'i-lucide-trash-2', shortcut: 'meta_backspace', disabled: none, onSelect: () => remove(targets()) }
+          ]
     }
   })
 

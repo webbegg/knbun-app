@@ -30,7 +30,7 @@ const { slug, data: shell } = useCurrentWorkspace()
             Your teams
           </p>
           <NuxtLink
-            v-for="team in shell.teams"
+            v-for="team in shell.teams.filter(t => !t.archived)"
             :key="team.id"
             :to="`/${slug}/team/${team.key}`"
             class="flex h-11 items-center gap-3 rounded-md px-3 hover:bg-elevated"

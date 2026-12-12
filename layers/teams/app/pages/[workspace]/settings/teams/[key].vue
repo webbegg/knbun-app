@@ -4,18 +4,23 @@ import type { Member } from '#layers/workspace/shared/types'
 
 defineOptions({ name: 'TeamSettingsPage' })
 
-/** One team: its name, and who is in it. Owners and admins rename and move anyone; anyone joins or leaves. */
+/**
+ * One team: its name, who is in it, and archiving. Owners and admins rename, move anyone and
+ * archive; anyone joins or leaves. An archived team is frozen until it is unarchived.
+ */
 const route = useRoute()
 const { slug, data: shell } = useCurrentWorkspace()
 const { user } = useUserSession()
 const toast = useToast()
-const { query, rename, addMember, removeMember } = useTeams(slug)
+const { query, rename, addMember, removeMember, setArchived } = useTeams(slug)
 
 const key = computed(() => String(route.params.key ?? '').toUpperCase())
 const team = computed(() => query.data.value?.find(t => t.key === key.value))
 const missing = computed(() => query.data.value !== undefined && !team.value)
 const me = computed(() => ({ id: user.value?.id ?? '', role: shell.value?.role ?? 'member' as const }))
 const canManage = computed(() => canManageTeams(me.value.role))
+const archived = computed(() => team.value?.archived ?? false)
+const confirmingArchive = ref(false)
 
 const name = ref('')
 watch(team, (value) => {
@@ -65,6 +70,24 @@ async function add(userId: string) {
     toast.add({ title: userId === me.value.id ? `You joined ${team.value?.name}` : `Added ${person?.name}`, icon: 'i-lucide-user-plus' })
   } catch (cause) {
     fail('Could not add them', cause)
+  }
+}
+
+async function archive(value: boolean) {
+  const current = team.value
+  if (!current) {
+    return
+  }
+  try {
+    await setArchived.mutateAsync({ key: current.key, archived: value })
+    confirmingArchive.value = false
+    toast.add({
+      title: value ? `${current.name} archived` : `${current.name} unarchived`,
+      description: value ? 'It\'s hidden from the sidebar and its issues are read-only.' : undefined,
+      icon: value ? 'i-lucide-archive' : 'i-lucide-archive-restore'
+    })
+  } catch (cause) {
+    fail(value ? 'Could not archive the team' : 'Could not unarchive the team', cause)
   }
 }
 
@@ -122,6 +145,15 @@ async function remove(person: Member) {
         v-else-if="team"
         class="mx-auto w-full max-w-2xl space-y-8 py-8"
       >
+        <UAlert
+          v-if="archived"
+          color="warning"
+          variant="subtle"
+          icon="i-lucide-archive"
+          title="This team is archived"
+          :description="canManage ? 'Its issues are read-only, and it can\'t be renamed or joined. Unarchive it to change anything.' : 'Its issues are read-only. Owners and admins can unarchive it.'"
+          :actions="canManage ? [{ label: 'Unarchive', color: 'neutral', variant: 'outline', icon: 'i-lucide-archive-restore', loading: setArchived.isLoading.value, onClick: () => archive(false) }] : []"
+        />
         <section class="space-y-3">
           <h2 class="text-xs font-medium text-muted">
             Team
@@ -136,7 +168,7 @@ async function remove(person: Member) {
             >
               <UInput
                 v-model="name"
-                :disabled="!canManage"
+                :disabled="!canManage || archived"
                 aria-label="Team name"
                 class="w-full"
               />
@@ -150,7 +182,7 @@ async function remove(person: Member) {
               />
             </UFormField>
             <UButton
-              v-if="canManage"
+              v-if="canManage && !archived"
               type="submit"
               label="Save"
               :disabled="!name.trim() || name.trim() === team.name"
@@ -168,7 +200,7 @@ async function remove(person: Member) {
               Members · {{ inTeam.length }}
             </h2>
             <USelectMenu
-              v-if="addable.length"
+              v-if="addable.length && !archived"
               v-model="picked"
               :items="addable"
               value-key="value"
@@ -209,7 +241,7 @@ async function remove(person: Member) {
                 >(you)</span>
               </p>
               <UButton
-                v-if="!teamMembershipRefusal(me, person.id)"
+                v-if="!archived && !teamMembershipRefusal(me, person.id)"
                 :label="person.id === me.id ? 'Leave' : 'Remove'"
                 color="neutral"
                 variant="ghost"
@@ -219,6 +251,28 @@ async function remove(person: Member) {
               />
             </li>
           </ul>
+        </section>
+
+        <section
+          v-if="canManage && !archived"
+          class="space-y-3"
+        >
+          <h2 class="text-xs font-medium text-muted">
+            Archive
+          </h2>
+          <div class="flex items-center justify-between gap-4 rounded-md border border-default px-4 py-3">
+            <p class="text-small text-muted">
+              Hides the team from the sidebar and makes its issues read-only. Nothing is deleted, and you can unarchive it anytime.
+            </p>
+            <UButton
+              label="Archive team"
+              icon="i-lucide-archive"
+              color="neutral"
+              variant="outline"
+              size="sm"
+              @click="confirmingArchive = true"
+            />
+          </div>
         </section>
       </div>
       <div
@@ -231,6 +285,29 @@ async function remove(person: Member) {
           class="h-10 w-full"
         />
       </div>
+      <UModal
+        v-model:open="confirmingArchive"
+        :title="`Archive ${team?.name}?`"
+        description="Its issues stay readable from their links and the teams settings, but nobody can change them until it's unarchived."
+      >
+        <template #footer>
+          <div class="flex w-full justify-end gap-2">
+            <UButton
+              label="Cancel"
+              color="neutral"
+              variant="ghost"
+              @click="confirmingArchive = false"
+            />
+            <UButton
+              label="Archive team"
+              icon="i-lucide-archive"
+              color="warning"
+              :loading="setArchived.isLoading.value"
+              @click="archive(true)"
+            />
+          </div>
+        </template>
+      </UModal>
     </template>
   </UDashboardPanel>
 </template>

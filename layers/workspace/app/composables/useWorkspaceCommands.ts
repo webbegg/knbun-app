@@ -9,7 +9,7 @@ export function useWorkspaceCommands(shell: Ref<WorkspaceShell | undefined>, sid
 
   registerCommands('workspace:navigation', () => {
     const slug = shell.value?.workspace.slug
-    const teams = shell.value?.teams ?? []
+    const teams = (shell.value?.teams ?? []).filter(team => !team.archived)
     return {
       id: 'navigation',
       label: 'Navigation',
