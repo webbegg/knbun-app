@@ -1,0 +1,462 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`knbun MCP server > offers the issue tools, with their titles and hints 1`] = `
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Workspace overview",
+    },
+    "description": "Your workspace: its teams (keys, statuses, members), the priority scale, the labels and the projects. Call this first to learn the names other tools accept.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object",
+    },
+    "name": "get_workspace",
+    "title": "Workspace overview",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "List issues",
+    },
+    "description": "Issues of a team, most urgent first. Open issues only unless you pass status or include_closed.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "assignee": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": ""me", a team member's name, or null / "none" for nobody",
+        },
+        "include_closed": {
+          "description": "Also list completed and canceled issues",
+          "type": "boolean",
+        },
+        "label": {
+          "description": "Only issues with this label",
+          "type": "string",
+        },
+        "limit": {
+          "description": "Default 50",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": "Only issues in this project (null / "none": in no project)",
+        },
+        "status": {
+          "description": "Only these statuses (names or kinds such as "started")",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "team": {
+          "description": "Team key; optional when the workspace has one team",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "list_issues",
+    "title": "List issues",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Read an issue",
+    },
+    "description": "An issue with its description, sub-issues and full timeline (changes and comments).",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "identifier": {
+          "description": "e.g. "AR-12"",
+          "type": "string",
+        },
+      },
+      "required": [
+        "identifier",
+      ],
+      "type": "object",
+    },
+    "name": "get_issue",
+    "title": "Read an issue",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Next task",
+    },
+    "description": "The issue you should work on next: your started issues first, then the most urgent one assigned to you that is not started.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "label": {
+          "description": "Only consider issues with this label",
+          "type": "string",
+        },
+        "project": {
+          "description": "Only consider issues in this project",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "next_task",
+    "title": "Next task",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Create an issue",
+    },
+    "description": "Files a new issue. Returns it with its identifier.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "assignee": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": ""me", a team member's name, or null / "none" for nobody",
+        },
+        "description": {
+          "description": "Markdown",
+          "type": "string",
+        },
+        "labels": {
+          "description": "Label names",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "parent": {
+          "description": "Identifier of the parent issue, to make this a sub-issue",
+          "type": "string",
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer",
+            },
+          ],
+          "description": "One of: No priority, Urgent, High, Medium, Low (or 0-4)",
+        },
+        "project": {
+          "description": "Project name",
+          "type": "string",
+        },
+        "status": {
+          "description": "Defaults to the team's first status",
+          "type": "string",
+        },
+        "team": {
+          "description": "Team key; optional when the workspace has one team",
+          "type": "string",
+        },
+        "title": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "title",
+      ],
+      "type": "object",
+    },
+    "name": "create_issue",
+    "title": "Create an issue",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Update an issue",
+    },
+    "description": "Changes any of title, description, status, priority, assignee, parent, labels, project or milestone. Only the fields you pass change.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "add_labels": {
+          "description": "Label names to add, keeping the others",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "assignee": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": ""me", a team member's name, or null / "none" for nobody",
+        },
+        "description": {
+          "description": "Markdown; replaces the whole description",
+          "type": "string",
+        },
+        "identifier": {
+          "type": "string",
+        },
+        "labels": {
+          "description": "Label names; replaces all the labels ([] removes them)",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "milestone": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": "A milestone of the issue's project (after any project change), or null. Changing the project without one clears it.",
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": "Parent identifier, or null to detach",
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer",
+            },
+          ],
+          "description": "One of: No priority, Urgent, High, Medium, Low (or 0-4)",
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": "Project name, or null to take it out of its project",
+        },
+        "remove_labels": {
+          "description": "Label names to remove",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "status": {
+          "type": "string",
+        },
+        "title": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "identifier",
+      ],
+      "type": "object",
+    },
+    "name": "update_issue",
+    "title": "Update an issue",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Delete an issue",
+    },
+    "description": "Moves an issue to the trash: it leaves every list and can't be changed, but restore_issue brings it back for 30 days. Its number is never reused.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "identifier": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "identifier",
+      ],
+      "type": "object",
+    },
+    "name": "delete_issue",
+    "title": "Delete an issue",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Restore a deleted issue",
+    },
+    "description": "Takes an issue out of the trash, with its sub-issues and history as they were.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "identifier": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "identifier",
+      ],
+      "type": "object",
+    },
+    "name": "restore_issue",
+    "title": "Restore a deleted issue",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Comment on an issue",
+    },
+    "description": "Adds a Markdown comment, e.g. progress, findings or a question for the team.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "description": "Markdown",
+          "type": "string",
+        },
+        "identifier": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "identifier",
+        "body",
+      ],
+      "type": "object",
+    },
+    "name": "add_comment",
+    "title": "Comment on an issue",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Project details",
+    },
+    "description": "One project: status, lead, members, target date, progress (issues of your teams), health, its milestones with their progress, and its latest 10 updates, newest first.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "project": {
+          "description": "Project name",
+          "type": "string",
+        },
+      },
+      "required": [
+        "project",
+      ],
+      "type": "object",
+    },
+    "name": "get_project",
+    "title": "Project details",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Post a project update",
+    },
+    "description": "Tells the team how a project is going. The newest update sets the project's health.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "description": "Markdown: what changed, what's next, what's in the way",
+          "type": "string",
+        },
+        "health": {
+          "description": "One of: On track, At risk, Off track",
+          "type": "string",
+        },
+        "project": {
+          "description": "Project name",
+          "type": "string",
+        },
+      },
+      "required": [
+        "project",
+        "health",
+        "body",
+      ],
+      "type": "object",
+    },
+    "name": "post_project_update",
+    "title": "Post a project update",
+  },
+]
+`;

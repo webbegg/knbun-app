@@ -27,14 +27,14 @@ const jsonRpcError = (status: number, message: string, headers: Record<string, s
 function sessionOwners(max: number) {
   const owners = new Map<string, string>()
   return {
-    /** The owner, marking the session as just used. */
-    use(sessionId: string): string | undefined {
-      const owner = owners.get(sessionId)
-      if (owner !== undefined) {
-        owners.delete(sessionId)
-        owners.set(sessionId, owner)
+    /** Whether `userId` opened the session; if so, it counts as just used (another user's attempt does not). */
+    isOwner(sessionId: string, userId: string): boolean {
+      if (owners.get(sessionId) !== userId) {
+        return false
       }
-      return owner
+      owners.delete(sessionId)
+      owners.set(sessionId, userId)
+      return true
     },
     bind(sessionId: string, userId: string): void {
       owners.delete(sessionId)
@@ -89,12 +89,13 @@ export function makeMcpHandler<E>(
     }
     const userId = authenticated.value
     const sessionId = request.headers.get(SESSION_HEADER)
-    if (sessionId !== null && owners.use(sessionId) !== userId) {
+    if (sessionId !== null && !owners.isOwner(sessionId, userId)) {
       return jsonRpcError(404, 'Session not found')
     }
     const response = await serve(request, Context.make(McpUser, { userId }))
     const opened = response.headers.get(SESSION_HEADER)
-    if (sessionId === null && opened !== null) {
+    // A new session (from initialize, even one sent inside another session) belongs to this user.
+    if (opened !== null && opened !== sessionId) {
       owners.bind(opened, userId)
     }
     return response

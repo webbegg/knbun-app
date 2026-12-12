@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { createEventBus } from '#layers/core/server/realtime/bus'
@@ -7,7 +7,7 @@ import { makeTestApp } from '#layers/core/server/testing'
 import type { App } from '#layers/core/server/app'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
-import { labels, projectMembers, projectMilestones, projects } from '#layers/workspace/server/db/schema'
+import { labels, projectMembers, projectMilestones, projects, workspaceMembers, workspaces as workspaceTable } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { createAgentRepository } from '../infrastructure/agent-repository'
@@ -19,6 +19,8 @@ describe('knbun MCP server', () => {
   let app: App
   let db: Db
   let published: string[]
+  let origins: unknown[]
+  let agentId: string
 
   const call = (name: string, args: Record<string, unknown> = {}) => client.call(name, args)
 
@@ -37,11 +39,13 @@ describe('knbun MCP server', () => {
       { id: 'p-launch', workspaceId: workspace.id, name: 'Launch', status: 'started', leadId: 'ana', targetDate: '2027-03-31' },
       { id: 'p-beta', workspaceId: workspace.id, name: 'Beta', status: 'planned' }
     ])
-    const { token } = await createAgent(
+    const { agent, token } = await createAgent(
       { agents: createAgentRepository(db), workspaces, tokens: { tokens: createTokenRepository(db) } },
       'ana', 'acme', { name: 'Claude' }
     )
+    agentId = agent.id
     published = []
+    origins = []
     // What the tools announce on the live-update bus: issue changes by identifier, workspace changes by scope.
     const bus = createEventBus<Record<string, unknown>>()
     app = makeTestApp(db, {
@@ -49,6 +53,7 @@ describe('knbun MCP server', () => {
         ...bus,
         publish: (topic, event) => {
           if (event.scope) {
+            origins.push(event.origin)
             published.push(event.scope === 'workspace' ? 'workspace' : `${event.scope}:${event.identifier}`)
           }
           bus.publish(topic, event)
@@ -67,6 +72,33 @@ describe('knbun MCP server', () => {
     expect(hints.delete_issue).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true })
     expect(hints.update_issue).toMatchObject({ readOnlyHint: false, idempotentHint: true })
     expect(hints.create_issue).toMatchObject({ readOnlyHint: false, idempotentHint: false })
+    // The whole contract agents read (descriptions, argument schemas, hints). Checked against the
+    // MCP SDK's tools/list on main when it moved: the same but for explicit default hints and
+    // `anyOf` instead of `type: [string, null]` for nullable arguments.
+    expect(tools).toMatchSnapshot()
+  })
+
+  it('announces its changes with no origin tab, so every open stream gets them', async () => {
+    await call('create_issue', { title: 'Live' })
+    await call('post_project_update', { project: 'Launch', health: 'on track', body: 'Fine' })
+    expect(origins.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(origins)).toEqual(new Set([null]))
+  })
+
+  it('says so when the token\'s user is in no workspace, or in several', async () => {
+    await db.delete(workspaceMembers).where(eq(workspaceMembers.userId, agentId))
+    expect(await call('get_workspace')).toMatchObject({ isError: true, text: 'You are not a member of any workspace' })
+
+    const { workspace } = await createWorkspace({ workspaces: createWorkspaceRepository(db) }, 'ana', { name: 'Other', slug: 'other' })
+    const [acme] = await db.select().from(workspaceTable).where(eq(workspaceTable.slug, 'acme'))
+    await db.insert(workspaceMembers).values([acme!.id, workspace.id].map(workspaceId => ({ workspaceId, userId: agentId, role: 'member' as const })))
+    expect(await call('get_workspace')).toMatchObject({ isError: true, text: 'This token belongs to a member of several workspaces; agents must belong to exactly one' })
+  })
+
+  it('answers an unexpected failure with "Internal error", never its details', async () => {
+    await db.run(sql`DROP TABLE issue_activity`)
+    await call('create_issue', { title: 'Broken history' })
+    expect(await call('get_issue', { identifier: 'AR-1' })).toEqual(expect.objectContaining({ isError: true, text: 'Internal error' }))
   })
 
   it('posts a project update and reads the project health back', async () => {

@@ -108,6 +108,17 @@ describe('agent tokens', () => {
   })
 })
 
+describe('agent tokens across agents', () => {
+  it('refuses to revoke one agent\'s token through another agent\'s path (404), and the token keeps working', async () => {
+    const first = await (await callApi(app, 'POST', base, { as: ana, body: { name: 'Claude' } })).json()
+    const second = await (await callApi(app, 'POST', base, { as: ana, body: { name: 'Gemini' } })).json()
+    const crossed = await callApi(app, 'DELETE', `${base}/${second.agent.id}/tokens/${first.agent.tokens[0].id}`, { as: ana })
+    expect(crossed.status).toBe(404)
+    expect(await crossed.json()).toMatchObject({ statusMessage: 'Token not found' })
+    expect(await authenticates(first.token)).toBe(first.agent.id)
+  })
+})
+
 describe('sessions', () => {
   it('checks the session first on every endpoint (401), never a bearer token, then the body, then access', async () => {
     const { token } = await (await callApi(app, 'POST', base, { as: ana, body: { name: 'Claude' } })).json()

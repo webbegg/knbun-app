@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Effect, Layer } from 'effect'
+import { Tokens } from '#layers/auth/server/domain/ports'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { callApi, makeTestApp, sessionCookie, testAppDeps } from '#layers/core/server/testing'
@@ -39,12 +41,35 @@ const bearer = (token: string) => ({ authorization: `Bearer ${token}` })
 const jsonRpcError = (message: string) => ({ jsonrpc: '2.0', error: { code: -32001, message }, id: null })
 
 describe('before McpServer', () => {
-  it('answers any method but POST with 405, allow: POST and a JSON-RPC error, even with a valid token', async () => {
+  it('answers any method but POST with 405, allow: POST and a JSON-RPC error, with a valid token or none', async () => {
     for (const method of ['GET', 'DELETE', 'PUT', 'PATCH', 'OPTIONS']) {
-      const response = await app.mcp(new Request('http://localhost/mcp', { method, headers: bearer(claude.token) }))
-      expect(response.status).toBe(405)
-      expect(response.headers.get('allow')).toBe('POST')
-      expect(await response.json()).toEqual(jsonRpcError('Method not allowed'))
+      for (const headers of [bearer(claude.token), {}]) {
+        const response = await app.mcp(new Request('http://localhost/mcp', { method, headers }))
+        expect(response.status).toBe(405)
+        expect(response.headers.get('allow')).toBe('POST')
+        expect(await response.json()).toEqual(jsonRpcError('Method not allowed'))
+      }
+    }
+  })
+
+  it('checks the token before anything McpServer checks (Origin, Accept)', async () => {
+    expect((await app.mcp(mcpRequest(initializeMessage(), { origin: 'https://evil.example' }))).status).toBe(401)
+    expect((await app.mcp(mcpRequest(initializeMessage(), { accept: 'application/json' }))).status).toBe(401)
+  })
+
+  it('answers a failure to check the token with 500 and a JSON-RPC error, without www-authenticate', async () => {
+    const brokenTokens = Layer.succeed(Tokens, Tokens.of({
+      ...unusedTokens,
+      findActiveByHash: () => Effect.die(new Error('database is gone: SELECT * FROM api_tokens'))
+    }))
+    const broken = makeMcpHandler(Layer.mergeAll(makeAppLayer(testAppDeps(db)), brokenTokens))
+    try {
+      const response = await broken(mcpRequest(initializeMessage(), bearer(claude.token)))
+      expect(response.status).toBe(500)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(await response.json()).toEqual(jsonRpcError('Internal error'))
+    } finally {
+      await broken.dispose()
     }
   })
 
@@ -60,11 +85,26 @@ describe('before McpServer', () => {
     await unauthorized({ authorization: claude.token })
     await unauthorized(bearer('knbun_not-a-real-token'))
 
-    const { agents: [agent] } = { agents: await (await callApi(app, 'GET', '/api/workspaces/acme/agents', { as: ana })).json() }
-    await callApi(app, 'DELETE', `/api/workspaces/acme/agents/${claude.id}/tokens/${agent.tokens[0].id}`, { as: ana })
+    await revoke(claude)
     await unauthorized(bearer(claude.token))
   })
+
+  it('stops a session at once when its token is revoked (401)', async () => {
+    const asClaude = await connectMcp(app.mcp, claude.token)
+    await revoke(claude)
+    const response = await asClaude.send('tools/call', { name: 'get_workspace', arguments: {} })
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual(jsonRpcError('Invalid or revoked token'))
+  })
 })
+
+/** Revokes the agent's first (Default) token through the API, as its owner would. */
+async function revoke(agent: { id: string }) {
+  const [listed] = (await (await callApi(app, 'GET', '/api/workspaces/acme/agents', { as: ana })).json()).filter((a: { id: string }) => a.id === agent.id)
+  expect((await callApi(app, 'DELETE', `/api/workspaces/acme/agents/${agent.id}/tokens/${listed.tokens[0].id}`, { as: ana })).status).toBe(204)
+}
+
+const unusedTokens = new Proxy({}, { get: () => () => Effect.die(new Error('not used')) }) as typeof Tokens.Service
 
 describe('sessions', () => {
   it('opens a session on initialize, then lists and calls tools in it, all as JSON', async () => {
@@ -117,6 +157,36 @@ describe('sessions', () => {
     expect((await asGemini.call('list_issues', { include_closed: true })).json()).toMatchObject({ total: 0 })
   })
 
+  it('speaks each protocol revision of D23, and offers its newest to a client of another one', async () => {
+    for (const version of ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']) {
+      const message = { ...initializeMessage(), params: { ...initializeMessage().params, protocolVersion: version } }
+      const response = await app.mcp(mcpRequest(message, bearer(claude.token)))
+      expect(response.status).toBe(200)
+      expect((await response.json()).result.protocolVersion).toBe(version)
+    }
+    // MCP negotiation: the server answers with a version it speaks; a 2024-10-07-only client disconnects.
+    const old = { ...initializeMessage(), params: { ...initializeMessage().params, protocolVersion: '2024-10-07' } }
+    expect((await (await app.mcp(mcpRequest(old, bearer(claude.token)))).json()).result.protocolVersion).toBe('2025-11-25')
+  })
+
+  it('refuses initialize inside a session (400, as McpServer does), and the session still works', async () => {
+    const asClaude = await connectMcp(app.mcp, claude.token)
+    const reopened = await asClaude.send('initialize', initializeMessage().params)
+    expect(reopened.status).toBe(400)
+    expect(reopened.headers.get('mcp-session-id')).toBeNull()
+    expect((await reopened.json()).error).toMatchObject({ code: -32600, message: 'initialize must not include an MCP-Session-Id header' })
+    expect((await asClaude.call('get_workspace')).isError).toBe(false)
+  })
+
+  it('refuses a batch of JSON-RPC messages, as McpServer does', async () => {
+    const asClaude = await connectMcp(app.mcp, claude.token)
+    const response = await app.mcp(mcpRequest(
+      [{ jsonrpc: '2.0', id: 7, method: 'tools/list' }, { jsonrpc: '2.0', id: 8, method: 'tools/list' }],
+      { ...bearer(claude.token), 'mcp-session-id': asClaude.sessionId, 'mcp-protocol-version': PROTOCOL_VERSION }
+    ))
+    expect(response.status).toBe(400)
+  })
+
   it('refuses a session id with no owner with 404', async () => {
     const response = await app.mcp(mcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' },
       { ...bearer(claude.token), 'mcp-session-id': 'made-up', 'mcp-protocol-version': PROTOCOL_VERSION }))
@@ -141,6 +211,24 @@ describe('sessions', () => {
       expect((await second.call('list_issues', { include_closed: true })).json()).toMatchObject({ total: 0 })
     })
   })
+
+  it('does not count another user\'s refused attempt as a use of the session', async () => {
+    const two = makeMcpHandler(makeAppLayer(testAppDeps(db)), { maxSessions: 2 })
+    try {
+      const first = await connectMcp(two, claude.token)
+      const second = await connectMcp(two, claude.token)
+      expect((await first.send('tools/list', {}, bearer(gemini.token))).status).toBe(404)
+      await connectMcp(two, claude.token)
+
+      // The first is still the least recently used, so it is the one that went.
+      const stale = await first.send('tools/list', {})
+      expect(stale.status).toBe(404)
+      expect(await stale.json()).toEqual(jsonRpcError('Session not found'))
+      expect((await second.call('get_workspace')).isError).toBe(false)
+    } finally {
+      await two.dispose()
+    }
+  })
 })
 
 describe('transport changes accepted in D23', () => {
@@ -151,9 +239,15 @@ describe('transport changes accepted in D23', () => {
     expect(browser.status).toBe(403)
   })
 
-  it('answers invalid tool arguments with a JSON-RPC error on 2025-06-18', async () => {
+  it('answers invalid tool arguments with a JSON-RPC error on 2025-06-18, and a tool error on 2025-11-25', async () => {
     const asClaude = await connectMcp(app.mcp, claude.token)
     const response = await asClaude.send('tools/call', { name: 'get_issue', arguments: { identifier: 12 } })
     expect((await response.json()).error).toMatchObject({ code: -32602 })
+
+    const opened = await app.mcp(mcpRequest({ ...initializeMessage(), params: { ...initializeMessage().params, protocolVersion: '2025-11-25' } }, bearer(claude.token)))
+    const session = { ...bearer(claude.token), 'mcp-session-id': opened.headers.get('mcp-session-id')!, 'mcp-protocol-version': '2025-11-25' }
+    await app.mcp(mcpRequest({ jsonrpc: '2.0', method: 'notifications/initialized' }, session))
+    const newer = await app.mcp(mcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_issue', arguments: { identifier: 12 } } }, session))
+    expect((await newer.json()).result).toMatchObject({ isError: true })
   })
 })
