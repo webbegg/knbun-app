@@ -9,6 +9,7 @@ import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/use
 import { issues } from '#layers/issues/server/db/schema'
 import { createProjectRepository } from '../infrastructure/project-repository'
 import { createProjectUpdateRepository } from '../infrastructure/project-update-repository'
+import { createProjectMilestoneRepository } from '../infrastructure/project-milestone-repository'
 import { createProject, deleteProject, getProject, listProjects, updateProject } from './projects'
 import type { ProjectDeps } from './projects'
 
@@ -24,6 +25,7 @@ describe('projects', () => {
     deps = {
       projects: createProjectRepository(db),
       updates: createProjectUpdateRepository(db),
+      milestones: createProjectMilestoneRepository(db),
       workspaces: createWorkspaceRepository(db),
       events: { publish: (workspaceId, change) => published.push({ workspaceId, ...change }) }
     }

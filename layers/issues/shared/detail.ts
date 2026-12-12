@@ -15,6 +15,7 @@ interface TrackedFields {
   assigneeId: string | null
   parentId: string | null
   projectId: string | null
+  milestoneId: string | null
   labelIds: readonly string[]
 }
 
@@ -26,7 +27,8 @@ const TRACKED: [ScalarField, ActivityField][] = [
   ['priority', 'priority'],
   ['assigneeId', 'assignee'],
   ['parentId', 'parent'],
-  ['projectId', 'project']
+  ['projectId', 'project'],
+  ['milestoneId', 'milestone']
 ]
 
 const asText = (value: string | number | null | undefined) => value === null || value === undefined ? null : String(value)

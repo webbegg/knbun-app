@@ -81,6 +81,8 @@ export const updateIssueSchema = z.object({
   assigneeId: id.nullable().optional(),
   parentId: id.nullable().optional(),
   labelIds: labelIds.optional(),
-  projectId: id.nullable().optional()
+  projectId: id.nullable().optional(),
+  /** Must be a milestone of the project the issue ends up in. Changing the project clears it. */
+  milestoneId: id.nullable().optional()
 }).refine(patch => Object.values(patch).some(value => value !== undefined), 'Nothing to update')
 export type UpdateIssueInput = z.infer<typeof updateIssueSchema>

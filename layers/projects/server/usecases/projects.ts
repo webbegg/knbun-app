@@ -1,13 +1,15 @@
 import { conflict, forbidden, invalid, notFound } from '#layers/core/shared/errors'
 import type { WorkspaceEvents } from '#layers/core/shared/realtime'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
-import { canDeleteProjects, createProjectSchema, editProjectUpdateSchema, projectUpdateSchema, PROJECTS_PER_WORKSPACE_MAX, updateProjectSchema, UPDATES_PER_PROJECT_MAX } from '../../shared/projects'
-import type { CreateProjectInput, EditProjectUpdateInput, ProjectSummary, ProjectUpdate, ProjectUpdateInput, UpdateProjectInput } from '../../shared/projects'
-import type { ProjectRepository, ProjectUpdateRepository } from '../domain/ports'
+import type { Milestone } from '#layers/workspace/shared/types'
+import { canDeleteProjects, createMilestoneSchema, createProjectSchema, editProjectUpdateSchema, MILESTONES_PER_PROJECT_MAX, projectUpdateSchema, PROJECTS_PER_WORKSPACE_MAX, updateMilestoneSchema, updateProjectSchema, UPDATES_PER_PROJECT_MAX } from '../../shared/projects'
+import type { CreateMilestoneInput, CreateProjectInput, EditProjectUpdateInput, ProjectSummary, ProjectUpdate, ProjectUpdateInput, UpdateMilestoneInput, UpdateProjectInput } from '../../shared/projects'
+import type { ProjectMilestoneRepository, ProjectRepository, ProjectUpdateRepository } from '../domain/ports'
 
 export interface ProjectDeps {
   projects: ProjectRepository
   updates: ProjectUpdateRepository
+  milestones: ProjectMilestoneRepository
   workspaces: Pick<WorkspaceRepository, 'findMembership' | 'listMembers' | 'listTeamsWithStates'>
   /** Tells members' open apps that the projects changed. */
   events: WorkspaceEvents
@@ -15,6 +17,8 @@ export interface ProjectDeps {
   maxProjects?: number
   /** Defaults to UPDATES_PER_PROJECT_MAX. */
   maxUpdates?: number
+  /** Defaults to MILESTONES_PER_PROJECT_MAX. */
+  maxMilestones?: number
   /** Epoch ms; defaults to Date.now. */
   now?: () => number
 }
@@ -155,6 +159,54 @@ export async function editProjectUpdate(deps: ProjectDeps, actorId: string, slug
   }
   deps.events.publish(workspace.id, { issues: false })
   return edited
+}
+
+const milestoneTaken = (name: string) => conflict(`This project already has a milestone called "${name}"`)
+
+/** Any member may add one. Milestones reach the apps through the workspace shell. */
+export async function createMilestone(deps: ProjectDeps, actorId: string, slug: string, projectId: string, input: CreateMilestoneInput): Promise<Milestone> {
+  const data = createMilestoneSchema.parse(input)
+  const { workspace, teamIds } = await requireMember(deps, actorId, slug)
+  const project = await requireProject(deps, workspace.id, projectId, teamIds)
+  const milestone: Milestone = { id: crypto.randomUUID(), projectId: project.id, name: data.name, targetDate: data.targetDate ?? null }
+  const max = deps.maxMilestones ?? MILESTONES_PER_PROJECT_MAX
+  const result = await deps.milestones.create(milestone, max)
+  if (result === 'full') {
+    throw invalid(`A project can have up to ${max} milestones.`)
+  }
+  if (result === 'taken') {
+    throw milestoneTaken(milestone.name)
+  }
+  deps.events.publish(workspace.id, { issues: false })
+  return milestone
+}
+
+async function requireMilestone(deps: ProjectDeps, actorId: string, slug: string, projectId: string, milestoneId: string) {
+  const { workspace, teamIds } = await requireMember(deps, actorId, slug)
+  const project = await requireProject(deps, workspace.id, projectId, teamIds)
+  const milestone = await deps.milestones.find(project.id, milestoneId)
+  if (!milestone) {
+    throw notFound('Milestone not found')
+  }
+  return { workspace, milestone }
+}
+
+export async function updateMilestone(deps: ProjectDeps, actorId: string, slug: string, projectId: string, milestoneId: string, input: UpdateMilestoneInput): Promise<Milestone> {
+  const patch = updateMilestoneSchema.parse(input)
+  const { workspace, milestone } = await requireMilestone(deps, actorId, slug, projectId, milestoneId)
+  if (!await deps.milestones.update(milestone.id, patch)) {
+    throw milestoneTaken(patch.name ?? milestone.name)
+  }
+  deps.events.publish(workspace.id, { issues: false })
+  return { ...milestone, ...patch }
+}
+
+/** Its issues stay in the project, with no milestone. */
+export async function deleteMilestone(deps: ProjectDeps, actorId: string, slug: string, projectId: string, milestoneId: string): Promise<void> {
+  const { workspace, milestone } = await requireMilestone(deps, actorId, slug, projectId, milestoneId)
+  await deps.milestones.delete(milestone.id)
+  // Its issues changed, and their activity names it.
+  deps.events.publish(workspace.id, { issues: true })
 }
 
 export async function deleteProjectUpdate(deps: ProjectDeps, actorId: string, slug: string, projectId: string, updateId: string): Promise<void> {

@@ -6,7 +6,7 @@ import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
-import { labels, projects } from '#layers/workspace/server/db/schema'
+import { labels, projectMilestones, projects } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { createCommentRepository } from '#layers/issues/server/infrastructure/comment-repository'
@@ -14,6 +14,7 @@ import { createIssueRepository } from '#layers/issues/server/infrastructure/issu
 import type { IssueDeps } from '#layers/issues/server/usecases/issues'
 import { createProjectRepository } from '#layers/projects/server/infrastructure/project-repository'
 import { createProjectUpdateRepository } from '#layers/projects/server/infrastructure/project-update-repository'
+import { createProjectMilestoneRepository } from '#layers/projects/server/infrastructure/project-milestone-repository'
 import type { ProjectDeps } from '#layers/projects/server/usecases/projects'
 import { createAgentRepository } from '../infrastructure/agent-repository'
 import { createAgent } from '../usecases/agents'
@@ -60,6 +61,7 @@ describe('knbun MCP server', () => {
     const projectDeps: ProjectDeps = {
       projects: createProjectRepository(db),
       updates: createProjectUpdateRepository(db),
+      milestones: createProjectMilestoneRepository(db),
       workspaces,
       events: { publish: () => published.push('workspace') }
     }
@@ -155,6 +157,33 @@ describe('knbun MCP server', () => {
     expect(bad).toMatchObject({ isError: true, text: 'Unknown project "Gamma". Projects: Beta, Launch' })
   })
 
+  it('sets a milestone by name within the issue\'s project, and shows milestones on the project', async () => {
+    await db.insert(projectMilestones).values([
+      { id: 'm-alpha', projectId: 'p-launch', name: 'Alpha', targetDate: '2027-01-31' },
+      { id: 'm-ga', projectId: 'p-launch', name: 'GA' },
+      { id: 'm-b1', projectId: 'p-beta', name: 'B1' }
+    ])
+    await call('create_issue', { title: 'Landing page', project: 'Launch', status: 'Done' })
+    await call('create_issue', { title: 'Docs', project: 'Launch' })
+
+    expect((await call('update_issue', { identifier: 'AR-1', milestone: 'alpha' })).json()).toMatchObject({ project: 'Launch', milestone: 'Alpha' })
+    expect((await call('update_issue', { identifier: 'AR-1', milestone: 'B1' })).text).toBe('Unknown milestone "B1" in Launch. Milestones: Alpha, GA')
+    // Moving it to another project takes that project's milestone, or clears it.
+    expect((await call('update_issue', { identifier: 'AR-2', project: 'Beta', milestone: 'B1' })).json()).toMatchObject({ project: 'Beta', milestone: 'B1' })
+    expect((await call('update_issue', { identifier: 'AR-2', project: 'Launch' })).json()).toMatchObject({ project: 'Launch', milestone: null })
+    expect((await call('update_issue', { identifier: 'AR-1', milestone: null })).json().milestone).toBeNull()
+    await call('update_issue', { identifier: 'AR-1', milestone: 'Alpha' })
+
+    const timeline = (await call('get_issue', { identifier: 'AR-1' })).json().timeline.map((e: { text: string }) => e.text)
+    expect(timeline).toEqual(expect.arrayContaining(['moved it to the milestone Alpha', 'removed it from the milestone Alpha']))
+    expect((await call('get_project', { project: 'Launch' })).json().milestones).toEqual([
+      { name: 'Alpha', targetDate: '2027-01-31', progress: '1 of 1 issues completed' },
+      { name: 'GA', targetDate: null, progress: '0 of 0 issues completed' }
+    ])
+    const noProject = await call('create_issue', { title: 'Loose' })
+    expect((await call('update_issue', { identifier: noProject.json().identifier, milestone: 'GA' })).text).toBe('Put the issue in a project before choosing a milestone')
+  })
+
   it('sets, adds and removes labels by name, and filters by label', async () => {
     const created = (await call('create_issue', { title: 'Broken button', labels: ['ui', 'Bug'], assignee: 'me', status: 'Todo' })).json()
     expect(created.labels).toEqual(['Bug', 'UI'])
@@ -184,7 +213,7 @@ describe('knbun MCP server', () => {
 
   it('creates, updates, comments and reads back an issue, all as the agent', async () => {
     const created = (await call('create_issue', { title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'me' })).json()
-    expect(created).toEqual({ identifier: 'AR-1', title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'Claude', parent: null, labels: [], project: null })
+    expect(created).toEqual({ identifier: 'AR-1', title: 'Write docs', status: 'Todo', priority: 'High', assignee: 'Claude', parent: null, labels: [], project: null, milestone: null })
 
     await call('update_issue', { identifier: 'ar-1', status: 'started' })
     await call('add_comment', { identifier: 'AR-1', body: 'Working on it.' })

@@ -53,6 +53,15 @@ export interface Project {
   targetDate: string | null
 }
 
+/** A stage of a project. An issue of the project can be in one. */
+export interface Milestone {
+  id: string
+  projectId: string
+  name: string
+  /** "YYYY-MM-DD", or null. */
+  targetDate: string | null
+}
+
 /** Everything the app shell needs to render a workspace for the signed-in user. */
 export interface WorkspaceShell {
   workspace: Workspace
@@ -63,4 +72,6 @@ export interface WorkspaceShell {
   labels: Label[]
   /** By name. */
   projects: Project[]
+  /** Of every project, each project's in order: by target date, undated last. */
+  milestones: Milestone[]
 }

@@ -16,6 +16,7 @@ export interface IssueRecord {
   /** By label name. */
   labelIds: string[]
   projectId: string | null
+  milestoneId: string | null
   creatorId: string
   createdAt: number
   updatedAt: number
@@ -72,7 +73,8 @@ export interface IssueRepository {
   purgeDeletedBefore(cutoff: number): Promise<number>
   /**
    * Applies the patch (`labelIds` replaces the whole set) and records the changes as
-   * activity, atomically; undefined if missing or in the trash.
+   * activity, atomically; undefined if missing or in the trash. A project that isn't the
+   * workspace's, or a milestone that isn't the resulting project's, is stored as none.
    */
   update(id: string, patch: UpdateIssueInput, activity: { actorId: string, changes: ActivityChange[] }): Promise<IssueRecord | undefined>
   listActivity(issueId: string): Promise<IssueActivity[]>

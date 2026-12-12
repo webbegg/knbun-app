@@ -54,6 +54,7 @@ function submit() {
     parentId: props.parent?.id ?? null,
     labelIds: [...form.labelIds],
     projectId: form.projectId,
+    milestoneId: null,
     creatorId: user.value.id,
     createdAt: now,
     updatedAt: now,
