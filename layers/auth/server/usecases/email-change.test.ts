@@ -7,12 +7,19 @@ import { RESEND_COOLDOWN_MS, VERIFY_TTL_MS } from '../../shared/verification'
 import { emailVerifications, users } from '../db/schema'
 import { createUserRepository } from '../infrastructure/user-repository'
 import { createEmailVerificationRepository } from '../infrastructure/email-verification-repository'
-import { requestEmailChange, sendVerificationEmail, verifyEmail } from './verification'
-import type { EmailChangeDeps } from './verification'
+import { MailUnavailable } from '#layers/core/shared/errors'
+import * as UseCases from './verification'
+import { runAuth } from './testing'
+import type { AuthTestDeps } from './testing'
+
+const requestEmailChange = (deps: AuthTestDeps, userId: string, input: { email: string, password: string }) =>
+  runAuth(deps, UseCases.requestEmailChange(userId, input, deps.appUrl!))
+const sendVerificationEmail = (deps: AuthTestDeps, userId: string) => runAuth(deps, UseCases.sendVerificationEmail(userId, deps.appUrl!))
+const verifyEmail = (deps: AuthTestDeps, token: string) => runAuth(deps, UseCases.verifyEmail(token))
 
 describe('changing the email address', () => {
   let db: Db
-  let deps: EmailChangeDeps
+  let deps: AuthTestDeps
   let clock: number
   let sent: MailMessage[]
 
@@ -153,7 +160,7 @@ describe('changing the email address', () => {
 
   it('lets the person retry at once when the link could not be sent', async () => {
     deps.mailer = { send: () => Promise.reject(new Error('provider down')) }
-    await expect(request('ana@new.example')).rejects.toThrow('provider down')
+    await expect(request('ana@new.example')).rejects.toBeInstanceOf(MailUnavailable)
     expect(await db.select().from(emailVerifications)).toEqual([])
   })
 
@@ -163,7 +170,7 @@ describe('changing the email address', () => {
       createdAt: new Date(clock), expiresAt: new Date(clock + VERIFY_TTL_MS)
     })
 
-    expect(await deps.verifications.applyChange('forged', clock)).toBe(false)
+    expect(await deps.verifications!.applyChange('forged', clock)).toBe(false)
     expect((await account('bot')).email).toBe('bot@agents.knbun.invalid')
   })
 

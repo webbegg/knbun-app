@@ -20,6 +20,7 @@ beforeAll(async () => {
     bus: createEventBus(),
     rateLimiter: (_, options) => createRateLimiter(options),
     trustProxy: false,
+    appUrl: () => 'https://knbun.test',
     session: { password: 'a-test-password-that-is-long-enough!', secure: true }
   })
 })

@@ -1,23 +1,13 @@
-import { conflict, forbidden, invalid, notFound } from '#layers/core/shared/errors'
+import { Clock, Effect } from 'effect'
+import { Conflict, Forbidden, Invalid, NotFound } from '#layers/core/shared/errors'
 import { escapeHtml } from '#layers/core/server/mail/mailer'
-import type { Mailer, MailMessage } from '#layers/core/server/mail/mailer'
+import type { MailMessage } from '#layers/core/server/mail/mailer'
+import { Mail } from '#layers/core/server/mail/service'
 import { EMAILS_PER_DAY, RESEND_COOLDOWN_MS, VERIFY_PREFIX, VERIFY_TTL_MS } from '../../shared/verification'
-import type { EmailVerificationRepository, LinkPurpose, PasswordHasher, UserRepository } from '../domain/ports'
-import { generateSecret, hashSecret, secretPattern } from './secrets'
-
-export interface VerificationDeps {
-  users: Pick<UserRepository, 'findById'>
-  verifications: EmailVerificationRepository
-  mailer: Mailer
-  /** Origin the link points at, e.g. https://knbun.example.com. */
-  appUrl: string
-  now?: () => number
-}
-
-export interface EmailChangeDeps extends VerificationDeps {
-  users: Pick<UserRepository, 'findById' | 'findByEmail'>
-  hasher: Pick<PasswordHasher, 'verify'>
-}
+import { EmailVerifications, Users } from '../domain/ports'
+import type { LinkPurpose } from '../domain/ports'
+import { generateSecret, hashSecret, secretPattern } from '../domain/secrets'
+import { PasswordHasher } from '../session/hasher'
 
 const VERIFY_PATTERN = secretPattern(VERIFY_PREFIX)
 const INVALID_LINK = 'This verification link is not valid'
@@ -58,122 +48,131 @@ function changedNotice(name: string, email: string): Omit<MailMessage, 'to'> {
 }
 
 /**
- * Creates a link (within the email limits) and mails it with `message`. The link is
- * taken back if the email can't be sent, so the person can retry at once.
+ * Creates a link (within the email limits) and mails it with `message`, pointing at
+ * `appUrl`. The link is taken back if the email can't be sent, so the person can retry at
+ * once. Fails with `MailUnavailable` when the provider refused it.
  */
-async function mailLink(
-  deps: VerificationDeps,
+const mailLink = Effect.fn('auth.mailLink')(function* (
   link: { userId: string, purpose: LinkPurpose, email: string },
+  appUrl: string,
   message: (url: string) => Omit<MailMessage, 'to'>
-): Promise<string> {
-  const now = (deps.now ?? Date.now)()
+) {
+  const verifications = yield* EmailVerifications
+  const mail = yield* Mail
+  const now = yield* Clock.currentTimeMillis
   const token = generateSecret(VERIFY_PREFIX)
   const id = crypto.randomUUID()
-  const created = await deps.verifications.create(
-    { id, ...link, tokenHash: await hashSecret(token), createdAt: now, expiresAt: now + VERIFY_TTL_MS },
+  const tokenHash = yield* Effect.promise(() => hashSecret(token))
+  const created = yield* verifications.create(
+    { id, ...link, tokenHash, createdAt: now, expiresAt: now + VERIFY_TTL_MS },
     { cooldownMs: RESEND_COOLDOWN_MS, perDay: EMAILS_PER_DAY }
   )
   if (!created) {
-    const { count } = await deps.verifications.recent(link.userId, now - DAY_MS)
-    throw conflict(count >= EMAILS_PER_DAY
-      ? 'We\'ve sent you several emails today. Check your spam folder, or try again tomorrow.'
-      : 'We just sent you an email. Wait a minute before asking for another.')
+    const { count } = yield* verifications.recent(link.userId, now - DAY_MS)
+    return yield* new Conflict({
+      message: count >= EMAILS_PER_DAY
+        ? 'We\'ve sent you several emails today. Check your spam folder, or try again tomorrow.'
+        : 'We just sent you an email. Wait a minute before asking for another.'
+    })
   }
-  try {
-    await deps.mailer.send({ to: link.email, ...message(`${deps.appUrl}/verify-email/${token}`) })
-  } catch (error) {
-    // Nothing went out, so don't let this link count against the cooldown.
-    await deps.verifications.delete(id)
-    throw error
-  }
+  // Nothing went out, so don't let this link count against the cooldown.
+  yield* Effect.onError(
+    mail.send({ to: link.email, ...message(`${appUrl}/verify-email/${token}`) }),
+    () => verifications.delete(id)
+  )
   return id
-}
+})
 
-/** Mails the account a fresh verification link, unless it is already verified. */
-export async function sendVerificationEmail(deps: VerificationDeps, userId: string): Promise<{ sent: boolean }> {
-  const user = await deps.users.findById(userId)
+/** The human account `userId`, or `NotFound`. */
+const humanAccount = Effect.fn('auth.humanAccount')(function* (userId: string) {
+  const user = yield* (yield* Users).findById(userId)
   if (!user || user.kind !== 'human') {
-    throw notFound('Account not found')
+    return yield* new NotFound({ message: 'Account not found' })
   }
+  return user
+})
+
+/** Mails the account a fresh verification link to `appUrl`, unless it is already verified. */
+export const sendVerificationEmail = Effect.fn('auth.sendVerificationEmail')(function* (userId: string, appUrl: string) {
+  const user = yield* humanAccount(userId)
   if (user.emailVerified) {
     return { sent: false }
   }
-  await mailLink(deps, { userId, purpose: 'verify', email: user.email }, url => verificationEmail(user.name, url))
+  yield* mailLink({ userId, purpose: 'verify', email: user.email }, appUrl, url => verificationEmail(user.name, url))
   return { sent: true }
-}
+})
 
 /**
  * Starts moving the account to `email`: checks the password, then mails a link to the new
  * address. The account keeps its address until the link is used; only the latest request
  * works. `email` must already be normalized (trimmed, lowercase), as the schema does.
  */
-export async function requestEmailChange(
-  deps: EmailChangeDeps,
+export const requestEmailChange = Effect.fn('auth.requestEmailChange')(function* (
   userId: string,
-  input: { email: string, password: string }
-): Promise<{ sent: true }> {
-  const user = await deps.users.findById(userId)
-  if (!user || user.kind !== 'human') {
-    throw notFound('Account not found')
-  }
-  if (!await deps.hasher.verify(user.passwordHash, input.password)) {
-    throw forbidden('That password isn\'t right')
+  input: { email: string, password: string },
+  appUrl: string
+) {
+  const user = yield* humanAccount(userId)
+  if (!(yield* (yield* PasswordHasher).verify(user.passwordHash, input.password))) {
+    return yield* new Forbidden({ message: 'That password isn\'t right' })
   }
   if (input.email === user.email) {
-    throw invalid('That is already your email')
+    return yield* new Invalid({ message: 'That is already your email' })
   }
-  if (await deps.users.findByEmail(input.email)) {
-    throw conflict('Another account uses that email')
+  if (yield* (yield* Users).findByEmail(input.email)) {
+    return yield* new Conflict({ message: 'Another account uses that email' })
   }
-  const id = await mailLink(deps, { userId, purpose: 'change', email: input.email }, url => changeEmail(user.name, url))
-  await deps.verifications.retireChanges(userId, id, (deps.now ?? Date.now)())
-  return { sent: true }
-}
+  const id = yield* mailLink({ userId, purpose: 'change', email: input.email }, appUrl, url => changeEmail(user.name, url))
+  yield* (yield* EmailVerifications).retireChanges(userId, id, yield* Clock.currentTimeMillis)
+  return { sent: true as const }
+})
 
 /** Moves the account to the address of a 'change' link, then tells the old address. */
-async function applyChange(deps: VerificationDeps, link: { id: string, userId: string, email: string }, name: string) {
-  const result = await deps.verifications.applyChange(link.id, (deps.now ?? Date.now)())
+const applyChange = Effect.fn('auth.applyChange')(function* (link: { id: string, userId: string, email: string }, name: string) {
+  const result = yield* (yield* EmailVerifications).applyChange(link.id, yield* Clock.currentTimeMillis)
   if (result === 'taken') {
-    throw conflict('Another account now uses that email. Ask for the change again with a different address.')
+    return yield* new Conflict({ message: 'Another account now uses that email. Ask for the change again with a different address.' })
   }
   if (!result) {
-    throw conflict('This verification link can no longer be used. Ask for a new one.')
+    return yield* new Conflict({ message: 'This verification link can no longer be used. Ask for a new one.' })
   }
-  try {
-    await deps.mailer.send({ to: result.previousEmail, ...changedNotice(name, link.email) })
-  } catch (error) {
-    // The change is done; a lost notice must not make it look failed.
-    console.error('[knbun] could not send the email-changed notice', error)
-  }
-}
+  // The change is done; a lost notice must not make it look failed.
+  yield* (yield* Mail).send({ to: result.previousEmail, ...changedNotice(name, link.email) }).pipe(
+    Effect.catch(() => Effect.sync(() => console.error('[knbun] could not send the email-changed notice')))
+  )
+})
+
 /**
  * Uses a verification link: verifies the account's address, or, for a 'change' link,
  * moves the account to the new one (returned as `email`). Following a used link again
  * is harmless.
  */
-export async function verifyEmail(deps: VerificationDeps, token: string): Promise<{ userId: string, email?: string }> {
-  const link = VERIFY_PATTERN.test(token) ? await deps.verifications.findByHash(await hashSecret(token)) : undefined
+export const verifyEmail = Effect.fn('auth.verifyEmail')(function* (token: string) {
+  const verifications = yield* EmailVerifications
+  const link = VERIFY_PATTERN.test(token)
+    ? yield* verifications.findByHash(yield* Effect.promise(() => hashSecret(token)))
+    : undefined
   if (!link) {
-    throw notFound(INVALID_LINK)
+    return yield* new NotFound({ message: INVALID_LINK })
   }
-  const user = await deps.users.findById(link.userId)
+  const user = yield* (yield* Users).findById(link.userId)
   const ownsAddress = user?.email === link.email
-  const done = link.purpose === 'change' ? { userId: link.userId, email: link.email } : { userId: link.userId }
+  const done: { userId: string, email?: string } = link.purpose === 'change' ? { userId: link.userId, email: link.email } : { userId: link.userId }
   if (link.usedAt !== null && ownsAddress && user.emailVerified) {
     return done
   }
-  if (link.expiresAt <= (deps.now ?? Date.now)()) {
-    throw conflict('This verification link has expired. Ask for a new one.')
+  if (link.expiresAt <= (yield* Clock.currentTimeMillis)) {
+    return yield* new Conflict({ message: 'This verification link has expired. Ask for a new one.' })
   }
   if (link.purpose === 'change') {
     if (!user || user.kind !== 'human') {
-      throw notFound(INVALID_LINK)
+      return yield* new NotFound({ message: INVALID_LINK })
     }
-    await applyChange(deps, link, user.name)
+    yield* applyChange(link, user.name)
     return done
   }
-  if (!ownsAddress || !await deps.verifications.consume(link.id, (deps.now ?? Date.now)())) {
-    throw conflict('This verification link can no longer be used. Ask for a new one.')
+  if (!ownsAddress || !(yield* verifications.consume(link.id, yield* Clock.currentTimeMillis))) {
+    return yield* new Conflict({ message: 'This verification link can no longer be used. Ask for a new one.' })
   }
-  return { userId: link.userId }
-}
+  return done
+})

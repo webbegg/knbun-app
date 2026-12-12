@@ -1,3 +1,5 @@
+import { Context } from 'effect'
+import type { Effect } from 'effect'
 import type { PublicUser } from '../../shared/schemas'
 import type { TokenSummary } from '../../shared/tokens'
 
@@ -75,7 +77,11 @@ export interface TokenRepository {
   revoke(id: string, userId: string, at: number): Promise<boolean>
 }
 
-export interface PasswordHasher {
-  hash(plain: string): Promise<string>
-  verify(hash: string, plain: string): Promise<boolean>
-}
+/** A Promise port, as an Effect service: each method an Effect that never fails (a failed query is a defect). */
+type AsEffects<T> = { readonly [K in keyof T]: T[K] extends (...args: infer A) => Promise<infer R> ? (...args: A) => Effect.Effect<R> : never }
+
+/** Accounts: the Effect face of `UserRepository`. */
+export class Users extends Context.Service<Users, AsEffects<UserRepository>>()('knbun/auth/Users') {}
+
+/** Verification and email-change links: the Effect face of `EmailVerificationRepository`. */
+export class EmailVerifications extends Context.Service<EmailVerifications, AsEffects<EmailVerificationRepository>>()('knbun/auth/EmailVerifications') {}

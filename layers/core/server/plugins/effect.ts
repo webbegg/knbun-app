@@ -12,6 +12,7 @@ export default defineNitroPlugin((nitro) => {
     bus: useEventBus(),
     rateLimiter: useRateLimiter,
     trustProxy: Boolean(useRuntimeConfig().trustProxy),
+    appUrl: useAppUrl,
     session
   })
   setEffectApp(app)

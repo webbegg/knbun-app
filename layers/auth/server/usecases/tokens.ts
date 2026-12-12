@@ -1,6 +1,6 @@
 import { notFound, unauthorized } from '#layers/core/shared/errors'
 import type { TokenRepository, TokenSummary } from '../domain/ports'
-import { generateSecret, hashSecret as hashToken, secretPattern } from './secrets'
+import { generateSecret, hashSecret as hashToken, secretPattern } from '../domain/secrets'
 
 export interface TokenDeps {
   tokens: TokenRepository

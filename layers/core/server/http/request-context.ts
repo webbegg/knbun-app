@@ -1,4 +1,4 @@
-import { Context, Layer } from 'effect'
+import { Context, Effect, Layer } from 'effect'
 import { getRequestHeader, getRequestIP } from 'h3'
 import type { H3Event } from 'h3'
 import { clientIp, createRateLimiter } from './rate-limit'
@@ -22,11 +22,23 @@ export class RequestIp extends Context.Service<RequestIp, {
   }
 }
 
+/**
+ * The origin that links in emails point at. Live: `useAppUrl` (NUXT_APP_URL; the request's
+ * origin only in dev). A missing NUXT_APP_URL in production is a defect (500), as before.
+ */
+export class AppUrl extends Context.Service<AppUrl, {
+  readonly of: (event: H3Event) => Effect.Effect<string>
+}>()('knbun/core/AppUrl') {
+  static layerFrom(appUrl: (event: H3Event) => string) {
+    return Layer.succeed(AppUrl, AppUrl.of({ of: event => Effect.sync(() => appUrl(event)) }))
+  }
+}
+
 /** One shared rate limiter per name, for the life of the process. */
 export class RateLimiters extends Context.Service<RateLimiters, {
   readonly get: (name: string, options: { max: number, windowMs: number }) => RateLimiter
 }>()('knbun/core/RateLimiters') {
-  /** Over an existing registry, e.g. `useRateLimiter`, so old and new routes share counts. */
+  /** Over an existing registry, e.g. `useRateLimiter`, so a limiter name means one count per process. */
   static layerFrom(get: (name: string, options: { max: number, windowMs: number }) => RateLimiter) {
     return Layer.succeed(RateLimiters, RateLimiters.of({ get }))
   }

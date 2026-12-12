@@ -7,12 +7,17 @@ import { EMAILS_PER_DAY, RESEND_COOLDOWN_MS, VERIFY_TTL_MS } from '../../shared/
 import { emailVerifications, users } from '../db/schema'
 import { createUserRepository } from '../infrastructure/user-repository'
 import { createEmailVerificationRepository } from '../infrastructure/email-verification-repository'
-import { sendVerificationEmail, verifyEmail } from './verification'
-import type { VerificationDeps } from './verification'
+import { MailUnavailable } from '#layers/core/shared/errors'
+import * as UseCases from './verification'
+import { runAuth } from './testing'
+import type { AuthTestDeps } from './testing'
+
+const sendVerificationEmail = (deps: AuthTestDeps, userId: string) => runAuth(deps, UseCases.sendVerificationEmail(userId, deps.appUrl!))
+const verifyEmail = (deps: AuthTestDeps, token: string) => runAuth(deps, UseCases.verifyEmail(token))
 
 describe('email verification', () => {
   let db: Db
-  let deps: VerificationDeps
+  let deps: AuthTestDeps
   let clock: number
   let sent: MailMessage[]
 
@@ -125,7 +130,8 @@ describe('email verification', () => {
 
   it('lets the person retry at once when the email could not be sent', async () => {
     deps.mailer = { send: () => Promise.reject(new Error('provider down')) }
-    await expect(sendVerificationEmail(deps, 'ana')).rejects.toThrow('provider down')
+    // The provider's error is logged by the Mail service; the use-case fails with MailUnavailable (503 at the edge).
+    await expect(sendVerificationEmail(deps, 'ana')).rejects.toBeInstanceOf(MailUnavailable)
     expect(await db.select().from(emailVerifications)).toEqual([])
 
     deps.mailer = {

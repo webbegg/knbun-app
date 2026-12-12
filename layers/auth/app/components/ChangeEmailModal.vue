@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { changeEmailSchema } from '#layers/auth/shared/schemas'
+import { changeEmailFormSchema } from '#layers/auth/shared/schemas'
 
 /** New address and current password. The change waits for the link mailed to the new address. */
 const open = defineModel<boolean>('open', { default: false })
@@ -55,7 +55,7 @@ async function submit() {
       <UForm
         v-else
         id="change-email"
-        :schema="changeEmailSchema"
+        :schema="changeEmailFormSchema"
         :state="form"
         class="space-y-4"
         @submit="submit"

@@ -1,5 +1,5 @@
 import { conflict, forbidden, notFound } from '#layers/core/shared/errors'
-import { generateSecret, hashSecret, secretPattern } from '#layers/auth/server/usecases/secrets'
+import { generateSecret, hashSecret, secretPattern } from '#layers/auth/server/domain/secrets'
 import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
 import { createInviteSchema, INVITE_PREFIX, INVITE_TTL_MS } from '../../shared/invites'
 import type { CreateInviteInput, Invite, InvitePreview } from '../../shared/invites'
