@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { PROJECT_STATUSES } from '#layers/workspace/shared/domain'
+import { isOnProject } from '#layers/projects/shared/projects'
+import type { Member } from '#layers/workspace/shared/types'
 
 defineOptions({ name: 'ProjectsPage' })
 
-/** Every project of the workspace: status, name, lead, target date and progress. */
+/** Every project of the workspace, or only yours: status, name, lead, members, target date, health and progress. */
 const { slug, data: shell } = useCurrentWorkspace()
+const { user } = useUserSession()
 // isPending: only before the first data. isLoading is true on every refetch (e.g. live updates).
 const { data: projects, isPending } = useProjectsQuery(slug)
 
@@ -19,14 +22,23 @@ watch(() => route.query.new, (value) => {
   }
 }, { immediate: true })
 
+/** "My projects": those you lead or are a member of. Kept in the URL, so it survives a reload. */
+const mine = computed({
+  get: () => route.query.filter === 'mine',
+  set: value => navigateTo({ query: { ...route.query, filter: value ? 'mine' : undefined } }, { replace: true })
+})
+const shown = computed(() => (projects.value ?? []).filter(p => !mine.value || isOnProject(p, user.value?.id ?? '')))
+
 /** In status order (in progress first, like Linear), then by name. */
 const STATUS_ORDER = ['started', 'planned', 'paused', 'backlog', 'completed', 'canceled']
-const sorted = computed(() => [...projects.value ?? []].sort((a, b) =>
+const sorted = computed(() => [...shown.value].sort((a, b) =>
   STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })))
 
 const statusLabel = (status: string) => PROJECT_STATUSES.find(s => s.value === status)?.label ?? status
 const leadName = (id: string | null) => id ? shell.value?.members.find(m => m.id === id)?.name : undefined
 const leadMember = (id: string | null) => id ? shell.value?.members.find(m => m.id === id) ?? null : null
+const MEMBERS_SHOWN = 3
+const membersOf = (ids: readonly string[]) => ids.map(id => shell.value?.members.find(m => m.id === id)).filter((m): m is Member => m !== undefined)
 const formatDate = (day: string) =>
   new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`))
 
@@ -34,7 +46,12 @@ registerCommands('projects:page', () => ({
   id: 'projects-page',
   label: 'Projects',
   order: 4,
-  items: [{ id: 'projects-create', label: 'Create project', icon: 'i-lucide-plus', shortcut: 'c', onSelect: () => { createOpen.value = true } }]
+  items: [
+    { id: 'projects-create', label: 'Create project', icon: 'i-lucide-plus', shortcut: 'c', onSelect: () => { createOpen.value = true } },
+    mine.value
+      ? { id: 'projects-all', label: 'Show all projects', icon: 'i-lucide-boxes', onSelect: () => { mine.value = false } }
+      : { id: 'projects-mine', label: 'Show my projects', icon: 'i-lucide-user-round', onSelect: () => { mine.value = true } }
+  ]
 }))
 </script>
 
@@ -43,6 +60,28 @@ registerCommands('projects:page', () => ({
     <template #header>
       <UDashboardNavbar title="Projects">
         <template #right>
+          <div
+            role="group"
+            aria-label="Show"
+            class="flex items-center gap-0.5"
+          >
+            <UButton
+              label="All projects"
+              size="xs"
+              color="neutral"
+              :variant="mine ? 'ghost' : 'soft'"
+              :aria-pressed="!mine"
+              @click="mine = false"
+            />
+            <UButton
+              label="My projects"
+              size="xs"
+              color="neutral"
+              :variant="mine ? 'soft' : 'ghost'"
+              :aria-pressed="mine"
+              @click="mine = true"
+            />
+          </div>
           <UButton
             icon="i-lucide-plus"
             label="New project"
@@ -64,6 +103,15 @@ registerCommands('projects:page', () => ({
           class="h-11 w-full"
         />
       </div>
+
+      <UEmpty
+        v-else-if="sorted.length === 0 && mine && (projects?.length ?? 0) > 0"
+        icon="i-lucide-user-round"
+        title="You're not on any project"
+        description="Projects you lead or are a member of show here."
+        :actions="[{ label: 'Show all projects', color: 'neutral', variant: 'outline', onClick: () => { mine = false } }]"
+        class="m-auto"
+      />
 
       <UEmpty
         v-else-if="sorted.length === 0"
@@ -92,6 +140,10 @@ registerCommands('projects:page', () => ({
             role="columnheader"
             class="hidden w-28 md:block"
           >Lead</span>
+          <span
+            role="columnheader"
+            class="hidden w-20 lg:block"
+          >Members</span>
           <span
             role="columnheader"
             class="hidden w-28 sm:block"
@@ -129,6 +181,21 @@ registerCommands('projects:page', () => ({
               <IssueAssigneeAvatar :member="leadMember(project.leadId)" />
               <span class="truncate">{{ leadName(project.leadId) }}</span>
             </template>
+          </span>
+          <span
+            role="cell"
+            class="hidden w-20 items-center gap-1 text-mini text-muted lg:flex"
+            :title="membersOf(project.memberIds).map(m => m.name).join(', ')"
+          >
+            <span class="flex -space-x-1">
+              <IssueAssigneeAvatar
+                v-for="member in membersOf(project.memberIds).slice(0, MEMBERS_SHOWN)"
+                :key="member.id"
+                :member="member"
+                class="ring-1 ring-default"
+              />
+            </span>
+            <span v-if="membersOf(project.memberIds).length > MEMBERS_SHOWN">+{{ membersOf(project.memberIds).length - MEMBERS_SHOWN }}</span>
           </span>
           <span
             role="cell"

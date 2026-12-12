@@ -92,6 +92,7 @@ async function confirmDelete() {
 
 const updatesSection = ref<{ startComposing: () => void } | null>(null)
 const milestonesSection = ref<{ startAdding: () => void } | null>(null)
+const membersPicker = ref<{ openPicker: () => void } | null>(null)
 
 registerCommands('projects:detail', () => ({
   id: 'project',
@@ -101,6 +102,8 @@ registerCommands('projects:detail', () => ({
     ? [
         { id: 'project-update', label: 'Write project update', icon: 'i-lucide-pen-line', onSelect: () => updatesSection.value?.startComposing() },
         { id: 'project-milestone', label: 'Add milestone', icon: 'i-lucide-milestone', onSelect: () => milestonesSection.value?.startAdding() },
+        // After the palette closes, so its focus handling doesn't close the picker again.
+        { id: 'project-members', label: 'Add or remove project members', icon: 'i-lucide-users-round', onSelect: () => setTimeout(() => membersPicker.value?.openPicker(), 0) },
         ...canDelete.value
           ? [{ id: 'project-delete', label: `Delete ${project.value.name}…`, icon: 'i-lucide-trash-2', onSelect: () => { confirmingDelete.value = true } }]
           : []
@@ -169,14 +172,21 @@ registerCommands('projects:detail', () => ({
               @save="save({ name: $event })"
             />
           </div>
-          <ProjectPropertyControls
-            :status="project.status"
-            :lead-id="project.leadId"
-            :target-date="project.targetDate"
-            @update:status="save({ status: $event })"
-            @update:lead-id="save({ leadId: $event })"
-            @update:target-date="save({ targetDate: $event })"
-          />
+          <div class="flex flex-wrap items-center gap-1.5">
+            <ProjectPropertyControls
+              :status="project.status"
+              :lead-id="project.leadId"
+              :target-date="project.targetDate"
+              @update:status="save({ status: $event })"
+              @update:lead-id="save({ leadId: $event })"
+              @update:target-date="save({ targetDate: $event })"
+            />
+            <ProjectMembers
+              ref="membersPicker"
+              :project-id="project.id"
+              :member-ids="project.memberIds"
+            />
+          </div>
           <IssueMarkdownEditor
             v-model="description"
             placeholder="Add a summary or a plan…"
