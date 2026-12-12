@@ -30,6 +30,8 @@ export interface ProjectSummary extends Project {
   health: ProjectHealth | null
   /** When the latest update was posted (epoch ms), or null. */
   lastUpdateAt: number | null
+  /** People on it besides the lead, in the order they were added. */
+  memberIds: string[]
 }
 
 /** A post on a project: how it's going, and why. */
@@ -127,6 +129,11 @@ export function issuesProgress(issues: readonly { stateId: string }[], stateType
     completed: types.filter(type => type === 'completed').length,
     total: types.filter(type => type !== 'canceled').length
   }
+}
+
+/** Whether someone is on the project, as its lead or a member: "my projects". */
+export function isOnProject(project: Pick<ProjectSummary, 'leadId' | 'memberIds'>, userId: string): boolean {
+  return userId !== '' && (project.leadId === userId || project.memberIds.includes(userId))
 }
 
 /** Completed share of the project, 0–1 (0 with nothing to do). */

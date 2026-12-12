@@ -26,6 +26,12 @@ export interface ProjectRepository {
   update(id: string, patch: ProjectPatch): Promise<boolean>
   /** Its issues stay, out of any project. */
   delete(id: string): Promise<void>
+  /**
+   * Adds them unless they aren't a member of the workspace (false), checked in the same
+   * statement. Adding someone already on it changes nothing.
+   */
+  addMember(workspaceId: string, projectId: string, userId: string): Promise<boolean>
+  removeMember(projectId: string, userId: string): Promise<void>
 }
 
 export interface ProjectMilestoneRepository {

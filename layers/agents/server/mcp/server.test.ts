@@ -6,7 +6,7 @@ import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
-import { labels, projectMilestones, projects } from '#layers/workspace/server/db/schema'
+import { labels, projectMembers, projectMilestones, projects } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { createCommentRepository } from '#layers/issues/server/infrastructure/comment-repository'
@@ -94,6 +94,12 @@ describe('knbun MCP server', () => {
       health: 'At risk',
       updates: [{ by: 'Claude', health: 'At risk', body: 'Blocked on the vendor' }]
     })
+  })
+
+  it('names the project\'s members', async () => {
+    expect((await call('get_project', { project: 'Launch' })).json().members).toEqual([])
+    await db.insert(projectMembers).values({ projectId: 'p-launch', userId: 'ana' })
+    expect((await call('get_project', { project: 'Launch' })).json().members).toEqual(['Ana'])
   })
 
   it('explains an unknown project or health', async () => {

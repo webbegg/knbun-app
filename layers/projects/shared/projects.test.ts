@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { createProjectSchema, issuesProgress, progressRatio } from './projects'
+import { createProjectSchema, isOnProject, issuesProgress, progressRatio } from './projects'
+
+describe('isOnProject', () => {
+  it('counts its members and its lead', () => {
+    const project = { leadId: 'ana', memberIds: ['mia', 'max'] }
+    expect(isOnProject(project, 'mia')).toBe(true)
+    expect(isOnProject(project, 'ana')).toBe(true)
+    expect(isOnProject(project, 'eve')).toBe(false)
+    expect(isOnProject({ leadId: null, memberIds: [] }, '')).toBe(false)
+  })
+})
 
 describe('issuesProgress', () => {
   it('counts completed issues out of all but the canceled', () => {

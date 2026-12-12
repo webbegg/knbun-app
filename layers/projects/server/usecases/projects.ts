@@ -161,6 +161,24 @@ export async function editProjectUpdate(deps: ProjectDeps, actorId: string, slug
   return edited
 }
 
+/** Any member may add workspace members to a project. Adding someone already on it is fine. */
+export async function addProjectMember(deps: ProjectDeps, actorId: string, slug: string, projectId: string, userId: string): Promise<void> {
+  const { workspace, teamIds } = await requireMember(deps, actorId, slug)
+  const project = await requireProject(deps, workspace.id, projectId, teamIds)
+  if (!await deps.projects.addMember(workspace.id, project.id, userId)) {
+    throw invalid('Only members of this workspace can be on its projects')
+  }
+  deps.events.publish(workspace.id, { issues: false })
+}
+
+/** Any member may take someone off a project. Removing someone not on it is fine. */
+export async function removeProjectMember(deps: ProjectDeps, actorId: string, slug: string, projectId: string, userId: string): Promise<void> {
+  const { workspace, teamIds } = await requireMember(deps, actorId, slug)
+  const project = await requireProject(deps, workspace.id, projectId, teamIds)
+  await deps.projects.removeMember(project.id, userId)
+  deps.events.publish(workspace.id, { issues: false })
+}
+
 const milestoneTaken = (name: string) => conflict(`This project already has a milestone called "${name}"`)
 
 /** Any member may add one. Milestones reach the apps through the workspace shell. */

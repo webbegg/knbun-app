@@ -60,6 +60,8 @@ export function createMemberRepository(db: Db): MemberRepository {
           WHERE workspace_id = ${workspaceId} AND user_id = ${userId}
           AND (role <> 'owner' OR ${anotherOwner(workspaceId, userId)})`),
         db.run(sql`DELETE FROM team_members WHERE user_id = ${userId} AND team_id IN ${workspaceTeams} AND ${gone}`),
+        db.run(sql`DELETE FROM project_members WHERE user_id = ${userId}
+          AND project_id IN (SELECT id FROM projects WHERE workspace_id = ${workspaceId}) AND ${gone}`),
         db.run(sql`INSERT INTO issue_activity (id, issue_id, actor_id, field, from_value, to_value, created_at)
           SELECT lower(hex(randomblob(16))), id, ${actorId}, 'assignee', ${userId}, NULL, ${at}
           FROM issues WHERE assignee_id = ${userId} AND team_id IN ${workspaceTeams} AND ${gone}`),
