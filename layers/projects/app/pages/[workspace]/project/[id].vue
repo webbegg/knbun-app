@@ -9,8 +9,9 @@ defineOptions({ name: 'ProjectPage' })
 const route = useRoute()
 const { slug, data: shell } = useCurrentWorkspace()
 const id = computed(() => String(route.params.id ?? ''))
-const { data: project, error, isLoading } = useProjectQuery(slug, id)
-const { data: projectIssues, isLoading: issuesLoading } = useProjectIssuesQuery(slug, id)
+// isPending: only before the first data. isLoading is true on every refetch (e.g. live updates).
+const { data: project, error, isPending } = useProjectQuery(slug, id)
+const { data: projectIssues, isPending: issuesPending } = useProjectIssuesQuery(slug, id)
 const { update, remove } = useProjectMutations(slug)
 const toast = useToast()
 
@@ -122,7 +123,7 @@ registerCommands('projects:detail', () => ({
         Project not found.
       </p>
       <div
-        v-else-if="isLoading || !project"
+        v-else-if="isPending || !project"
         class="mx-auto w-full max-w-3xl space-y-3 py-8"
       >
         <USkeleton class="h-8 w-1/2" />
@@ -169,7 +170,7 @@ registerCommands('projects:detail', () => ({
         </div>
 
         <div
-          v-if="issuesLoading"
+          v-if="issuesPending"
           class="space-y-2 px-6"
         >
           <USkeleton

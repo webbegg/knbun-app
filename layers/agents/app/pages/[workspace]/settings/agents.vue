@@ -6,7 +6,7 @@ defineOptions({ name: 'AgentsSettingsPage' })
 const { slug } = useCurrentWorkspace()
 const toast = useToast()
 const { query, create, createToken, revokeToken, remove } = useAgents(slug)
-const { data: agents, error, isLoading } = query
+const { data: agents, error, isPending } = query
 
 const forbidden = computed(() => (error.value as { statusCode?: number } | null)?.statusCode === 403)
 
@@ -112,7 +112,7 @@ async function copy(text: string) {
         </p>
 
         <div
-          v-else-if="isLoading"
+          v-else-if="isPending"
           class="space-y-2"
         >
           <USkeleton

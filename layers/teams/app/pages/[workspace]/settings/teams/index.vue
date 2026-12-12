@@ -9,7 +9,7 @@ const { slug, data: shell } = useCurrentWorkspace()
 const { user } = useUserSession()
 const toast = useToast()
 const { query, addMember, removeMember } = useTeams(slug)
-const { data: teams, isLoading } = query
+const { data: teams, isPending } = query
 
 const canCreate = computed(() => shell.value !== undefined && canManageTeams(shell.value.role))
 const creating = ref(false)
@@ -68,7 +68,7 @@ async function toggle(team: TeamSummary) {
           Teams{{ teams ? ` · ${teams.length}` : '' }}
         </h2>
         <div
-          v-if="isLoading"
+          v-if="isPending"
           class="space-y-2"
         >
           <USkeleton

@@ -8,7 +8,7 @@ defineOptions({ name: 'LabelsSettingsPage' })
 const { slug, data: shell } = useCurrentWorkspace()
 const toast = useToast()
 const { query, create, update, remove } = useLabels(slug)
-const { data: labels, isLoading } = query
+const { data: labels, isPending } = query
 
 const canDelete = computed(() => shell.value !== undefined && canDeleteLabels(shell.value.role))
 
@@ -112,7 +112,7 @@ const issueCount = (n: number) => `${n} ${n === 1 ? 'issue' : 'issues'}`
         </p>
 
         <div
-          v-if="isLoading"
+          v-if="isPending"
           class="space-y-2"
         >
           <USkeleton
