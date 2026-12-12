@@ -13,8 +13,14 @@ export const loginSchema = z.object({
   password: z.string().min(1).max(128)
 })
 
+export const changeEmailSchema = z.object({
+  email,
+  password: z.string().min(1, 'Enter your password').max(128)
+})
+
 export type SignupInput = z.infer<typeof signupSchema>
 export type LoginInput = z.infer<typeof loginSchema>
+export type ChangeEmailInput = z.input<typeof changeEmailSchema>
 
 /** The user shape stored in the session and returned by the API. */
 export interface PublicUser {

@@ -17,7 +17,12 @@ export const users = sqliteTable('users', {
 export const emailVerifications = sqliteTable('email_verifications', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  /** The address the link was sent to; it only verifies the account while it still has it. */
+  /**
+   * 'verify' proves the account's own address; 'change' moves the account to `email`
+   * (a new address) once it is proven.
+   */
+  purpose: text('purpose', { enum: ['verify', 'change'] }).notNull().default('verify'),
+  /** The address the link was sent to. A 'verify' link only works while the account still has it. */
   email: text('email').notNull(),
   tokenHash: text('token_hash').notNull().unique(),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),

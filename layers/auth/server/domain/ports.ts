@@ -21,18 +21,31 @@ export interface UserRepository {
   create(user: NewUser): Promise<PublicUser | undefined>
 }
 
+export type LinkPurpose = 'verify' | 'change'
+
+export interface EmailVerificationLink {
+  id: string
+  userId: string
+  purpose: LinkPurpose
+  email: string
+  expiresAt: number
+  usedAt: number | null
+}
+
 export interface EmailVerificationRepository {
   /**
    * Creates the link unless the account had one within `cooldownMs`, or `perDay` in the
    * last 24 hours. Atomic, so simultaneous requests can't get past the limits.
    */
   create(
-    link: { id: string, userId: string, email: string, tokenHash: string, createdAt: number, expiresAt: number },
+    link: { id: string, userId: string, purpose?: LinkPurpose, email: string, tokenHash: string, createdAt: number, expiresAt: number },
     limits: { cooldownMs: number, perDay: number }
   ): Promise<boolean>
   /** Takes back a link whose email never went out. */
   delete(id: string): Promise<void>
-  findByHash(tokenHash: string): Promise<{ id: string, userId: string, email: string, expiresAt: number, usedAt: number | null } | undefined>
+  findByHash(tokenHash: string): Promise<EmailVerificationLink | undefined>
+  /** Retires the account's unused 'change' links other than `exceptId`, so only the latest request works. */
+  retireChanges(userId: string, exceptId: string, at: number): Promise<void>
   /** How many links the account got since `since`, and when the latest was made. */
   recent(userId: string, since: number): Promise<{ count: number, last: number | undefined }>
   /**
@@ -40,6 +53,13 @@ export interface EmailVerificationRepository {
    * was already used or the account no longer has the address it was sent to.
    */
   consume(id: string, at: number): Promise<boolean>
+  /**
+   * Uses an unused, unexpired 'change' link: moves its account to the link's address,
+   * verified, and retires every other unused link of the account, in one transaction.
+   * Returns the address it had, 'taken' when another account has the new one, or false
+   * when the link can't be used.
+   */
+  applyChange(id: string, at: number): Promise<{ previousEmail: string } | 'taken' | false>
 }
 
 export type { TokenSummary }

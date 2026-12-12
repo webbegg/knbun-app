@@ -5,10 +5,11 @@ defineProps<{ collapsed?: boolean }>()
 
 const colorMode = useColorMode()
 const { user, logOut } = useWorkspaceSession()
+const changingEmail = ref(false)
 
 const items = computed<DropdownMenuItem[][]>(() => [
   [{ type: 'label', label: user.value?.name, description: user.value?.email }],
-  [{
+  [{ label: 'Change email', icon: 'i-lucide-at-sign', onSelect: () => { changingEmail.value = true } }, {
     label: colorMode.value === 'dark' ? 'Light theme' : 'Dark theme',
     icon: colorMode.value === 'dark' ? 'i-lucide-sun' : 'i-lucide-moon',
     onSelect: (e: Event) => {
@@ -36,4 +37,5 @@ const items = computed<DropdownMenuItem[][]>(() => [
       class="justify-start text-muted"
     />
   </UDropdownMenu>
+  <ChangeEmailModal v-model:open="changingEmail" />
 </template>

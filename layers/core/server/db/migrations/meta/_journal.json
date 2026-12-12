@@ -71,6 +71,13 @@
       "when": 1797066537283,
       "tag": "0009_name_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797069748147,
+      "tag": "0010_email_change",
+      "breakpoints": true
     }
   ]
 }
