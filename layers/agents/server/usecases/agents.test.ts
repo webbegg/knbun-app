@@ -5,7 +5,7 @@ import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
 import { eq } from 'drizzle-orm'
-import { teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
+import { projectMembers, projects, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
@@ -103,6 +103,16 @@ describe('agents', () => {
     expect(await workspaces.listTeamsWithStates(workspaceId, agent.id)).toEqual([])
     expect(await listAgents(deps, 'ana', 'acme')).toEqual([])
     expect(await db.select().from(users)).toContainEqual(expect.objectContaining({ id: agent.id, name: 'Claude' }))
+  })
+
+  it('removing an agent takes it off the workspace\'s projects', async () => {
+    const { agent } = await createAgent(deps, 'ana', 'acme', { name: 'Claude' })
+    await db.insert(projects).values({ id: 'p1', workspaceId, name: 'Launch', status: 'planned' })
+    await db.insert(projectMembers).values([{ projectId: 'p1', userId: agent.id }, { projectId: 'p1', userId: 'mia' }])
+
+    await removeAgent(deps, 'ana', 'acme', agent.id)
+
+    expect((await db.select().from(projectMembers)).map(m => m.userId)).toEqual(['mia'])
   })
 
   it('removing an agent unassigns its issues, recorded as done by whoever removed it', async () => {

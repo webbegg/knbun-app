@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
-import { workspaceMembers } from '#layers/workspace/server/db/schema'
+import { projectMembers, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { createProjectMilestoneRepository } from '../infrastructure/project-milestone-repository'
@@ -74,6 +74,12 @@ describe('project members', () => {
     await expect(addProjectMember(deps, 'ana', 'acme', projectId, 'eve')).rejects.toMatchObject({ code: 'invalid' })
     await expect(addProjectMember(deps, 'ana', 'acme', projectId, 'nobody')).rejects.toMatchObject({ code: 'invalid' })
     expect(await members()).toEqual([])
+  })
+
+  it('refuses someone no longer in the workspace even if a stale row names them', async () => {
+    await db.insert(projectMembers).values({ projectId, userId: 'eve' })
+    await expect(addProjectMember(deps, 'ana', 'acme', projectId, 'eve')).rejects.toMatchObject({ code: 'invalid' })
+    expect(published).toEqual([])
   })
 
   it('hides projects from outsiders and keeps members per project', async () => {

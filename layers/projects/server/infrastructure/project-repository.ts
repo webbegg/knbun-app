@@ -87,11 +87,12 @@ export function createProjectRepository(db: Db): ProjectRepository {
 
     async addMember(workspaceId, projectId, userId) {
       // Membership is checked in the INSERT, so someone removed meanwhile can't be added.
+      const inWorkspace = sql`EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ${workspaceId} AND user_id = ${userId})`
       await db.run(sql`INSERT OR IGNORE INTO project_members (project_id, user_id)
-        SELECT ${projectId}, ${userId}
-        WHERE EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ${workspaceId} AND user_id = ${userId})`)
+        SELECT ${projectId}, ${userId} WHERE ${inWorkspace}`)
+      // Still a member too: a row left over from before they left must not count as added.
       const [row] = await db.select({ userId: projectMembers.userId }).from(projectMembers)
-        .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId))).limit(1)
+        .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId), inWorkspace)).limit(1)
       return row !== undefined
     },
 

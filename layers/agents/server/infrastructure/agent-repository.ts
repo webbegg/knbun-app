@@ -53,6 +53,8 @@ export function createAgentRepository(db: Db): AgentRepository {
         db.run(sql`UPDATE issues SET assignee_id = NULL, updated_at = ${at}
           WHERE assignee_id = ${agentId} AND team_id IN ${workspaceTeams}`),
         db.delete(teamMembers).where(and(eq(teamMembers.userId, agentId), inArray(teamMembers.teamId, teamIdsOf(workspaceId)))),
+        db.run(sql`DELETE FROM project_members WHERE user_id = ${agentId}
+          AND project_id IN (SELECT id FROM projects WHERE workspace_id = ${workspaceId})`),
         db.delete(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, agentId))),
         // An agent belongs to exactly one workspace, so all of its tokens go.
         db.update(apiTokens).set({ revokedAt: new Date(at) }).where(and(eq(apiTokens.userId, agentId), isNull(apiTokens.revokedAt)))
