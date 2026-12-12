@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import { Layer } from 'effect'
+import { unsealSession, updateSession } from 'h3'
 import { HttpApiBuilder } from 'effect/http-api'
 import { Api } from '#layers/core/shared/api'
 import { makeApiHandler } from '#layers/core/server/http/handler'
@@ -41,6 +42,24 @@ describe('GET /api/auth/session', () => {
     const response = await call('GET', await adaCookie())
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ user: ada })
+  })
+})
+
+describe('writeSession', () => {
+  it('replaces a previous session: a fresh id, and nothing of the old data kept', async () => {
+    const config = { name: 'knbun-session', password: settings.password }
+    const before = createTestEvent(new Request('http://localhost/'))
+    await updateSession(before, config, { user: { id: 'u2', email: 'eve@example.com', name: 'Eve' }, stale: true })
+    const oldCookie = [before.node.res.getHeader('set-cookie')].flat().map(String).at(-1)!.split(';')[0]!
+    const old = await unsealSession(before, config, oldCookie.slice('knbun-session='.length))
+
+    const login = createTestEvent(new Request('http://localhost/api/auth/login', { method: 'POST', headers: { cookie: oldCookie } }))
+    await writeSession(login, settings, { user: ada })
+    const newCookie = [login.node.res.getHeader('set-cookie')].flat().map(String).findLast(c => !c.startsWith('knbun-session=;'))!.split(';')[0]!
+    const fresh = await unsealSession(login, config, newCookie.slice('knbun-session='.length))
+
+    expect(fresh.data).toEqual({ user: ada })
+    expect(fresh.id).not.toBe(old.id)
   })
 })
 

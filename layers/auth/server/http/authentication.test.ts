@@ -66,6 +66,13 @@ describe('cookie authentication', () => {
     expect(response.status).toBe(401)
   })
 
+  it('never accepts the sealed session in a header, only in the cookie', async () => {
+    const { pair } = await signIn()
+    const sealed = pair.slice('knbun-session='.length)
+    const response = await handleForTest(handle, request('/api/test/me', { headers: { 'x-knbun-session-session': sealed } }))
+    expect(response.status).toBe(401)
+  })
+
   it('serves the signed-in user with a valid cookie', async () => {
     const { pair } = await signIn()
     const response = await handleForTest(handle, request('/api/test/me', { headers: { cookie: pair } }))

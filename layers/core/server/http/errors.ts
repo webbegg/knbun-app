@@ -69,13 +69,18 @@ export function domainErrorResponse(error: DomainFailure) {
 export const respondErrors = <A, E extends DomainFailure, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A | HttpServerResponse.HttpServerResponse, never, R> =>
   Effect.catch(effect, error => domainErrorResponse(error))
 
+const DOMAIN_TAGS = new Set<string>(['NotFound', 'Conflict', 'Forbidden', 'Unauthorized', 'Invalid', 'UnsupportedMediaType', 'RateLimited', 'MailUnavailable'])
+
+const isDomainFailure = (error: unknown): error is DomainFailure =>
+  typeof error === 'object' && error !== null && DOMAIN_TAGS.has((error as { _tag?: string })._tag ?? '') && 'message' in error
+
 /** Request decode failures that are the client's fault: 400, as zod failures were. */
 const CLIENT_DECODE_KINDS = new Set(['Params', 'Headers', 'Query', 'Payload'])
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 
 /**
- * Answers what the handlers did not: decode failures become 400 `invalid` with
+ * Answers what the handlers did not: domain failures their own response, decode failures 400 `invalid` with
  * `data.issues` (`{ path, message }`), unknown paths 404, and anything else a 500 that
  * exposes nothing (the cause is logged).
  */
@@ -84,6 +89,10 @@ export const answerUnhandled = (cause: Cause.Cause<unknown>) => {
     return Effect.failCause(cause)
   }
   const error = Cause.squash(cause)
+  // A domain failure a handler let through without `respondErrors`: still its own status.
+  if (isDomainFailure(error)) {
+    return domainErrorResponse(error)
+  }
   if (HttpApiError.HttpApiSchemaError.is(error) && CLIENT_DECODE_KINDS.has(error.kind)) {
     const { issues } = formatIssues(error.cause.issue)
     return errorResponse({

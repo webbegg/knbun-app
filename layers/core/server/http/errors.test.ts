@@ -21,7 +21,8 @@ const failures = {
 class Probe extends HttpApiGroup.make('probe').add(
   HttpApiEndpoint.get('fail', '/api/probe/fail/:code', { params: { code: Schema.String }, success: Schema.String }),
   HttpApiEndpoint.post('echo', '/api/probe/echo', { payload: Schema.Struct({ name: Schema.NonEmptyString, size: Schema.Number }), success: Schema.Struct({ name: Schema.String }) }),
-  HttpApiEndpoint.get('defect', '/api/probe/defect', { success: Schema.String })
+  HttpApiEndpoint.get('defect', '/api/probe/defect', { success: Schema.String }),
+  HttpApiEndpoint.get('escaped', '/api/probe/escaped', { success: Schema.String })
 ) {}
 
 const ProbeApi = finishApi(HttpApi.make('probe').add(Probe))
@@ -29,7 +30,9 @@ const ProbeApi = finishApi(HttpApi.make('probe').add(Probe))
 const ProbeHandlers = HttpApiBuilder.group(ProbeApi, 'probe', handlers => handlers
   .handle('fail', ({ params }) => respondErrors(Effect.fail((failures[params.code as keyof typeof failures] ?? failures.not_found)())))
   .handle('echo', ({ payload }) => Effect.succeed({ name: payload.name }))
-  .handle('defect', () => Effect.die(new Error('secret internal detail'))))
+  .handle('defect', () => Effect.die(new Error('secret internal detail')))
+  // A handler that forgot respondErrors and let a domain failure through as a defect.
+  .handle('escaped', () => Effect.die(new NotFound({ message: 'No such team' }))))
 
 const handle = makeApiHandler(HttpApiBuilder.layer(ProbeApi).pipe(Layer.provide(ProbeHandlers)))
 afterAll(() => handle.dispose())
@@ -96,6 +99,18 @@ describe('API error responses', () => {
     expect(JSON.parse(text)).toEqual({ error: true, url: 'http://localhost/api/probe/defect', statusCode: 500, statusMessage: 'Server Error', message: 'Server Error' })
     expect(log).toHaveBeenCalled()
     log.mockRestore()
+  })
+
+  it('answers malformed JSON with 400 invalid', async () => {
+    const response = await call('/api/probe/echo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":' })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ statusCode: 400, statusMessage: 'Invalid request', data: { code: 'invalid' } })
+  })
+
+  it('still answers a domain failure that escaped respondErrors with its own status', async () => {
+    const response = await call('/api/probe/escaped')
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ statusMessage: 'No such team', data: { code: 'not_found' } })
   })
 
   it('answers an unknown path with 404', async () => {
