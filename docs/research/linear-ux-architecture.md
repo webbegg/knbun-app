@@ -208,7 +208,8 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
 - **Known limits:**
   - There is no per-IP limit, so signups can still reach many addresses once each.
   - Concurrent uses of the same link can hit SQLITE_BUSY (a 500) for the losers.
-  - There is no way to change your email yet.
+  - ~~There is no way to change your email yet.~~ Done in AR-23, below.
+- **Changing your email (AR-23).** Account menu → Change email, with the current password. It mails a link with `purpose = 'change'` (migration 0010) to the new address, under the same limits. The account keeps its address until the link is used. Using it moves the account to the new address, verified, in one transaction, and the old address gets a notice. Only the latest request works, and using one retires every other unused link of the account, so no older link can move it back. Refused requests (wrong password, address taken) count 5 per 15 minutes per account, so the endpoint can't be used to guess passwords or look up addresses. Other signed-in devices show the old address until they sign in again; nothing authorizes on the session's email.
 
 ### As built (slice 10a: labels)
 - **Labels belong to the workspace.** Any team's issues can use them, and an issue can have up to 20. The `labels` table is in `workspace`, next to teams, and the workspace shell lists the labels. `issue_labels` is in `issues`.
