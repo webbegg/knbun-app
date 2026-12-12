@@ -5,7 +5,7 @@ import type { Issue } from '#layers/issues/shared/types'
 
 defineOptions({ name: 'ProjectPage' })
 
-/** One project: its name, summary, status, lead, target date, progress and issues by team. */
+/** One project: its name, summary, status, lead, target date, progress, milestones, updates and issues. */
 const route = useRoute()
 const { slug, data: shell } = useCurrentWorkspace()
 const id = computed(() => String(route.params.id ?? ''))
@@ -44,15 +44,31 @@ function saveDescription() {
 
 // Issues moved out of the project here (or elsewhere in this tab) leave at once.
 const issues = computed(() => (projectIssues.value ?? []).filter(issue => issue.projectId === id.value && issue.deletedAt === null))
-const groups = computed(() => (shell.value?.teams ?? [])
-  .map(team => ({ team, issues: issues.value.filter(issue => issue.teamId === team.id) }))
-  .filter(group => group.issues.length > 0))
-
-// From the issues on screen, so it follows status changes made here at once.
-const progress = computed(() => {
-  const stateType = new Map((shell.value?.teams ?? []).flatMap(team => team.states.map(s => [s.id, s.type] as const)))
-  return projectIssues.value ? issuesProgress(issues.value, stateType) : project.value?.progress
+const byTeam = (list: readonly Issue[]) => (shell.value?.teams ?? [])
+  .map(team => ({ team, issues: list.filter(issue => issue.teamId === team.id) }))
+  .filter(group => group.issues.length > 0)
+const milestones = computed(() => (shell.value?.milestones ?? []).filter(m => m.projectId === id.value))
+/**
+ * By milestone (in order), then those in none, each by team. Without milestones, one
+ * section with no heading. Milestones with no issues of the viewer's teams are left out.
+ */
+const sections = computed(() => {
+  if (milestones.value.length === 0) {
+    return [{ id: 'all', milestone: null, title: null, groups: byTeam(issues.value), count: issues.value.length }]
+  }
+  const known = new Set(milestones.value.map(m => m.id))
+  return [
+    ...milestones.value.map(m => ({ id: m.id, milestone: m, title: m.name, list: issues.value.filter(i => i.milestoneId === m.id) })),
+    // A milestone deleted meanwhile counts as none.
+    { id: 'none', milestone: null, title: 'No milestone', list: issues.value.filter(i => !i.milestoneId || !known.has(i.milestoneId)) }
+  ]
+    .filter(section => section.list.length > 0)
+    .map(({ list, ...section }) => ({ ...section, groups: byTeam(list), count: list.length }))
 })
+
+const stateType = computed(() => new Map((shell.value?.teams ?? []).flatMap(team => team.states.map(s => [s.id, s.type] as const))))
+// From the issues on screen, so it follows status changes made here at once.
+const progress = computed(() => projectIssues.value ? issuesProgress(issues.value, stateType.value) : project.value?.progress)
 
 const openIssue = (issue: Issue) => navigateTo(`/${slug.value}/issue/${issue.identifier}`)
 
@@ -75,6 +91,7 @@ async function confirmDelete() {
 }
 
 const updatesSection = ref<{ startComposing: () => void } | null>(null)
+const milestonesSection = ref<{ startAdding: () => void } | null>(null)
 
 registerCommands('projects:detail', () => ({
   id: 'project',
@@ -83,6 +100,7 @@ registerCommands('projects:detail', () => ({
   items: project.value
     ? [
         { id: 'project-update', label: 'Write project update', icon: 'i-lucide-pen-line', onSelect: () => updatesSection.value?.startComposing() },
+        { id: 'project-milestone', label: 'Add milestone', icon: 'i-lucide-milestone', onSelect: () => milestonesSection.value?.startAdding() },
         ...canDelete.value
           ? [{ id: 'project-delete', label: `Delete ${project.value.name}…`, icon: 'i-lucide-trash-2', onSelect: () => { confirmingDelete.value = true } }]
           : []
@@ -174,6 +192,13 @@ registerCommands('projects:detail', () => ({
               with-counts
             />
           </div>
+          <ProjectMilestones
+            ref="milestonesSection"
+            :project-id="project.id"
+            :issues="issues"
+            :state-type="stateType"
+            class="border-t border-default pt-4"
+          />
           <ProjectUpdates
             ref="updatesSection"
             :project="project"
@@ -192,18 +217,35 @@ registerCommands('projects:detail', () => ({
           />
         </div>
         <p
-          v-else-if="groups.length === 0"
+          v-else-if="issues.length === 0"
           class="px-6 pb-8 text-center text-small text-muted"
         >
           No issues of your teams are in this project yet. Add one from any issue with <UKbd value="shift" /> <UKbd value="p" />.
         </p>
-        <ProjectTeamIssues
-          v-for="group in groups"
-          :key="group.team.id"
-          :team="group.team"
-          :issues="group.issues"
-          @open="openIssue"
-        />
+        <section
+          v-for="section in sections"
+          :key="section.id"
+          :aria-label="section.title ? `${section.title} issues` : undefined"
+        >
+          <h3
+            v-if="section.title"
+            class="flex h-10 items-center gap-2 border-b border-default px-6 text-small font-medium text-highlighted"
+          >
+            <UIcon
+              :name="section.milestone ? 'i-lucide-milestone' : 'i-lucide-circle-dashed'"
+              class="size-4 text-muted"
+            />
+            {{ section.title }}
+            <span class="text-muted">{{ section.count }}</span>
+          </h3>
+          <ProjectTeamIssues
+            v-for="group in section.groups"
+            :key="group.team.id"
+            :team="group.team"
+            :issues="group.issues"
+            @open="openIssue"
+          />
+        </section>
       </div>
 
       <UModal

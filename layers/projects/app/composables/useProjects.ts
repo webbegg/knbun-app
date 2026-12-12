@@ -1,6 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import type { Issue } from '#layers/issues/shared/types'
-import type { CreateProjectInput, EditProjectUpdateInput, ProjectSummary, ProjectUpdate, ProjectUpdateInput, UpdateProjectInput } from '#layers/projects/shared/projects'
+import type { CreateMilestoneInput, CreateProjectInput, EditProjectUpdateInput, ProjectSummary, ProjectUpdate, ProjectUpdateInput, UpdateMilestoneInput, UpdateProjectInput } from '#layers/projects/shared/projects'
+import type { Milestone } from '#layers/workspace/shared/types'
 import { issueKeys } from '#layers/issues/app/composables/useIssueQueries'
 import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
 
@@ -58,6 +59,34 @@ export function useProjectMutations(slug: MaybeRefOrGetter<string>) {
   const update = useMutation({
     mutation: ({ id, patch }: { id: string, patch: UpdateProjectInput }) => $fetch<ProjectSummary>(url(id), { method: 'PATCH', body: patch }),
     onSuccess: saved => queryCache.setQueryData(projectKeys.detail(toValue(slug), saved.id), saved),
+    onSettled: refresh
+  })
+
+  const remove = useMutation({
+    mutation: (id: string) => $fetch(url(id), { method: 'DELETE' }),
+    onSettled: () => Promise.all([refresh(), queryCache.invalidateQueries({ key: issueKeys.workspace(toValue(slug)) })])
+  })
+
+  return { create, update, remove }
+}
+
+/**
+ * Add, edit and delete a project's milestones. They live in the workspace shell, so that is
+ * refreshed; deleting one also refreshes issues (it takes them out of it).
+ */
+export function useMilestoneMutations(slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string>) {
+  const queryCache = useQueryCache()
+  const refresh = () => queryCache.invalidateQueries({ key: workspaceKeys.shell(toValue(slug)) })
+  const url = (milestoneId?: string) =>
+    `${api(toValue(slug))}/${encodeURIComponent(toValue(projectId))}/milestones${milestoneId ? `/${encodeURIComponent(milestoneId)}` : ''}`
+
+  const create = useMutation({
+    mutation: (input: CreateMilestoneInput) => $fetch<Milestone>(url(), { method: 'POST', body: input }),
+    onSettled: refresh
+  })
+
+  const update = useMutation({
+    mutation: ({ id, patch }: { id: string, patch: UpdateMilestoneInput }) => $fetch<Milestone>(url(id), { method: 'PATCH', body: patch }),
     onSettled: refresh
   })
 

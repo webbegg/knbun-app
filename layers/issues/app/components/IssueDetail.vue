@@ -170,6 +170,14 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
               />
             </dd>
           </template>
+          <template v-if="issue.projectId">
+            <dt class="text-small text-muted">
+              Milestone
+            </dt>
+            <dd>
+              <IssueMilestoneChip :issue="issue" />
+            </dd>
+          </template>
           <dt class="self-start pt-0.5 text-small text-muted">
             Labels
           </dt>
