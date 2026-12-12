@@ -282,6 +282,18 @@ describe('issue use-cases', () => {
       expect((await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Two' })).identifier).toBe('AR-2')
     })
 
+    it('keeps an archived team\'s trash until the team is unarchived', async () => {
+      await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Old' })
+      await deleteIssue(deps, ana, 'acme-rocket', 'AR-1')
+      await db.update(teams).set({ archivedAt: new Date() }).where(eq(teams.key, 'AR'))
+      const later = Date.now() + (TRASH_DAYS + 1) * 86_400_000
+
+      expect(await purgeDeletedIssues(deps.issues, later)).toBe(0)
+
+      await db.update(teams).set({ archivedAt: null }).where(eq(teams.key, 'AR'))
+      expect(await purgeDeletedIssues(deps.issues, later)).toBe(1)
+    })
+
     it('purges only what has been in the trash long enough, with its comments', async () => {
       await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Old' })
       await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Kept' })

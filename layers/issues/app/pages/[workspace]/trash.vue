@@ -12,7 +12,10 @@ const toast = useToast()
 
 useHead({ title: 'Recently deleted' })
 
-const teamKey = (issue: Issue) => shell.value?.teams.find(t => t.id === issue.teamId)?.name ?? ''
+const teamOf = (issue: Issue) => shell.value?.teams.find(t => t.id === issue.teamId)
+const teamKey = (issue: Issue) => teamOf(issue)?.name ?? ''
+/** An archived team's trash can't be restored, and isn't purged, until it's unarchived. */
+const inArchivedTeam = (issue: Issue) => teamOf(issue)?.archived ?? false
 const memberName = (id: string | null) => (id && shell.value?.members.find(m => m.id === id)?.name) || 'a former member'
 const DAY = 86_400_000
 /** Whole days left before the purge, at least 0. */
@@ -83,10 +86,17 @@ async function restoreOne(issue: Issue) {
                 <span class="text-muted">{{ issue.identifier }}</span> {{ issue.title }}
               </p>
               <p class="text-mini text-dimmed">
-                {{ teamKey(issue) }} · deleted by {{ memberName(issue.deletedBy) }} · {{ daysLeft(issue) }} {{ daysLeft(issue) === 1 ? 'day' : 'days' }} left
+                {{ teamKey(issue) }} · deleted by {{ memberName(issue.deletedBy) }} ·
+                <template v-if="inArchivedTeam(issue)">
+                  team archived, kept until it's unarchived
+                </template>
+                <template v-else>
+                  {{ daysLeft(issue) }} {{ daysLeft(issue) === 1 ? 'day' : 'days' }} left
+                </template>
               </p>
             </NuxtLink>
             <UButton
+              v-if="!inArchivedTeam(issue)"
               label="Restore"
               icon="i-lucide-archive-restore"
               color="neutral"

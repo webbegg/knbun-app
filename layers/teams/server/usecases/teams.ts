@@ -17,7 +17,8 @@ export interface TeamDeps {
   now?: () => number
 }
 
-const MANAGERS_ONLY = 'Only owners and admins can create, rename and archive teams'
+const MANAGERS_ONLY = 'Only owners and admins can create and rename teams'
+const ARCHIVE_MANAGERS_ONLY = 'Only owners and admins can archive teams'
 
 /** The actor's membership. Outsiders get not_found so slugs can't be probed. */
 async function requireMember({ workspaces }: TeamDeps, actorId: string, slug: string) {
@@ -84,7 +85,7 @@ export async function archiveTeam(deps: TeamDeps, actorId: string, slug: string,
   const { workspace, actor } = await requireMember(deps, actorId, slug)
   const team = await requireTeam(deps, workspace.id, key)
   if (!canManageTeams(actor.role)) {
-    throw forbidden(MANAGERS_ONLY)
+    throw forbidden(ARCHIVE_MANAGERS_ONLY)
   }
   const result = await deps.teams.archive(workspace.id, team.id, (deps.now ?? Date.now)())
   if (result === 'last') {
@@ -100,7 +101,7 @@ export async function unarchiveTeam(deps: TeamDeps, actorId: string, slug: strin
   const { workspace, actor } = await requireMember(deps, actorId, slug)
   const team = await requireTeam(deps, workspace.id, key)
   if (!canManageTeams(actor.role)) {
-    throw forbidden(MANAGERS_ONLY)
+    throw forbidden(ARCHIVE_MANAGERS_ONLY)
   }
   if (await deps.teams.unarchive(team.id)) {
     deps.workspaceEvents.publish(workspace.id, { issues: false })

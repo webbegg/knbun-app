@@ -65,7 +65,10 @@ export interface IssueRepository {
   trash(id: string, actorId: string): Promise<IssueRecord | undefined>
   /** Takes it out of the trash; undefined if it was not there. */
   restore(id: string): Promise<IssueRecord | undefined>
-  /** Deletes for good what went to the trash before `cutoff` (epoch ms). Returns how many. */
+  /**
+   * Deletes for good what went to the trash before `cutoff` (epoch ms), except in archived
+   * teams (it can't be restored there). Returns how many.
+   */
   purgeDeletedBefore(cutoff: number): Promise<number>
   /**
    * Applies the patch (`labelIds` replaces the whole set) and records the changes as

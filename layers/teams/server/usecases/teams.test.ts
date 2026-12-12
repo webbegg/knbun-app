@@ -158,7 +158,9 @@ describe('teams', () => {
     })
 
     it('is for owners and admins of this workspace only', async () => {
-      await expect(archiveTeam(deps, 'mia', 'acme', 'DES')).rejects.toMatchObject({ code: 'forbidden' })
+      await expect(archiveTeam(deps, 'mia', 'acme', 'DES')).rejects.toMatchObject({ code: 'forbidden', message: 'Only owners and admins can archive teams' })
+      // Unchanged wording for the older actions.
+      await expect(renameTeam(deps, 'mia', 'acme', 'DES', { name: 'X' })).rejects.toMatchObject({ message: 'Only owners and admins can create and rename teams' })
       await expect(archiveTeam(deps, 'eve', 'acme', 'DES')).rejects.toMatchObject({ code: 'not_found' })
       await expect(archiveTeam(deps, 'ana', 'acme', 'EVI')).rejects.toMatchObject({ code: 'not_found' })
       await archiveTeam(deps, 'ana', 'acme', 'DES')
