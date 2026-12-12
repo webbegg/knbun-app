@@ -520,7 +520,9 @@ export const MCP_PROTOCOLS = [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, 
 
 /**
  * The MCP endpoint at `/mcp` as an HttpRouter layer: one long-lived server with in-memory
- * sessions (at most `maxSessions`, least recently used idle ones evicted). Its tools need
+ * sessions (at most `maxSessions`, least recently used idle ones evicted; `makeMcpHandler`
+ * ends them first, so that bound is a backstop). Sessions end by DELETE, which only
+ * `makeMcpHandler` sends (clients get 405). Its tools need
  * `McpUser` on each request (see `makeMcpHandler`) and `McpToolServices` from the app.
  */
 export const mcpServerLayer = (options: { maxSessions: number }) => McpServer.layerHttp({
@@ -530,5 +532,6 @@ export const mcpServerLayer = (options: { maxSessions: number }) => McpServer.la
   path: '/mcp',
   protocols: MCP_PROTOCOLS,
   maxSessions: options.maxSessions,
+  allowSessionTermination: true,
   registrations: McpServer.toolkit(KnbunTools).pipe(Layer.provide(KnbunToolsLive))
 })

@@ -231,6 +231,41 @@ describe('sessions', () => {
   })
 })
 
+describe('per-user session cap (D23)', () => {
+  let capped: McpHandler
+  beforeEach(() => {
+    capped = makeMcpHandler(makeAppLayer(testAppDeps(db)), { maxSessions: 3, maxSessionsPerUser: 2 })
+  })
+  afterEach(() => capped.dispose())
+
+  it('ends only the user\'s own oldest sessions, in McpServer too, so another user\'s session keeps working', async () => {
+    const asGemini = await connectMcp(capped, gemini.token)
+    const sessions = []
+    for (let i = 0; i < 8; i++) {
+      sessions.push(await connectMcp(capped, claude.token))
+    }
+    for (const stale of sessions.slice(0, 6)) {
+      const response = await stale.send('tools/list', {})
+      expect(response.status).toBe(404)
+      expect(await response.json()).toEqual(jsonRpcError('Session not found'))
+    }
+    for (const live of sessions.slice(6)) {
+      expect((await live.call('get_workspace')).isError).toBe(false)
+    }
+    // Without the internal DELETE McpServer would hold 9 sessions over its backstop of 6 and evict this idle one.
+    expect((await asGemini.call('get_workspace')).isError).toBe(false)
+  })
+
+  it('still answers a client\'s DELETE with 405', async () => {
+    const asClaude = await connectMcp(capped, claude.token)
+    const response = await capped(new Request('http://localhost/mcp', {
+      method: 'DELETE', headers: { ...bearer(claude.token), 'mcp-session-id': asClaude.sessionId }
+    }))
+    expect(response.status).toBe(405)
+    expect((await asClaude.call('get_workspace')).isError).toBe(false)
+  })
+})
+
 describe('transport changes accepted in D23', () => {
   it('needs Accept to list JSON and SSE (406), and refuses a request with an Origin header (403)', async () => {
     const jsonOnly = await app.mcp(mcpRequest(initializeMessage(), { ...bearer(claude.token), accept: 'application/json' }))
