@@ -87,7 +87,9 @@ export function createEmailVerificationRepository(db: Db): EmailVerificationRepo
         if (!link) {
           return false
         }
-        const [account] = await tx.select({ email: users.email }).from(users).where(eq(users.id, link.userId))
+        // Agents have no address of their own to change, whatever row says otherwise.
+        const [account] = await tx.select({ email: users.email }).from(users)
+          .where(and(eq(users.id, link.userId), eq(users.kind, 'human')))
         if (!account) {
           return false
         }

@@ -7,10 +7,11 @@ export default defineApiHandler(async (event) => {
   const userId = await requireUserId(event)
   const input = await readValidated(event, changeEmailSchema)
   // Count the attempt before checking the password (which is slow), so parallel guesses
-  // can't all get past the limit; take it back unless the password turns out wrong.
+  // can't all get past the limit. Only a sent link takes it back: refusals count too, so
+  // "that address is taken" can't be used to look up many addresses.
   const release = consumeLimits(
     [[useRateLimiter('email-change-failures', EMAIL_CHANGE_FAILURES), userId]],
-    'Too many wrong passwords. Wait a few minutes and try again.'
+    'Too many attempts. Wait a few minutes and try again.'
   )
   try {
     const result = await requestEmailChange(useVerificationDeps(event), userId, input)
@@ -18,11 +19,9 @@ export default defineApiHandler(async (event) => {
     return result
   } catch (error) {
     if (error instanceof DomainError) {
-      if (error.code !== 'forbidden') {
-        release()
-      }
       throw error
     }
+    // The mail provider failed: not the person's doing.
     release()
     console.error('[knbun] could not send the email-change link', error)
     throw createError({ statusCode: 503, statusMessage: 'We couldn\'t send the email. Try again in a minute.' })

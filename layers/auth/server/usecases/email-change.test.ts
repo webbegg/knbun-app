@@ -157,6 +157,16 @@ describe('changing the email address', () => {
     expect(await db.select().from(emailVerifications)).toEqual([])
   })
 
+  it('never moves an agent, even given a change link for one', async () => {
+    await db.insert(emailVerifications).values({
+      id: 'forged', userId: 'bot', purpose: 'change', email: 'bot@new.example', tokenHash: 'h'.repeat(64),
+      createdAt: new Date(clock), expiresAt: new Date(clock + VERIFY_TTL_MS)
+    })
+
+    expect(await deps.verifications.applyChange('forged', clock)).toBe(false)
+    expect((await account('bot')).email).toBe('bot@agents.knbun.invalid')
+  })
+
   it('shares the email limits with verification links', async () => {
     await request('ana@new.example')
     await expect(request('ana@other.example')).rejects.toMatchObject({ code: 'conflict' })

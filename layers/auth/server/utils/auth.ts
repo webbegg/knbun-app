@@ -17,7 +17,10 @@ export const SIGNUP_LIMIT = { max: 10, windowMs: 60 * 60 * 1000 }
  */
 export const LOGIN_FAILURES_PER_ACCOUNT = { max: 10, windowMs: 15 * 60 * 1000 }
 export const LOGIN_FAILURES_PER_IP = { max: 50, windowMs: 15 * 60 * 1000 }
-/** Wrong passwords when changing the email, per account: a borrowed session can't guess. */
+/**
+ * Refused email-change requests per account (wrong password, address taken…), so a borrowed
+ * session can neither guess the password nor look up which addresses have accounts.
+ */
 export const EMAIL_CHANGE_FAILURES = { max: 5, windowMs: 15 * 60 * 1000 }
 
 /**
