@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
 import { nameKey } from '#layers/core/shared/names'
 // Relative imports on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
-import { projects } from '../../../workspace/server/db/schema'
+import { projectMembers, projects } from '../../../workspace/server/db/schema'
 import type { ProjectHealth, ProjectSummary } from '../../shared/projects'
 import type { ProjectRepository } from '../domain/ports'
 import { unlessTaken } from './unique'
@@ -26,6 +26,10 @@ const latestUpdate = <T>(column: 'health' | 'created_at') =>
   sql<T | null>`(SELECT u.${sql.raw(column)} FROM project_updates u WHERE u.project_id = projects.id
     ORDER BY u.created_at DESC, u.rowid DESC LIMIT 1)`
 
+/** Its members' ids as a JSON array, in the order they were added. */
+const memberIds = sql<string>`(SELECT json_group_array(user_id) FROM (SELECT pm.user_id FROM project_members pm
+  WHERE pm.project_id = projects.id ORDER BY pm.created_at, pm.rowid))`
+
 export function createProjectRepository(db: Db): ProjectRepository {
   const select = (teamIds: string[]) => db
     .select({
@@ -39,13 +43,14 @@ export function createProjectRepository(db: Db): ProjectRepository {
       completed: issueCount(teamIds, ['completed']),
       total: issueCount(teamIds, ['backlog', 'unstarted', 'started', 'completed']),
       health: latestUpdate<ProjectHealth>('health'),
-      lastUpdateAt: latestUpdate<number>('created_at')
+      lastUpdateAt: latestUpdate<number>('created_at'),
+      memberIds
     })
     .from(projects)
 
   type Row = Awaited<ReturnType<typeof select>>[number]
-  const toSummary = ({ completed, total, createdAt, ...row }: Row): ProjectSummary =>
-    ({ ...row, createdAt: createdAt.getTime(), progress: { completed, total } })
+  const toSummary = ({ completed, total, createdAt, memberIds, ...row }: Row): ProjectSummary =>
+    ({ ...row, createdAt: createdAt.getTime(), progress: { completed, total }, memberIds: JSON.parse(memberIds) as string[] })
 
   return {
     async list(workspaceId, teamIds) {
@@ -78,6 +83,21 @@ export function createProjectRepository(db: Db): ProjectRepository {
     async delete(id) {
       // Its issues stay, with no project (ON DELETE SET NULL).
       await db.delete(projects).where(eq(projects.id, id))
+    },
+
+    async addMember(workspaceId, projectId, userId) {
+      // Membership is checked in the INSERT, so someone removed meanwhile can't be added.
+      const inWorkspace = sql`EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ${workspaceId} AND user_id = ${userId})`
+      await db.run(sql`INSERT OR IGNORE INTO project_members (project_id, user_id)
+        SELECT ${projectId}, ${userId} WHERE ${inWorkspace}`)
+      // Still a member too: a row left over from before they left must not count as added.
+      const [row] = await db.select({ userId: projectMembers.userId }).from(projectMembers)
+        .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId), inWorkspace)).limit(1)
+      return row !== undefined
+    },
+
+    async removeMember(projectId, userId) {
+      await db.delete(projectMembers).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)))
     }
   }
 }

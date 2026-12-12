@@ -397,7 +397,7 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
 
   server.registerTool('get_project', {
     title: 'Project details',
-    description: `One project: status, lead, target date, progress (issues of your teams), health, its milestones with their progress, and its latest ${PROJECT_UPDATES_SHOWN} updates, newest first.`,
+    description: `One project: status, lead, members, target date, progress (issues of your teams), health, its milestones with their progress, and its latest ${PROJECT_UPDATES_SHOWN} updates, newest first.`,
     inputSchema: { project: z.string().describe('Project name') },
     annotations: { readOnlyHint: true }
   }, ({ project: name }) => answer(async () => {
@@ -420,6 +420,7 @@ export function createKnbunMcpServer({ userId, issues, projects }: McpContext): 
       name: project.name,
       status: PROJECT_STATUSES.find(s => s.value === project.status)?.label ?? project.status,
       lead: project.leadId ? vocab.memberName(project.leadId) : null,
+      members: project.memberIds.map(memberId => vocab.memberName(memberId)),
       targetDate: project.targetDate,
       progress: `${project.progress.completed} of ${project.progress.total} issues completed`,
       health: healthLabel(project.health),

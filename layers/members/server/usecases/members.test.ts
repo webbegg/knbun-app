@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
-import { teamMembers, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
+import { projectMembers, projects, teamMembers, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/workspace'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
@@ -124,6 +124,25 @@ describe('members', () => {
       expect(await db.select({ actorId: issueActivity.actorId, field: issueActivity.field, from: issueActivity.from, to: issueActivity.to }).from(issueActivity))
         .toEqual([{ actorId: 'max', field: 'assignee', from: 'mia', to: null }])
       await expect(listMembers(deps, 'mia', 'acme')).rejects.toMatchObject({ code: 'not_found' })
+    })
+
+    it('takes them off the workspace\'s projects, and only those', async () => {
+      await db.insert(projects).values({ id: 'p1', workspaceId, name: 'Launch', status: 'planned' })
+      const { workspace: other } = await createWorkspace({ workspaces: createWorkspaceRepository(db) }, 'mia', { name: 'Mine', slug: 'mine' })
+      await db.insert(projects).values({ id: 'p2', workspaceId: other.id, name: 'Own', status: 'planned' })
+      await db.insert(projectMembers).values([{ projectId: 'p1', userId: 'mia' }, { projectId: 'p1', userId: 'max' }, { projectId: 'p2', userId: 'mia' }])
+
+      await removeMember(deps, 'ana', 'acme', 'mia')
+
+      expect((await db.select().from(projectMembers)).map(m => [m.projectId, m.userId]).sort())
+        .toEqual([['p1', 'max'], ['p2', 'mia']])
+    })
+
+    it('keeps their projects when the removal is refused', async () => {
+      await db.insert(projects).values({ id: 'p1', workspaceId, name: 'Launch', status: 'planned' })
+      await db.insert(projectMembers).values({ projectId: 'p1', userId: 'ana' })
+      await expect(removeMember(deps, 'ana', 'acme', 'ana')).rejects.toMatchObject({ code: 'conflict' })
+      expect(await db.select().from(projectMembers)).toHaveLength(1)
     })
 
     it('lets a member leave', async () => {

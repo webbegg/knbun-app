@@ -84,6 +84,17 @@ export const projects = sqliteTable('projects', {
   uniqueIndex('projects_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)
 ])
 
+/** People on a project besides its lead. Only workspace members; they leave its projects with it. */
+export const projectMembers = sqliteTable('project_members', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: createdAt()
+}, t => [
+  primaryKey({ columns: [t.projectId, t.userId] }),
+  // "Projects I'm a member of", and removing someone from the workspace.
+  index('project_members_user_idx').on(t.userId)
+])
+
 /**
  * Stages of a project. An issue in the project can be in one (issues.milestone_id).
  * Ordered by target date, undated ones last, then by when they were added.

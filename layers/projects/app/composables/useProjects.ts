@@ -98,6 +98,25 @@ export function useMilestoneMutations(slug: MaybeRefOrGetter<string>, projectId:
   return { create, update, remove }
 }
 
+/** Add someone to a project or take them off; refreshes the projects pages. */
+export function useProjectMemberMutations(slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string>) {
+  const queryCache = useQueryCache()
+  const refresh = () => queryCache.invalidateQueries({ key: projectKeys.root(toValue(slug)) })
+  const url = (userId: string) => `${api(toValue(slug))}/${encodeURIComponent(toValue(projectId))}/members/${encodeURIComponent(userId)}`
+
+  const add = useMutation({
+    mutation: (userId: string) => $fetch(url(userId), { method: 'PUT' }),
+    onSettled: refresh
+  })
+
+  const remove = useMutation({
+    mutation: (userId: string) => $fetch(url(userId), { method: 'DELETE' }),
+    onSettled: refresh
+  })
+
+  return { add, remove }
+}
+
 export function useProjectUpdatesQuery(slug: MaybeRefOrGetter<string>, id: MaybeRefOrGetter<string>) {
   return useQuery({
     key: () => projectKeys.updates(toValue(slug), toValue(id)),
