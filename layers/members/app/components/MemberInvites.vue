@@ -6,7 +6,7 @@ const props = defineProps<{ slug: string }>()
 
 const toast = useToast()
 const { query, create, revoke } = useInvites(() => props.slug)
-const { data: invites, isLoading } = query
+const { data: invites, isPending } = query
 
 const roles: { label: string, value: InviteRole }[] = [
   { label: 'Member', value: 'member' },
@@ -91,7 +91,7 @@ async function copy(text: string) {
     </form>
 
     <div
-      v-if="isLoading"
+      v-if="isPending"
       class="space-y-2"
     >
       <USkeleton

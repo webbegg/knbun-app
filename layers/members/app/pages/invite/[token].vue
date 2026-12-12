@@ -12,7 +12,7 @@ const token = computed(() => String(route.params.token ?? ''))
 const { user, clear } = useUserSession()
 const queryCache = useQueryCache()
 
-const { data: invite, error, isLoading, refetch } = useQuery({
+const { data: invite, error, isPending, refetch } = useQuery({
   key: () => ['invite', token.value],
   query: () => $fetch<InvitePreview>(`/api/invites/${encodeURIComponent(token.value)}`),
   // They may verify their email in another tab, then come back here.
@@ -51,7 +51,7 @@ const roleLabel = (role: InvitePreview['role']) => role === 'admin' ? 'an admin'
 <template>
   <div class="space-y-6 text-center">
     <USkeleton
-      v-if="isLoading"
+      v-if="isPending"
       class="mx-auto h-24 w-full"
     />
 

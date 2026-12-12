@@ -5,7 +5,8 @@ defineOptions({ name: 'ProjectsPage' })
 
 /** Every project of the workspace: status, name, lead, target date and progress. */
 const { slug, data: shell } = useCurrentWorkspace()
-const { data: projects, isLoading } = useProjectsQuery(slug)
+// isPending: only before the first data. isLoading is true on every refetch (e.g. live updates).
+const { data: projects, isPending } = useProjectsQuery(slug)
 
 useHead({ title: 'Projects' })
 
@@ -54,7 +55,7 @@ registerCommands('projects:page', () => ({
 
     <template #body>
       <div
-        v-if="isLoading"
+        v-if="isPending"
         class="space-y-2 p-4"
       >
         <USkeleton

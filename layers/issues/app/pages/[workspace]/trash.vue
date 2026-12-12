@@ -6,7 +6,7 @@ defineOptions({ name: 'TrashPage' })
 
 /** Deleted issues of your teams: open one to read it, or restore it. */
 const { slug, data: shell } = useCurrentWorkspace()
-const { data: issues, isLoading } = useTrashQuery(slug)
+const { data: issues, isPending } = useTrashQuery(slug)
 const { restore } = useTrashMutations(slug)
 const toast = useToast()
 
@@ -50,7 +50,7 @@ async function restoreOne(issue: Issue) {
           Deleted issues of your teams stay here for {{ TRASH_DAYS }} days, then they are gone for good. Their numbers are never reused.
         </p>
         <div
-          v-if="isLoading"
+          v-if="isPending"
           class="space-y-2"
         >
           <USkeleton

@@ -13,7 +13,7 @@ const toast = useToast()
 const queryCache = useQueryCache()
 const { user } = useUserSession()
 const { query, changeRole, remove } = useMembers(() => props.slug)
-const { data: members, isLoading } = query
+const { data: members, isPending } = query
 
 const roleLabels: Record<MemberRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 const me = computed(() => ({ id: user.value?.id ?? '', role: props.myRole }))
@@ -101,7 +101,7 @@ async function confirmRemove() {
     </h2>
 
     <div
-      v-if="isLoading"
+      v-if="isPending"
       class="space-y-2"
     >
       <USkeleton
