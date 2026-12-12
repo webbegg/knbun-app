@@ -131,6 +131,12 @@ describe('workspace invites', () => {
     expect(await existing.json()).toMatchObject({ statusMessage: 'mia@example.com is already a member' })
   })
 
+  it('checks the session, then the body, then access: anonymous bad body 401, outsider bad body 400', async () => {
+    expect((await callApi(app, 'POST', invites, { body: { email: 'nope' } })).status).toBe(401)
+    expect((await callApi(app, 'POST', invites, { as: bob, body: { email: 'nope' } })).status).toBe(400)
+    expect((await callApi(app, 'PATCH', `${members}/mia`, { as: bob, body: { role: 'boss' } })).status).toBe(400)
+  })
+
   it('GET lists pending invites without links; DELETE revokes (204, empty), then 404', async () => {
     const { invite: created } = await invite()
     const listed = await callApi(app, 'GET', invites, { as: ana })
