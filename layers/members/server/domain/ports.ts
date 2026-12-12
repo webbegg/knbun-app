@@ -1,3 +1,5 @@
+import { Context } from 'effect'
+import type { Effectful } from '#layers/core/server/db/port'
 import type { MemberRole } from '#layers/workspace/shared/domain'
 import type { WorkspaceMember } from '../../shared/members'
 import type { Invite, InviteRole } from '../../shared/invites'
@@ -59,3 +61,7 @@ export interface MemberRepository {
    */
   remove(workspaceId: string, userId: string, actorId: string, at: number): Promise<boolean>
 }
+
+/** The same ports for Effect use-cases. A database failure is a defect. */
+export class Invites extends Context.Service<Invites, Effectful<InviteRepository>>()('knbun/members/Invites') {}
+export class Members extends Context.Service<Members, Effectful<MemberRepository>>()('knbun/members/Members') {}

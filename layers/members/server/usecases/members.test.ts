@@ -9,8 +9,8 @@ import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import { createMemberRepository } from '../infrastructure/member-repository'
-import { changeMemberRole, listMembers, removeMember } from './members'
-import type { MemberDeps } from './members'
+import { changeMemberRole, listMembers, removeMember } from './facades'
+import type { MemberDeps } from './facades'
 
 describe('members', () => {
   let db: Db

@@ -9,8 +9,8 @@ import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { INVITE_TTL_MS } from '../../shared/invites'
 import { workspaceInvites } from '../db/schema'
 import { createInviteRepository } from '../infrastructure/invite-repository'
-import { acceptInvite, createInvite, listInvites, previewInvite, revokeInvite } from './invites'
-import type { InviteDeps } from './invites'
+import { acceptInvite, createInvite, listInvites, previewInvite, revokeInvite } from './facades'
+import type { InviteDeps } from './facades'
 import { hashSecret as hashOf } from '#layers/auth/server/domain/secrets'
 
 describe('invites', () => {

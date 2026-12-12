@@ -1,70 +1,64 @@
-import { conflict, forbidden, notFound } from '#layers/core/shared/errors'
-import { membershipTopic } from '#layers/core/shared/realtime'
-import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
-import { removalRefusal, roleChangeRefusal, updateMemberSchema } from '../../shared/members'
-import type { UpdateMemberInput, WorkspaceMember } from '../../shared/members'
-import type { MemberRepository } from '../domain/ports'
-
-export interface MemberDeps {
-  members: MemberRepository
-  workspaces: Pick<WorkspaceRepository, 'findMembership'>
-  /** Ends a removed member's live-update streams (see `membershipTopic`). */
-  events: { revoke(topic: string): void }
-  now?: () => number
-}
+import { Clock, Effect } from 'effect'
+import { Conflict, Forbidden, NotFound } from '#layers/core/shared/errors'
+import { LiveUpdates } from '#layers/core/server/realtime/live-updates'
+import { Workspaces } from '#layers/workspace/server/domain/ports'
+import { removalRefusal, roleChangeRefusal } from '../../shared/members'
+import type { MemberRole } from '#layers/workspace/shared/domain'
+import { Members } from '../domain/ports'
 
 const LAST_OWNER = 'A workspace needs at least one owner'
 
 /** The actor's membership. Outsiders get not_found so slugs can't be probed. */
-async function requireMember({ workspaces }: MemberDeps, actorId: string, slug: string) {
-  const membership = await workspaces.findMembership(slug, actorId)
+const requireMember = Effect.fn(function* (actorId: string, slug: string) {
+  const membership = yield* (yield* Workspaces).findMembership(slug, actorId)
   if (!membership) {
-    throw notFound('Workspace not found')
+    return yield* new NotFound({ message: 'Workspace not found' })
   }
   return { workspace: membership.workspace, actor: { id: actorId, role: membership.role } }
-}
+})
 
-async function requireTarget({ members }: MemberDeps, workspaceId: string, userId: string) {
-  const target = await members.find(workspaceId, userId)
+const requireTarget = Effect.fn(function* (workspaceId: string, userId: string) {
+  const target = yield* (yield* Members).find(workspaceId, userId)
   if (!target) {
-    throw notFound('Member not found')
+    return yield* new NotFound({ message: 'Member not found' })
   }
   return target
-}
+})
 
 /** Everyone in the workspace. Any member may look. */
-export async function listMembers(deps: MemberDeps, actorId: string, slug: string): Promise<WorkspaceMember[]> {
-  const { workspace } = await requireMember(deps, actorId, slug)
-  return deps.members.list(workspace.id)
-}
+export const listMembers = Effect.fn('members.list')(function* (actorId: string, slug: string) {
+  const { workspace } = yield* requireMember(actorId, slug)
+  return yield* (yield* Members).list(workspace.id)
+})
 
-export async function changeMemberRole(deps: MemberDeps, actorId: string, slug: string, userId: string, input: UpdateMemberInput): Promise<WorkspaceMember> {
-  const { role } = updateMemberSchema.parse(input)
-  const { workspace, actor } = await requireMember(deps, actorId, slug)
-  const target = await requireTarget(deps, workspace.id, userId)
+export const changeMemberRole = Effect.fn('members.changeRole')(function* (actorId: string, slug: string, userId: string, { role }: { role: MemberRole }) {
+  const { workspace, actor } = yield* requireMember(actorId, slug)
+  const target = yield* requireTarget(workspace.id, userId)
   const refusal = roleChangeRefusal(actor, target, role)
   if (refusal) {
-    throw forbidden(refusal)
+    return yield* new Forbidden({ message: refusal })
   }
-  if (!await deps.members.setRole(workspace.id, userId, role)) {
-    throw conflict(LAST_OWNER)
+  if (!(yield* (yield* Members).setRole(workspace.id, userId, role))) {
+    return yield* new Conflict({ message: LAST_OWNER })
   }
-  return requireTarget(deps, workspace.id, userId)
-}
+  return yield* requireTarget(workspace.id, userId)
+})
 
 /** Removes someone, or lets them leave. Their issues in the workspace become unassigned. */
-export async function removeMember(deps: MemberDeps, actorId: string, slug: string, userId: string): Promise<void> {
-  const { workspace, actor } = await requireMember(deps, actorId, slug)
-  const target = await requireTarget(deps, workspace.id, userId)
+export const removeMember = Effect.fn('members.remove')(function* (actorId: string, slug: string, userId: string) {
+  const { workspace, actor } = yield* requireMember(actorId, slug)
+  const target = yield* requireTarget(workspace.id, userId)
   const refusal = removalRefusal(actor, target)
   if (refusal) {
-    throw forbidden(refusal)
+    return yield* new Forbidden({ message: refusal })
   }
-  if (!await deps.members.remove(workspace.id, userId, actorId, (deps.now ?? Date.now)())) {
+  const members = yield* Members
+  if (!(yield* members.remove(workspace.id, userId, actorId, yield* Clock.currentTimeMillis))) {
     // Still there means the owner guard refused; gone means someone else removed them first.
-    if (await deps.members.find(workspace.id, userId)) {
-      throw conflict(LAST_OWNER)
+    if (yield* members.find(workspace.id, userId)) {
+      return yield* new Conflict({ message: LAST_OWNER })
     }
   }
-  deps.events.revoke(membershipTopic(workspace.id, userId))
-}
+  // Their open live-update streams close.
+  yield* (yield* LiveUpdates).membershipChanged(workspace.id, userId)
+})
