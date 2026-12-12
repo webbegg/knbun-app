@@ -84,6 +84,21 @@ export const projects = sqliteTable('projects', {
   uniqueIndex('projects_workspace_name_idx').on(t.workspaceId, sql`lower(${t.name})`)
 ])
 
+/** Short posts on a project, each with how it's going. The latest one is the project's health. */
+export const projectUpdates = sqliteTable('project_updates', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  /** Null once the author's account is gone. */
+  authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+  health: text('health', { enum: ['on_track', 'at_risk', 'off_track'] }).notNull(),
+  /** Markdown. */
+  body: text('body').notNull(),
+  createdAt: createdAt(),
+  editedAt: integer('edited_at', { mode: 'timestamp_ms' })
+}, t => [
+  index('project_updates_project_idx').on(t.projectId, t.createdAt)
+])
+
 export const workflowStates = sqliteTable('workflow_states', {
   id: text('id').primaryKey(),
   teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' }),

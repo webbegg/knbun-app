@@ -74,12 +74,19 @@ async function confirmDelete() {
   }
 }
 
+const updatesSection = ref<{ startComposing: () => void } | null>(null)
+
 registerCommands('projects:detail', () => ({
   id: 'project',
   label: 'Project',
   order: 4,
-  items: canDelete.value && project.value
-    ? [{ id: 'project-delete', label: `Delete ${project.value.name}…`, icon: 'i-lucide-trash-2', onSelect: () => { confirmingDelete.value = true } }]
+  items: project.value
+    ? [
+        { id: 'project-update', label: 'Write project update', icon: 'i-lucide-pen-line', onSelect: () => updatesSection.value?.startComposing() },
+        ...canDelete.value
+          ? [{ id: 'project-delete', label: `Delete ${project.value.name}…`, icon: 'i-lucide-trash-2', onSelect: () => { confirmingDelete.value = true } }]
+          : []
+      ]
     : []
 }))
 </script>
@@ -167,6 +174,11 @@ registerCommands('projects:detail', () => ({
               with-counts
             />
           </div>
+          <ProjectUpdates
+            ref="updatesSection"
+            :project="project"
+            class="border-t border-default pt-4"
+          />
         </div>
 
         <div

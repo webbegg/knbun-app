@@ -98,6 +98,10 @@ registerCommands('projects:page', () => ({
           >Target date</span>
           <span
             role="columnheader"
+            class="hidden w-24 sm:block"
+          >Health</span>
+          <span
+            role="columnheader"
             class="w-28"
           >Progress</span>
         </div>
@@ -130,6 +134,12 @@ registerCommands('projects:page', () => ({
             role="cell"
             class="hidden w-28 text-muted sm:block"
           >{{ project.targetDate ? formatDate(project.targetDate) : '' }}</span>
+          <span
+            role="cell"
+            class="hidden w-24 sm:block"
+          >
+            <ProjectHealthBadge :health="project.health" />
+          </span>
           <span
             role="cell"
             class="w-28"
