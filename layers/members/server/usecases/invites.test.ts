@@ -11,7 +11,7 @@ import { workspaceInvites } from '../db/schema'
 import { createInviteRepository } from '../infrastructure/invite-repository'
 import { acceptInvite, createInvite, listInvites, previewInvite, revokeInvite } from './invites'
 import type { InviteDeps } from './invites'
-import { hashSecret as hashOf } from '#layers/auth/server/usecases/secrets'
+import { hashSecret as hashOf } from '#layers/auth/server/domain/secrets'
 
 describe('invites', () => {
   let db: Db

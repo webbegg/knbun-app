@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { loginSchema } from '#layers/auth/shared/schemas'
+import { loginFormSchema } from '#layers/auth/shared/schemas'
 
 definePageMeta({ layout: 'focus' })
 useHead({ title: 'Log in · knbun' })
@@ -15,7 +15,7 @@ const { submit, pending, error, keepRedirect } = useAuthForm('/api/auth/login')
     </h1>
 
     <UForm
-      :schema="loginSchema"
+      :schema="loginFormSchema"
       :state="state"
       class="space-y-3"
       @submit="submit(state)"

@@ -1,4 +1,5 @@
 import { Layer, ManagedRuntime } from 'effect'
+import type { H3Event } from 'h3'
 import { HttpApiBuilder } from 'effect/http-api'
 import { Api } from '#layers/core/shared/api'
 import { Db } from '#layers/core/server/db/service'
@@ -7,7 +8,7 @@ import { Mail } from '#layers/core/server/mail/service'
 import type { Mailer } from '#layers/core/server/mail/mailer'
 import { Events } from '#layers/core/server/realtime/service'
 import type { EventBus } from '#layers/core/server/realtime/bus'
-import { RateLimiters, RequestIp } from '#layers/core/server/http/request-context'
+import { AppUrl, RateLimiters, RequestIp } from '#layers/core/server/http/request-context'
 import type { RateLimiter } from '#layers/core/server/http/rate-limit'
 import { makeApiHandler } from '#layers/core/server/http/handler'
 import type { ApiHandler } from '#layers/core/server/http/handler'
@@ -17,6 +18,8 @@ import { SessionStore } from '#layers/auth/server/session/session'
 import { PasswordHasher } from '#layers/auth/server/session/hasher'
 import { AuthenticationLive } from '#layers/auth/server/http/authentication'
 import { SessionHandlers } from '#layers/auth/server/http/session'
+import { AuthHandlers } from '#layers/auth/server/http/auth'
+import { AuthPortsLive } from '#layers/auth/server/infrastructure/auth-layers'
 import { WorkspacesHandlers } from '#layers/workspace/server/http/workspaces'
 import { WorkspacesLive } from '#layers/workspace/server/infrastructure/workspaces-layer'
 
@@ -27,12 +30,14 @@ export interface AppDeps {
   bus: EventBus<Record<string, unknown>>
   rateLimiter: (name: string, options: { max: number, windowMs: number }) => RateLimiter
   trustProxy: boolean
+  /** The origin email links point at, for a request (see `AppUrl`). */
+  appUrl: (event: H3Event) => string
   session: SessionSettings
 }
 
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
-  return WorkspacesLive.pipe(Layer.provideMerge(coreLayer(deps)))
+  return Layer.mergeAll(AuthPortsLive, WorkspacesLive).pipe(Layer.provideMerge(coreLayer(deps)))
 }
 
 function coreLayer(deps: AppDeps) {
@@ -41,6 +46,7 @@ function coreLayer(deps: AppDeps) {
     Mail.layerFrom(deps.mailer),
     Events.layerFrom(deps.bus),
     RequestIp.layer({ trustProxy: deps.trustProxy }),
+    AppUrl.layerFrom(deps.appUrl),
     RateLimiters.layerFrom(deps.rateLimiter),
     PasswordHasher.layer,
     SessionStore.layer.pipe(Layer.provideMerge(SessionConfig.layer(deps.session)))
@@ -64,6 +70,7 @@ export function makeApp(deps: AppDeps): App {
   const runtime = ManagedRuntime.make(services)
   const handle = makeApiHandler(HttpApiBuilder.layer(Api).pipe(
     Layer.provide(SessionHandlers),
+    Layer.provide(AuthHandlers),
     Layer.provide(WorkspacesHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)

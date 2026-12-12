@@ -1,4 +1,4 @@
-import { Context, Layer } from 'effect'
+import { Context, Effect, Layer } from 'effect'
 import { getRequestHeader, getRequestIP } from 'h3'
 import type { H3Event } from 'h3'
 import { clientIp, createRateLimiter } from './rate-limit'
@@ -19,6 +19,18 @@ export class RequestIp extends Context.Service<RequestIp, {
         trustProxy
       })
     }))
+  }
+}
+
+/**
+ * The origin that links in emails point at. Live: `useAppUrl` (NUXT_APP_URL; the request's
+ * origin only in dev). A missing NUXT_APP_URL in production is a defect (500), as before.
+ */
+export class AppUrl extends Context.Service<AppUrl, {
+  readonly of: (event: H3Event) => Effect.Effect<string>
+}>()('knbun/core/AppUrl') {
+  static layerFrom(appUrl: (event: H3Event) => string) {
+    return Layer.succeed(AppUrl, AppUrl.of({ of: event => Effect.sync(() => appUrl(event)) }))
   }
 }
 

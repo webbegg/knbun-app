@@ -4,17 +4,22 @@ import { DomainError } from '#layers/core/shared/errors'
 import type { Db } from '#layers/core/server/db/client'
 import { createUserRepository } from '../infrastructure/user-repository'
 import { createEmailVerificationRepository } from '../infrastructure/email-verification-repository'
-import type { PasswordHasher } from '../domain/ports'
-import { logIn, signUp } from './auth'
+import type { LoginInput, SignupInput } from '../../shared/schemas'
+import * as UseCases from './auth'
+import { runAuth } from './testing'
+import type { AuthTestDeps } from './testing'
 
 // Deterministic stand-in for scrypt: the use-cases only need hash/verify symmetry.
-const fakeHasher: PasswordHasher = {
-  hash: async plain => `hashed:${plain}`,
-  verify: async (hash, plain) => hash === `hashed:${plain}`
+const fakeHasher = {
+  hash: async (plain: string) => `hashed:${plain}`,
+  verify: async (hash: string, plain: string) => hash === `hashed:${plain}`
 }
 
+const signUp = (deps: AuthTestDeps, input: SignupInput) => runAuth(deps, UseCases.signUp(input))
+const logIn = (deps: AuthTestDeps, input: LoginInput) => runAuth(deps, UseCases.logIn(input))
+
 describe('auth use-cases', () => {
-  let deps: Parameters<typeof signUp>[0]
+  let deps: AuthTestDeps
   let db: Db
 
   beforeEach(async () => {
