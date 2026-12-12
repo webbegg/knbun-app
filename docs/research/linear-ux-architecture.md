@@ -212,7 +212,7 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
 
 ### As built (slice 10a: labels)
 - **Labels belong to the workspace.** Any team's issues can use them, and an issue can have up to 20. The `labels` table is in `workspace`, next to teams, and the workspace shell lists the labels. `issue_labels` is in `issues`.
-  - Names (labels and projects) are unique per workspace in any case and any language. SQLite's `lower()` only folds ASCII, so a `name_key` column holds `nameKey(name)` (NFKC, Unicode lowercase) under the unique index. Migration 0009 adds it, and `backfillNameKeys` fills it after migrating; if existing names collide, the start fails and lists the names to rename.
+  - Names (labels and projects) are unique per workspace in any case and any language. SQLite's `lower()` only folds ASCII, so a `name_key` column holds `nameKey(name)` (NFKC, Unicode lowercase) under the unique index. Migration 0009 adds it, and `backfillNameKeys` fills it after migrating. Names that already collide keep no key and are logged as a warning, so the app still starts; renaming one lets the next start finish. The old `lower(name)` indexes stay as a backstop for keyless rows and older releases.
   - Colors must be `#rrggbb`, since they end up in inline styles.
   - A workspace can have up to 250 labels.
 - **The `labels` layer** owns Settings → Labels and its API. Anyone creates, renames and recolors labels; only owners and admins delete them, which takes the label off every issue (cascade).
