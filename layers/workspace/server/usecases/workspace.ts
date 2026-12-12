@@ -1,41 +1,42 @@
-import { conflict, notFound } from '#layers/core/shared/errors'
-import { DEFAULT_WORKFLOW_STATES, createWorkspaceSchema, deriveTeamKey } from '../../shared/domain'
-import type { CreateWorkspaceInput } from '../../shared/domain'
-import type { Workspace, WorkspaceShell } from '../../shared/types'
-import type { WorkspaceRepository } from '../domain/ports'
+import { Effect } from 'effect'
+import { Conflict, NotFound } from '#layers/core/shared/errors'
+import { DEFAULT_WORKFLOW_STATES, deriveTeamKey } from '../../shared/domain'
+import type { NewWorkspaceInput } from '../../shared/domain'
+import type { CreatedWorkspace, Workspace, WorkspaceShell } from '../../shared/types'
+import { Workspaces } from '../domain/ports'
 
-export interface WorkspaceDeps {
-  workspaces: WorkspaceRepository
-}
-
-export async function createWorkspace({ workspaces }: WorkspaceDeps, ownerId: string, input: CreateWorkspaceInput) {
-  const { name, slug } = createWorkspaceSchema.parse(input)
+/** A workspace with its owner, a first team named after it and that team's default states. */
+export const createWorkspace = Effect.fn('workspace.create')(function* (ownerId: string, { name, slug }: NewWorkspaceInput) {
+  const workspaces = yield* Workspaces
   const workspace: Workspace = { id: crypto.randomUUID(), name, slug }
   const team = { id: crypto.randomUUID(), name, key: deriveTeamKey(name) }
 
-  const created = await workspaces.createWithDefaults({ workspace, ownerId, team, states: DEFAULT_WORKFLOW_STATES })
+  const created = yield* workspaces.createWithDefaults({ workspace, ownerId, team, states: DEFAULT_WORKFLOW_STATES })
   if (!created) {
-    throw conflict('That workspace URL is already taken')
+    return yield* new Conflict({ message: 'That workspace URL is already taken' })
   }
-  return { workspace, team }
-}
+  return { workspace, team } satisfies CreatedWorkspace
+})
 
-export function listMyWorkspaces({ workspaces }: WorkspaceDeps, userId: string): Promise<Workspace[]> {
-  return workspaces.listForUser(userId)
-}
+export const listMyWorkspaces = Effect.fn('workspace.listMine')(function* (userId: string) {
+  const workspaces = yield* Workspaces
+  return yield* workspaces.listForUser(userId)
+})
 
 /** Non-members get not_found rather than forbidden so slugs cannot be probed. */
-export async function getWorkspaceShell({ workspaces }: WorkspaceDeps, userId: string, slug: string): Promise<WorkspaceShell> {
-  const membership = await workspaces.findMembership(slug, userId)
+export const getWorkspaceShell = Effect.fn('workspace.shell')(function* (userId: string, slug: string) {
+  const workspaces = yield* Workspaces
+  const membership = yield* workspaces.findMembership(slug, userId)
   if (!membership) {
-    throw notFound('Workspace not found')
+    return yield* new NotFound({ message: 'Workspace not found' })
   }
-  const [teams, members, labels, projects, milestones] = await Promise.all([
-    workspaces.listTeamsWithStates(membership.workspace.id, userId),
-    workspaces.listMembers(membership.workspace.id),
-    workspaces.listLabels(membership.workspace.id),
-    workspaces.listProjects(membership.workspace.id),
-    workspaces.listMilestones(membership.workspace.id)
-  ])
-  return { ...membership, teams, members, labels, projects, milestones }
-}
+  const id = membership.workspace.id
+  const [teams, members, labels, projects, milestones] = yield* Effect.all([
+    workspaces.listTeamsWithStates(id, userId),
+    workspaces.listMembers(id),
+    workspaces.listLabels(id),
+    workspaces.listProjects(id),
+    workspaces.listMilestones(id)
+  ], { concurrency: 'unbounded' })
+  return { ...membership, teams, members, labels, projects, milestones } satisfies WorkspaceShell
+})

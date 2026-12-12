@@ -1,3 +1,5 @@
+import { Context } from 'effect'
+import type { Effect } from 'effect'
 import type { MemberRole, WorkflowStateTemplate } from '../../shared/domain'
 import type { Label, Member, Milestone, Project, Team, TeamWithStates, Workspace } from '../../shared/types'
 
@@ -24,3 +26,8 @@ export interface WorkspaceRepository {
   /** Every project's milestones, each project's by target date (undated last), then age. */
   listMilestones(workspaceId: string): Promise<Milestone[]>
 }
+
+/** The same port for Effect use-cases. A database failure is a defect. */
+export class Workspaces extends Context.Service<Workspaces, {
+  readonly [K in keyof WorkspaceRepository]: (...args: Parameters<WorkspaceRepository[K]>) => Effect.Effect<Awaited<ReturnType<WorkspaceRepository[K]>>>
+}>()('knbun/workspace/Workspaces') {}

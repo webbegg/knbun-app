@@ -3,7 +3,7 @@ import type { Db } from '#layers/core/server/db/client'
 import { createTestDb } from '#layers/core/server/db/testing'
 import { createUserRepository } from '#layers/auth/server/infrastructure/user-repository'
 import { createWorkspaceRepository } from '../infrastructure/workspace-repository'
-import { createWorkspace, getWorkspaceShell, listMyWorkspaces } from './workspace'
+import { createWorkspace, getWorkspaceShell, listMyWorkspaces } from './facades'
 
 async function seedUser(db: Db, email: string) {
   const user = await createUserRepository(db).create({ id: crypto.randomUUID(), email, name: email, passwordHash: 'x' })

@@ -1,5 +1,6 @@
 import { HttpApi } from 'effect/http-api'
 import { SessionApi } from '#layers/auth/shared/session'
+import { WorkspacesApi } from '#layers/workspace/shared/api'
 import { finishApi } from './http'
 
 /**
@@ -7,4 +8,4 @@ import { finishApi } from './http'
  * domain adds its group (defined in its `shared/`) as it moves off the old Nitro routes,
  * which still answer their own paths until then.
  */
-export const Api = finishApi(HttpApi.make('knbun').add(SessionApi))
+export const Api = finishApi(HttpApi.make('knbun').add(SessionApi).add(WorkspacesApi))

@@ -8,7 +8,7 @@ import { teamMembers, teams, workspaceMembers } from '#layers/workspace/server/d
 import { membershipTopic, workspaceTopic } from '#layers/core/shared/realtime'
 import { createCommentRepository } from '../infrastructure/comment-repository'
 import { issueActivity, issueComments, issues } from '../db/schema'
-import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
+import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/facades'
 import { createIssueRepository } from '../infrastructure/issue-repository'
 import { addComment, createIssue, deleteComment, deleteIssue, getIssue, getIssueTimeline, listDeletedIssues, listEventTopics, listTeamIssues, purgeDeletedIssues, restoreIssue, TRASH_DAYS, updateComment, updateIssue } from './issues'
 import type { IssueChange } from '../../shared/events'

@@ -1,0 +1,35 @@
+import { Effect, Schema } from 'effect'
+import { Invalid } from '#layers/core/shared/errors'
+import { runFacade } from '#layers/core/server/facade'
+import { CreateWorkspacePayload } from '../../shared/domain'
+import type { CreateWorkspaceInput } from '../../shared/domain'
+import type { CreatedWorkspace, Workspace, WorkspaceShell } from '../../shared/types'
+import type { WorkspaceRepository, Workspaces } from '../domain/ports'
+import { workspacesLayer } from '../infrastructure/workspaces-layer'
+import * as UseCases from './workspace'
+
+// Promise facades over the Effect use-cases, with today's `(deps, ...args)` signatures,
+// for callers not yet on Effect (other domains, their tests, MCP). Removed in T11 (D11).
+
+export interface WorkspaceDeps {
+  workspaces: WorkspaceRepository
+}
+
+const run = <A, E>({ workspaces }: WorkspaceDeps, effect: Effect.Effect<A, E, Workspaces>) =>
+  runFacade(Effect.provide(effect, workspacesLayer(workspaces)))
+
+/** Validates `input` as the API does (an invalid one rejects with `invalid`), then creates. */
+export function createWorkspace(deps: WorkspaceDeps, ownerId: string, input: CreateWorkspaceInput): Promise<CreatedWorkspace> {
+  return run(deps, Schema.decodeUnknownEffect(CreateWorkspacePayload)(input).pipe(
+    Effect.mapError(error => new Invalid({ message: error.message })),
+    Effect.flatMap(decoded => UseCases.createWorkspace(ownerId, decoded))
+  ))
+}
+
+export function listMyWorkspaces(deps: WorkspaceDeps, userId: string): Promise<Workspace[]> {
+  return run(deps, UseCases.listMyWorkspaces(userId))
+}
+
+export function getWorkspaceShell(deps: WorkspaceDeps, userId: string, slug: string): Promise<WorkspaceShell> {
+  return run(deps, UseCases.getWorkspaceShell(userId, slug))
+}
