@@ -1,14 +1,15 @@
-import { z } from 'zod'
+import { Effect, Option, Schema } from 'effect'
 import { PROJECT_STATUS_VALUES } from '#layers/workspace/shared/domain'
 import type { MemberRole } from '#layers/workspace/shared/domain'
-import type { Project } from '#layers/workspace/shared/types'
+import { Project } from '#layers/workspace/shared/types'
 
-export interface ProjectProgress {
+export const ProjectProgress = Schema.Struct({
   /** Issues in a completed status. */
-  completed: number
+  completed: Schema.Number,
   /** Issues that count towards the project: all but canceled ones. */
-  total: number
-}
+  total: Schema.Number
+})
+export type ProjectProgress = typeof ProjectProgress.Type
 
 /** How a project is going, as its latest update says. */
 export const PROJECT_HEALTHS = [
@@ -19,35 +20,42 @@ export const PROJECT_HEALTHS = [
 export type ProjectHealth = typeof PROJECT_HEALTHS[number]['value']
 export const PROJECT_HEALTH_VALUES = PROJECT_HEALTHS.map(h => h.value) as [ProjectHealth, ...ProjectHealth[]]
 
+const Health = Schema.Literals(PROJECT_HEALTH_VALUES)
+
 /** A project as the projects pages show it. Progress only counts issues of the viewer's teams. */
-export interface ProjectSummary extends Project {
+export const ProjectSummary = Schema.Struct({
+  ...Project.fields,
   /** Markdown. */
-  description: string
-  progress: ProjectProgress
+  description: Schema.String,
+  progress: ProjectProgress,
   /** Epoch milliseconds. */
-  createdAt: number
+  createdAt: Schema.Number,
   /** From the latest update; null before the first one. */
-  health: ProjectHealth | null
+  health: Schema.NullOr(Health),
   /** When the latest update was posted (epoch ms), or null. */
-  lastUpdateAt: number | null
+  lastUpdateAt: Schema.NullOr(Schema.Number),
   /** People on it besides the lead, in the order they were added. */
-  memberIds: string[]
-}
+  memberIds: Schema.mutable(Schema.Array(Schema.String))
+})
+export type ProjectSummary = typeof ProjectSummary.Type
+export const ProjectSummaries = Schema.mutable(Schema.Array(ProjectSummary))
 
 /** A post on a project: how it's going, and why. */
-export interface ProjectUpdate {
-  id: string
-  projectId: string
+export const ProjectUpdate = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
   /** Null once the author's account is gone. */
-  authorId: string | null
-  health: ProjectHealth
+  authorId: Schema.NullOr(Schema.String),
+  health: Health,
   /** Markdown. */
-  body: string
+  body: Schema.String,
   /** Epoch milliseconds. */
-  createdAt: number
+  createdAt: Schema.Number,
   /** Epoch milliseconds of the last edit, or null. */
-  editedAt: number | null
-}
+  editedAt: Schema.NullOr(Schema.Number)
+})
+export type ProjectUpdate = typeof ProjectUpdate.Type
+export const ProjectUpdates = Schema.mutable(Schema.Array(ProjectUpdate))
 
 export const PROJECTS_PER_WORKSPACE_MAX = 500
 export const PROJECT_DESCRIPTION_MAX = 10_000
@@ -55,64 +63,76 @@ export const PROJECT_UPDATE_MAX = 10_000
 /** The project page loads them all, so keep it bounded. */
 export const UPDATES_PER_PROJECT_MAX = 1000
 
-const updateBody = z.string().trim().min(1, 'Write what changed').max(PROJECT_UPDATE_MAX)
+// Request schemas. Optional fields are `optionalKey` (absent, never undefined): JSON has no
+// undefined. A patch must change something.
+const somethingToUpdate = Schema.makeFilter((patch: object) => Object.keys(patch).length > 0 || 'Nothing to update')
 
-export const projectUpdateSchema = z.object({
-  health: z.enum(PROJECT_HEALTH_VALUES),
-  body: updateBody
-})
-export type ProjectUpdateInput = z.input<typeof projectUpdateSchema>
+const UpdateBody = Schema.Trim.check(
+  Schema.isMinLength(1, { message: 'Write what changed' }),
+  Schema.isMaxLength(PROJECT_UPDATE_MAX, { message: `Use at most ${PROJECT_UPDATE_MAX} characters` })
+)
 
-export const editProjectUpdateSchema = z.object({
-  health: z.enum(PROJECT_HEALTH_VALUES).optional(),
-  body: updateBody.optional()
-}).refine(patch => patch.health !== undefined || patch.body !== undefined, 'Nothing to update')
-export type EditProjectUpdateInput = z.input<typeof editProjectUpdateSchema>
+export const ProjectUpdatePayload = Schema.Struct({ health: Health, body: UpdateBody })
+export type ProjectUpdateInput = typeof ProjectUpdatePayload.Encoded
 
-export const projectNameSchema = z.string().trim().min(1, 'Enter a project name').max(80)
-const id = z.string().min(1).max(64)
+export const EditProjectUpdatePayload = Schema.Struct({ health: Schema.optionalKey(Health), body: Schema.optionalKey(UpdateBody) })
+  .check(somethingToUpdate)
+export type EditProjectUpdateInput = typeof EditProjectUpdatePayload.Encoded
+export type ProjectUpdatePatch = typeof EditProjectUpdatePayload.Type
+
+const ProjectName = Schema.Trim.check(Schema.isMinLength(1, { message: 'Enter a project name' }), Schema.isMaxLength(80, { message: 'Use at most 80 characters' }))
+
+/** Whether `name` would be accepted as a project name (the create form's check). */
+export const isProjectName = (name: string): boolean => Option.isSome(Schema.decodeUnknownOption(ProjectName)(name))
+
+const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))
+const Description = Schema.String.check(Schema.isMaxLength(PROJECT_DESCRIPTION_MAX, { message: `Use at most ${PROJECT_DESCRIPTION_MAX} characters` }))
+const Status = Schema.Literals(PROJECT_STATUS_VALUES)
+
 /** A real calendar day as "YYYY-MM-DD". */
-const targetDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2027-03-31')
-  .refine((day) => {
+const TargetDate = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/, { message: 'Use a date like 2027-03-31' }),
+  Schema.makeFilter((day: string) => {
     // "2027-02-30" is either an invalid date or rolls over to March, depending on the engine.
     const date = new Date(`${day}T00:00:00Z`)
-    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day)
-  }, 'That date does not exist')
+    return (!Number.isNaN(date.getTime()) && date.toISOString().startsWith(day)) || 'That date does not exist'
+  })
+)
+const MaybeTargetDate = Schema.optionalKey(Schema.NullOr(TargetDate))
 
-export const createProjectSchema = z.object({
-  name: projectNameSchema,
-  description: z.string().max(PROJECT_DESCRIPTION_MAX).optional(),
-  status: z.enum(PROJECT_STATUS_VALUES).default('planned'),
-  leadId: id.nullable().optional(),
-  targetDate: targetDate.nullable().optional()
+export const CreateProjectPayload = Schema.Struct({
+  name: ProjectName,
+  description: Schema.optionalKey(Description),
+  status: Status.pipe(Schema.withDecodingDefaultKey(Effect.succeed('planned' as const))),
+  leadId: Schema.optionalKey(Schema.NullOr(Id)),
+  targetDate: MaybeTargetDate
 })
-export type CreateProjectInput = z.input<typeof createProjectSchema>
+export type CreateProjectInput = typeof CreateProjectPayload.Encoded
+export type NewProjectInput = typeof CreateProjectPayload.Type
 
-export const updateProjectSchema = z.object({
-  name: projectNameSchema.optional(),
-  description: z.string().max(PROJECT_DESCRIPTION_MAX).optional(),
-  status: z.enum(PROJECT_STATUS_VALUES).optional(),
-  leadId: id.nullable().optional(),
-  targetDate: targetDate.nullable().optional()
-}).refine(patch => Object.values(patch).some(value => value !== undefined), 'Nothing to update')
-export type UpdateProjectInput = z.input<typeof updateProjectSchema>
+export const UpdateProjectPayload = Schema.Struct({
+  name: Schema.optionalKey(ProjectName),
+  description: Schema.optionalKey(Description),
+  status: Schema.optionalKey(Status),
+  leadId: Schema.optionalKey(Schema.NullOr(Id)),
+  targetDate: MaybeTargetDate
+}).check(somethingToUpdate)
+export type UpdateProjectInput = typeof UpdateProjectPayload.Encoded
+export type ProjectChanges = typeof UpdateProjectPayload.Type
 
 /** The workspace shell loads every project's, so keep them bounded. */
 export const MILESTONES_PER_PROJECT_MAX = 50
 
-const milestoneName = z.string().trim().min(1, 'Enter a milestone name').max(80)
+const MilestoneName = Schema.Trim.check(Schema.isMinLength(1, { message: 'Enter a milestone name' }), Schema.isMaxLength(80, { message: 'Use at most 80 characters' }))
 
-export const createMilestoneSchema = z.object({
-  name: milestoneName,
-  targetDate: targetDate.nullable().optional()
-})
-export type CreateMilestoneInput = z.input<typeof createMilestoneSchema>
+export const CreateMilestonePayload = Schema.Struct({ name: MilestoneName, targetDate: MaybeTargetDate })
+export type CreateMilestoneInput = typeof CreateMilestonePayload.Encoded
+export type NewMilestoneInput = typeof CreateMilestonePayload.Type
 
-export const updateMilestoneSchema = z.object({
-  name: milestoneName.optional(),
-  targetDate: targetDate.nullable().optional()
-}).refine(patch => patch.name !== undefined || patch.targetDate !== undefined, 'Nothing to update')
-export type UpdateMilestoneInput = z.input<typeof updateMilestoneSchema>
+export const UpdateMilestonePayload = Schema.Struct({ name: Schema.optionalKey(MilestoneName), targetDate: MaybeTargetDate })
+  .check(somethingToUpdate)
+export type UpdateMilestoneInput = typeof UpdateMilestonePayload.Encoded
+export type MilestoneChanges = typeof UpdateMilestonePayload.Type
 
 /** Anyone creates and edits projects; only owners and admins delete them, as that takes every issue out. */
 export function canDeleteProjects(role: MemberRole): boolean {

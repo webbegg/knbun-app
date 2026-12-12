@@ -8,8 +8,8 @@ import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/use
 import { createProjectMilestoneRepository } from '../infrastructure/project-milestone-repository'
 import { createProjectRepository } from '../infrastructure/project-repository'
 import { createProjectUpdateRepository } from '../infrastructure/project-update-repository'
-import { createMilestone, createProject, deleteMilestone, deleteProject, updateMilestone } from './projects'
-import type { ProjectDeps } from './projects'
+import { createMilestone, createProject, deleteMilestone, deleteProject, updateMilestone } from './facades'
+import type { ProjectDeps } from './facades'
 
 describe('project milestones', () => {
   let db: Db
@@ -69,8 +69,8 @@ describe('project milestones', () => {
   })
 
   it('validates names and dates and caps milestones per project', async () => {
-    await expect(createMilestone(deps, 'ana', 'acme', projectId, { name: '  ' })).rejects.toMatchObject({ name: 'ZodError' })
-    await expect(createMilestone(deps, 'ana', 'acme', projectId, { name: 'X', targetDate: '2027-02-30' })).rejects.toMatchObject({ name: 'ZodError' })
+    await expect(createMilestone(deps, 'ana', 'acme', projectId, { name: '  ' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('Enter a milestone name') })
+    await expect(createMilestone(deps, 'ana', 'acme', projectId, { name: 'X', targetDate: '2027-02-30' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('That date does not exist') })
     const capped = { ...deps, maxMilestones: 2 }
     await createMilestone(capped, 'ana', 'acme', projectId, { name: 'One' })
     await createMilestone(capped, 'ana', 'acme', projectId, { name: 'Two' })

@@ -15,7 +15,7 @@ import type { IssueDeps } from '#layers/issues/server/usecases/facades'
 import { createProjectRepository } from '#layers/projects/server/infrastructure/project-repository'
 import { createProjectUpdateRepository } from '#layers/projects/server/infrastructure/project-update-repository'
 import { createProjectMilestoneRepository } from '#layers/projects/server/infrastructure/project-milestone-repository'
-import type { ProjectDeps } from '#layers/projects/server/usecases/projects'
+import type { ProjectDeps } from '#layers/projects/server/usecases/facades'
 import { createAgentRepository } from '../infrastructure/agent-repository'
 import { createAgent } from '../usecases/agents'
 import { createKnbunMcpServer } from './server'
@@ -107,6 +107,11 @@ describe('knbun MCP server', () => {
     const bad = await call('post_project_update', { project: 'Launch', health: 'meh', body: 'x' })
     expect(bad.isError).toBe(true)
     expect(bad.text).toMatch(/On track, At risk, Off track/)
+  })
+
+  it('explains an invalid update body as path: message', async () => {
+    expect(await call('post_project_update', { project: 'Launch', health: 'on track', body: '   ' }))
+      .toMatchObject({ isError: true, text: 'body: Write what changed' })
   })
 
   it('deletes an issue to the trash and restores it', async () => {

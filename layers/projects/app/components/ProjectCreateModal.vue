@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PROJECT_DESCRIPTION_MAX, projectNameSchema } from '#layers/projects/shared/projects'
+import { isProjectName, PROJECT_DESCRIPTION_MAX } from '#layers/projects/shared/projects'
 import type { ProjectStatus } from '#layers/workspace/shared/domain'
 
 // New project: name, summary and the status / lead / target date chips. ⌘/Ctrl Enter submits.
@@ -18,7 +18,7 @@ watch(open, (isOpen) => {
   }
 })
 
-const canSubmit = computed(() => projectNameSchema.safeParse(form.name).success && !create.isLoading.value)
+const canSubmit = computed(() => isProjectName(form.name) && !create.isLoading.value)
 
 async function submit() {
   if (!canSubmit.value) {

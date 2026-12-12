@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createProjectSchema, isOnProject, issuesProgress, progressRatio } from './projects'
+import { Option, Schema } from 'effect'
+import { CreateProjectPayload, isOnProject, isProjectName, issuesProgress, progressRatio } from './projects'
 
 describe('isOnProject', () => {
   it('counts its members and its lead', () => {
@@ -28,13 +29,25 @@ describe('progressRatio', () => {
   })
 })
 
-describe('createProjectSchema', () => {
+describe('CreateProjectPayload', () => {
+  const decode = Schema.decodeUnknownSync(CreateProjectPayload)
+  const accepts = (input: unknown) => Option.isSome(Schema.decodeUnknownOption(CreateProjectPayload)(input))
+
   it('starts planned, and takes only real calendar days', () => {
-    expect(createProjectSchema.parse({ name: ' Launch ' })).toMatchObject({ name: 'Launch', status: 'planned' })
-    expect(createProjectSchema.safeParse({ name: 'X', targetDate: '2028-02-29' }).success).toBe(true)
-    expect(createProjectSchema.safeParse({ name: 'X', targetDate: '2027-02-29' }).success).toBe(false)
-    expect(createProjectSchema.safeParse({ name: 'X', targetDate: '2027-02-30' }).success).toBe(false)
-    expect(createProjectSchema.safeParse({ name: 'X', targetDate: '2027-13-45' }).success).toBe(false)
-    expect(createProjectSchema.safeParse({ name: 'X', targetDate: '31/03/2027' }).success).toBe(false)
+    expect(decode({ name: ' Launch ' })).toEqual({ name: 'Launch', status: 'planned' })
+    expect(accepts({ name: 'X', targetDate: '2028-02-29' })).toBe(true)
+    expect(accepts({ name: 'X', targetDate: '2027-02-29' })).toBe(false)
+    expect(accepts({ name: 'X', targetDate: '2027-02-30' })).toBe(false)
+    expect(accepts({ name: 'X', targetDate: '2027-13-45' })).toBe(false)
+    expect(accepts({ name: 'X', targetDate: '31/03/2027' })).toBe(false)
+  })
+})
+
+describe('isProjectName', () => {
+  it('accepts 1 to 80 characters once trimmed', () => {
+    expect(isProjectName(' Launch ')).toBe(true)
+    expect(isProjectName(`  ${'x'.repeat(80)}  `)).toBe(true)
+    expect(isProjectName('   ')).toBe(false)
+    expect(isProjectName('x'.repeat(81))).toBe(false)
   })
 })
