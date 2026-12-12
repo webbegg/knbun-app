@@ -19,6 +19,11 @@ export function useApiHandler() {
   return started().handle
 }
 
+/** The MCP handler the agents layer's `/mcp` route serves. */
+export function useMcpHandler() {
+  return started().mcp
+}
+
 /** The app runtime, for Nitro-side code that runs Effect programs (plugins, jobs). */
 export function useAppRuntime() {
   return started().runtime

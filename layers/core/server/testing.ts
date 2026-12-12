@@ -30,7 +30,12 @@ function rateLimiterRegistry(): AppDeps['rateLimiter'] {
 
 /** The whole app over `database` (e.g. `createTestDb()`), with harmless test doubles for the rest. */
 export function makeTestApp(database: Database, overrides: Partial<AppDeps> = {}): App {
-  return makeApp({
+  return makeApp(testAppDeps(database, overrides))
+}
+
+/** What `makeTestApp` builds the app from, for tests that build a part of it (e.g. `makeAppLayer`). */
+export function testAppDeps(database: Database, overrides: Partial<AppDeps> = {}): AppDeps {
+  return {
     db: { open: () => database, ready: async () => {} },
     mailer: { send: async () => {} },
     bus: createEventBus(),
@@ -39,7 +44,7 @@ export function makeTestApp(database: Database, overrides: Partial<AppDeps> = {}
     appUrl: () => TEST_APP_URL,
     session: TEST_SESSION,
     ...overrides
-  })
+  }
 }
 
 /** A `knbun-session=…` cookie signing `user` in, as a sign-in would write it. */
