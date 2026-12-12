@@ -2,7 +2,7 @@
 
 This spike checked whether the Claude Agent SDK can run knbun's agents on the owner's workstation, using the Claude subscription login. It ran on 2026-12-12 with `@anthropic-ai/claude-agent-sdk` 0.3.345, model `sonnet` (which resolves to `claude-sonnet-5-5`), Node 26 and Linux x64. The scripts are in `spikes/agent-runtime/` and each run's report is in `spikes/agent-runtime/out/*.json`. Each script ran once, and its report was committed as it came out.
 
-The answer is yes. Every check passed, and the total estimated cost was about $0.23.
+The answer is yes. Every check passed, and the total estimated cost was about $0.21.
 
 ## Auth
 
