@@ -61,6 +61,18 @@ describe('labels', () => {
     await expect(createLabel(deps, 'eve', 'evil', { name: 'Bug', color: '#eb5757' })).resolves.toMatchObject({ name: 'Bug' })
   })
 
+  it('refuses a name that differs only by non-ASCII case or Unicode spelling', async () => {
+    await createLabel(deps, 'ana', 'acme', { name: 'Équipe', color: '#eb5757' })
+    const bug = await createLabel(deps, 'ana', 'acme', { name: 'Bug', color: '#eb5757' })
+
+    await expect(createLabel(deps, 'ana', 'acme', { name: 'équipe', color: '#4ea7fc' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(createLabel(deps, 'ana', 'acme', { name: 'équipe', color: '#4ea7fc' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(updateLabel(deps, 'ana', 'acme', bug.id, { name: 'ÉQUIPE' })).rejects.toMatchObject({ code: 'conflict' })
+    // Renaming a label to another case of its own name is fine.
+    await expect(updateLabel(deps, 'ana', 'acme', bug.id, { name: 'BUG' })).resolves.toMatchObject({ name: 'BUG' })
+    await expect(createLabel(deps, 'ana', 'acme', { name: 'bug', color: '#4ea7fc' })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
   it('caps how many labels a workspace can have', async () => {
     const capped = { ...deps, maxLabels: 2 }
     await createLabel(capped, 'mia', 'acme', { name: 'One', color: '#eb5757' })

@@ -62,6 +62,16 @@ describe('projects', () => {
     await expect(createProject(deps, 'eve', 'evil', { name: 'Launch' })).resolves.toMatchObject({ name: 'Launch' })
   })
 
+  it('refuses a name that differs only by non-ASCII case or Unicode spelling', async () => {
+    await createProject(deps, 'ana', 'acme', { name: 'Ärger' })
+    const site = await createProject(deps, 'ana', 'acme', { name: 'Site' })
+
+    await expect(createProject(deps, 'ana', 'acme', { name: 'ärger' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(updateProject(deps, 'ana', 'acme', site.id, { name: 'ÄRGER' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(updateProject(deps, 'ana', 'acme', site.id, { name: 'SITE' })).resolves.toMatchObject({ name: 'SITE' })
+    await expect(createProject(deps, 'ana', 'acme', { name: 'site' })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
   it('caps how many projects a workspace can have', async () => {
     const capped = { ...deps, maxProjects: 1 }
     await createProject(capped, 'mia', 'acme', { name: 'One' })

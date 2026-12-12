@@ -81,6 +81,8 @@ describe('MCP vocabulary', () => {
   it('reads label names in any case, without repeats', () => {
     expect(vocab.labels(['ui', ' BUG ', 'Ui'])).toEqual(['l-ui', 'l-bug'])
     expect(() => vocab.labels(['Bug', 'Nope'])).toThrow('Unknown label "Nope". Labels: Bug, UI')
+    // Same rule as the unique index: Unicode spellings of one name match.
+    expect(vocab.labels(['ＢＵＧ'])).toEqual(['l-bug'])
   })
 
   it('reads a project by name in any case, or none', () => {
