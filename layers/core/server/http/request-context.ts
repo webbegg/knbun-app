@@ -38,7 +38,7 @@ export class AppUrl extends Context.Service<AppUrl, {
 export class RateLimiters extends Context.Service<RateLimiters, {
   readonly get: (name: string, options: { max: number, windowMs: number }) => RateLimiter
 }>()('knbun/core/RateLimiters') {
-  /** Over an existing registry, e.g. `useRateLimiter`, so old and new routes share counts. */
+  /** Over an existing registry, e.g. `useRateLimiter`, so a limiter name means one count per process. */
   static layerFrom(get: (name: string, options: { max: number, windowMs: number }) => RateLimiter) {
     return Layer.succeed(RateLimiters, RateLimiters.of({ get }))
   }

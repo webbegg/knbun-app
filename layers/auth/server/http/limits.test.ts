@@ -1,8 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { sql } from 'drizzle-orm'
+import { Effect, Exit } from 'effect'
 import { createTestDb } from '#layers/core/server/db/testing'
-import { callApi, makeTestApp, setSessionCookie } from '#layers/core/server/testing'
+import { createRateLimiter } from '#layers/core/server/http/rate-limit'
+import { RateLimiters } from '#layers/core/server/http/request-context'
+import { callApi, makeTestApp, sessionCookie, setSessionCookie } from '#layers/core/server/testing'
 import type { App } from '#layers/core/server/app'
-import { EMAIL_CHANGE_FAILURES, LOGIN_FAILURES_PER_ACCOUNT, LOGIN_FAILURES_PER_IP, SIGNUP_LIMIT } from './limits'
+import { EMAIL_CHANGE_FAILURES, LOGIN_FAILURES_PER_ACCOUNT, LOGIN_FAILURES_PER_IP, SIGNUP_LIMIT, takeAttempt } from './limits'
 
 // The rate limits of the old routes (layers/auth/server/utils/auth.ts), now through the HttpApi.
 
@@ -82,6 +86,78 @@ describe('login', () => {
       await logIn('ana@example.com', 'wrong', { headers: { 'x-forwarded-for': `10.0.0.${i}` } })
     }
     expectLimited(await logIn('ana@example.com', 'correct horse', { headers: { 'x-forwarded-for': '10.9.9.9' } }))
+  })
+})
+
+describe('takeAttempt', () => {
+  const run = <A, E>(effect: Effect.Effect<A, E, RateLimiters>) => Effect.runPromise(Effect.exit(effect.pipe(Effect.provide(RateLimiters.layerFresh()))))
+
+  it('counts no limit when a later one refuses', async () => {
+    const full = { max: 1, windowMs: 60_000 }
+    const roomy = { max: 3, windowMs: 60_000 }
+    const exits = await run(Effect.gen(function* () {
+      yield* takeAttempt([['b', full, 'k']], 'Slow down')
+      const refused = []
+      for (let i = 0; i < 5; i++) {
+        refused.push(yield* Effect.exit(takeAttempt([['a', roomy, 'k'], ['b', full, 'k']], 'Slow down')))
+      }
+      // 'a' was given back every time: its whole budget is left.
+      const alone = []
+      for (let i = 0; i < roomy.max + 1; i++) {
+        alone.push(yield* Effect.exit(takeAttempt([['a', roomy, 'k']], 'Slow down')))
+      }
+      return { refused, alone }
+    }))
+    const { refused, alone } = Exit.isSuccess(exits) ? exits.value : { refused: [], alone: [] }
+
+    expect(refused.map(Exit.isFailure)).toEqual([true, true, true, true, true])
+    expect(alone.map(Exit.isSuccess)).toEqual([true, true, true, false])
+  })
+})
+
+// A server error is not a refused attempt: whatever was counted must be given back.
+describe('a server error mid-request', () => {
+  let outstanding: Map<string, number>
+  let broken: App
+  beforeEach(async () => {
+    outstanding = new Map()
+    const db = await createTestDb()
+    await db.run(sql`DROP TABLE users`)
+    broken = makeTestApp(db, {
+      rateLimiter: (name, options) => {
+        const limiter = createRateLimiter(options)
+        return {
+          ...limiter,
+          consume: (key) => {
+            const result = limiter.consume(key)
+            if (result.ok) outstanding.set(name, (outstanding.get(name) ?? 0) + 1)
+            return result
+          },
+          release: (key) => {
+            outstanding.set(name, (outstanding.get(name) ?? 0) - 1)
+            limiter.release(key)
+          }
+        }
+      }
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await broken.dispose()
+  })
+
+  it('gives a login attempt back', async () => {
+    expect((await callApi(broken, 'POST', '/api/auth/login', { body: { email: 'ana@example.com', password: 'correct horse' } })).status).toBe(500)
+    expect(outstanding.size).toBeGreaterThan(0)
+    expect([...outstanding.values()].every(count => count === 0)).toBe(true)
+  })
+
+  it('gives an email-change attempt back', async () => {
+    const cookie = await sessionCookie({ id: 'u1', email: 'ana@example.com', name: 'Ana', emailVerified: true })
+    expect((await callApi(broken, 'POST', '/api/auth/email-change', { cookie, body: { email: 'ana@new.example', password: 'correct horse' } })).status).toBe(500)
+    expect(outstanding.size).toBeGreaterThan(0)
+    expect([...outstanding.values()].every(count => count === 0)).toBe(true)
   })
 })
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Schema } from 'effect'
+import { z } from 'zod'
 import { ChangeEmailPayload, LoginPayload, SignupPayload, changeEmailFormSchema, loginFormSchema, signupFormSchema } from './schemas'
 import { VerifyEmailPayload } from './verification'
 
@@ -24,6 +25,15 @@ describe('SignupPayload', () => {
 
   it.each(['not-an-email', 'a@b', '.a@b.co', 'a..b@c.co', 'a@-b.co'])('rejects the malformed email %s', (email) => {
     expect(decodes(SignupPayload, { email, name: 'A', password: 'password1' })).toBe(false)
+  })
+
+  // Same accepted set as the zod `z.email()` the old routes used (drop this when zod goes, T10).
+  it.each([
+    'a@b.co', 'ana+tag@example.com', 'o\'brien@example.ie', 'first.last@mail.sub.example.org', 'x_y-z@ex-ample.co.uk',
+    'a@b.c', 'user@123.example', 'a@b.verylongtld', 'a"b@c.co', 'a@b..co', 'a.@b.co', 'a@b_c.co', 'a@[127.0.0.1]',
+    'a b@c.co', 'ü@example.com', 'a@exämple.com', 'a@b.co.', 'a@.b.co', 'a@b-.co', 'a!#$%&*=?^`{|}~@b.co'
+  ])('agrees with z.email() on %s', (email) => {
+    expect(decodes(LoginPayload, { email, password: 'x' })).toBe(z.email().safeParse(email).success)
   })
 
   it('requires passwords of 8 to 128 characters', () => {

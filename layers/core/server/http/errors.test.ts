@@ -21,6 +21,7 @@ const failures = {
 class Probe extends HttpApiGroup.make('probe').add(
   HttpApiEndpoint.get('fail', '/api/probe/fail/:code', { params: { code: Schema.String }, success: Schema.String }),
   HttpApiEndpoint.post('echo', '/api/probe/echo', { payload: Schema.Struct({ name: Schema.NonEmptyString, size: Schema.Number }), success: Schema.Struct({ name: Schema.String }) }),
+  HttpApiEndpoint.post('secret', '/api/probe/secret', { payload: Schema.Struct({ password: Schema.String.check(Schema.isMaxLength(4)), pin: Schema.Number }), success: Schema.String }),
   HttpApiEndpoint.get('defect', '/api/probe/defect', { success: Schema.String }),
   HttpApiEndpoint.get('escaped', '/api/probe/escaped', { success: Schema.String }),
   HttpApiEndpoint.get('lookalike', '/api/probe/lookalike', { success: Schema.String })
@@ -31,6 +32,7 @@ const ProbeApi = finishApi(HttpApi.make('probe').add(Probe))
 const ProbeHandlers = HttpApiBuilder.group(ProbeApi, 'probe', handlers => handlers
   .handle('fail', ({ params }) => respondErrors(Effect.fail((failures[params.code as keyof typeof failures] ?? failures.not_found)())))
   .handle('echo', ({ payload }) => Effect.succeed({ name: payload.name }))
+  .handle('secret', () => Effect.succeed('ok'))
   .handle('defect', () => Effect.die(new Error('secret internal detail')))
   // A handler that forgot respondErrors and let a domain failure through as a defect.
   .handle('escaped', () => Effect.die(new NotFound({ message: 'No such team' })))
@@ -89,6 +91,18 @@ describe('API error responses', () => {
     expect(body.data.issues).toEqual(expect.arrayContaining([
       { path: ['name'], message: expect.any(String) },
       { path: ['size'], message: expect.any(String) }
+    ]))
+  })
+
+  // A 400 body ends up in proxy and error-tracker logs: it must never echo what was sent (a password).
+  it('names a decode failure without repeating the value sent', async () => {
+    const response = await call('/api/probe/secret', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'hunter2-too-long', pin: 'hunter2-pin' }) })
+    expect(response.status).toBe(400)
+    const text = await response.text()
+    expect(text).not.toContain('hunter2')
+    expect(JSON.parse(text).data.issues).toEqual(expect.arrayContaining([
+      { path: ['password'], message: 'Expected a value with a length of at most 4' },
+      { path: ['pin'], message: expect.any(String) }
     ]))
   })
 
