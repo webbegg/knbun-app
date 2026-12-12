@@ -1,4 +1,5 @@
 import { invalid } from '#layers/core/shared/errors'
+import { nameKey } from '#layers/core/shared/names'
 import { PRIORITIES } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
@@ -16,7 +17,8 @@ export interface IssueSummary {
   project: string | null
 }
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+/** The rule the unique name indexes use, so a name matches exactly what it collides with. */
+const same = (a: string, b: string) => nameKey(a) === nameKey(b)
 const list = (values: readonly string[]) => values.join(', ')
 
 /**

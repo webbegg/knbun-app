@@ -1,5 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
+import { nameKey } from '#layers/core/shared/names'
 // Relative imports on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
 import { labels } from '../../../workspace/server/db/schema'
 import type { LabelRepository } from '../domain/ports'
@@ -46,8 +47,8 @@ export function createLabelRepository(db: Db): LabelRepository {
       // One statement, so concurrent creates can't both pass the count and go over the cap.
       let inserted = 0
       const ok = await unlessTaken(async () => {
-        const result = await db.run(sql`INSERT INTO labels (id, workspace_id, name, color)
-          SELECT ${id}, ${workspaceId}, ${name}, ${color}
+        const result = await db.run(sql`INSERT INTO labels (id, workspace_id, name, name_key, color)
+          SELECT ${id}, ${workspaceId}, ${name}, ${nameKey(name)}, ${color}
           WHERE (SELECT count(*) FROM labels WHERE workspace_id = ${workspaceId}) < ${max}`)
         inserted = result.rowsAffected
       })
@@ -55,7 +56,8 @@ export function createLabelRepository(db: Db): LabelRepository {
     },
 
     update(id, patch) {
-      return unlessTaken(() => db.update(labels).set(patch).where(eq(labels.id, id)))
+      const key = patch.name === undefined ? {} : { nameKey: nameKey(patch.name) }
+      return unlessTaken(() => db.update(labels).set({ ...patch, ...key }).where(eq(labels.id, id)))
     },
 
     async delete(id) {

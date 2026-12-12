@@ -24,6 +24,45 @@ async function migrationsBefore(tag: string): Promise<string> {
   return dir
 }
 
+describe('migration 0009 (name keys)', () => {
+  async function seeded(labelNames: string[]) {
+    const db = createDb(':memory:')
+    await migrateDb(db, await migrationsBefore('0009_name_keys'))
+    await db.run(sql`INSERT INTO workspaces (id, name, slug) VALUES ('w', 'Acme', 'acme'), ('w2', 'Other', 'other')`)
+    for (const [i, name] of labelNames.entries()) {
+      await db.run(sql`INSERT INTO labels (id, workspace_id, name, color) VALUES (${`l${i}`}, 'w', ${name}, '#000000')`)
+    }
+    await db.run(sql`INSERT INTO labels (id, workspace_id, name, color) VALUES ('other', 'w2', 'équipe', '#000000')`)
+    await db.run(sql`INSERT INTO projects (id, workspace_id, name, status) VALUES ('p', 'w', 'Ärger', 'planned')`)
+    return db
+  }
+
+  it('fills the key of existing labels and projects, then enforces it', async () => {
+    const db = await seeded(['Équipe', 'Bug'])
+
+    await migrateDb(db, migrations)
+
+    expect(await db.all(sql`SELECT id, name_key AS key FROM labels ORDER BY id`)).toEqual([
+      { id: 'l0', key: 'équipe' },
+      { id: 'l1', key: 'bug' },
+      { id: 'other', key: 'équipe' }
+    ])
+    expect(await db.all(sql`SELECT name_key AS key FROM projects`)).toEqual([{ key: 'ärger' }])
+    await expect(db.run(sql`INSERT INTO labels (id, workspace_id, name, name_key, color) VALUES ('x', 'w', 'éQUIPE', 'équipe', '#000000')`))
+      .rejects.toMatchObject({ cause: { message: expect.stringMatching(/UNIQUE constraint failed: labels.workspace_id, labels.name_key/) } })
+  })
+
+  it('fails clearly when existing names collide, and goes through once one is renamed', async () => {
+    const db = await seeded(['Équipe', 'équipe'])
+
+    await expect(migrateDb(db, migrations)).rejects.toThrow(/labels in workspace w: "Équipe", "équipe"/)
+
+    await db.run(sql`UPDATE labels SET name = 'Équipe 2' WHERE id = 'l1'`)
+    await migrateDb(db, migrations)
+    expect(await db.all(sql`SELECT name_key AS key FROM labels WHERE id = 'l1'`)).toEqual([{ key: 'équipe 2' }])
+  })
+})
+
 describe('migration 0006 (email verification)', () => {
   it('counts existing people as verified, except agents and anyone a pending invite is waiting for', async () => {
     const db = createDb(':memory:')

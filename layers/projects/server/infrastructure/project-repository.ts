@@ -1,5 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
+import { nameKey } from '#layers/core/shared/names'
 // Relative imports on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
 import { projects } from '../../../workspace/server/db/schema'
 import type { ProjectSummary } from '../../shared/projects'
@@ -69,8 +70,8 @@ export function createProjectRepository(db: Db): ProjectRepository {
       // One statement, so concurrent creates can't both pass the count and go over the cap.
       let inserted = 0
       const ok = await unlessTaken(async () => {
-        const result = await db.run(sql`INSERT INTO projects (id, workspace_id, name, description, status, lead_id, target_date)
-          SELECT ${id}, ${workspaceId}, ${name}, ${description}, ${status}, ${leadId}, ${targetDate}
+        const result = await db.run(sql`INSERT INTO projects (id, workspace_id, name, name_key, description, status, lead_id, target_date)
+          SELECT ${id}, ${workspaceId}, ${name}, ${nameKey(name)}, ${description}, ${status}, ${leadId}, ${targetDate}
           WHERE (SELECT count(*) FROM projects WHERE workspace_id = ${workspaceId}) < ${max}`)
         inserted = result.rowsAffected
       })
@@ -78,7 +79,8 @@ export function createProjectRepository(db: Db): ProjectRepository {
     },
 
     update(id, patch) {
-      return unlessTaken(() => db.update(projects).set({ ...patch, updatedAt: new Date() }).where(eq(projects.id, id)))
+      const key = patch.name === undefined ? {} : { nameKey: nameKey(patch.name) }
+      return unlessTaken(() => db.update(projects).set({ ...patch, ...key, updatedAt: new Date() }).where(eq(projects.id, id)))
     },
 
     async delete(id) {
