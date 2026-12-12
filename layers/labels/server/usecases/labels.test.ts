@@ -69,6 +69,16 @@ describe('labels', () => {
     await expect(createLabel(capped, 'mia', 'acme', { name: 'Three', color: '#eb5757' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('2 labels') })
   })
 
+  it('keeps the cap when creates race', async () => {
+    const capped = { ...deps, maxLabels: 2 }
+    await createLabel(capped, 'mia', 'acme', { name: 'One', color: '#eb5757' })
+
+    const results = await Promise.allSettled(['A', 'B', 'C'].map(name => createLabel(capped, 'mia', 'acme', { name, color: '#eb5757' })))
+
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(await listLabels(deps, 'mia', 'acme')).toHaveLength(2)
+  })
+
   it('rejects colors that are not hex', async () => {
     await expect(createLabel(deps, 'ana', 'acme', { name: 'Bug', color: 'red; background:url(x)' })).rejects.toThrow()
   })

@@ -42,13 +42,16 @@ export function createLabelRepository(db: Db): LabelRepository {
       return row
     },
 
-    async count(workspaceId) {
-      const [row] = await db.select({ count: sql<number>`count(*)` }).from(labels).where(eq(labels.workspaceId, workspaceId))
-      return row?.count ?? 0
-    },
-
-    create(workspaceId, label) {
-      return unlessTaken(() => db.insert(labels).values({ ...label, workspaceId }))
+    async create(workspaceId, { id, name, color }, max) {
+      // One statement, so concurrent creates can't both pass the count and go over the cap.
+      let inserted = 0
+      const ok = await unlessTaken(async () => {
+        const result = await db.run(sql`INSERT INTO labels (id, workspace_id, name, color)
+          SELECT ${id}, ${workspaceId}, ${name}, ${color}
+          WHERE (SELECT count(*) FROM labels WHERE workspace_id = ${workspaceId}) < ${max}`)
+        inserted = result.rowsAffected
+      })
+      return !ok ? 'taken' : inserted > 0 ? 'created' : 'full'
     },
 
     update(id, patch) {

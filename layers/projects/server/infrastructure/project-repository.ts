@@ -65,13 +65,16 @@ export function createProjectRepository(db: Db): ProjectRepository {
       return row && toSummary(row)
     },
 
-    async count(workspaceId) {
-      const [row] = await db.select({ count: sql<number>`count(*)` }).from(projects).where(eq(projects.workspaceId, workspaceId))
-      return row?.count ?? 0
-    },
-
-    create(workspaceId, project) {
-      return unlessTaken(() => db.insert(projects).values({ ...project, workspaceId }))
+    async create(workspaceId, { id, name, description, status, leadId, targetDate }, max) {
+      // One statement, so concurrent creates can't both pass the count and go over the cap.
+      let inserted = 0
+      const ok = await unlessTaken(async () => {
+        const result = await db.run(sql`INSERT INTO projects (id, workspace_id, name, description, status, lead_id, target_date)
+          SELECT ${id}, ${workspaceId}, ${name}, ${description}, ${status}, ${leadId}, ${targetDate}
+          WHERE (SELECT count(*) FROM projects WHERE workspace_id = ${workspaceId}) < ${max}`)
+        inserted = result.rowsAffected
+      })
+      return !ok ? 'taken' : inserted > 0 ? 'created' : 'full'
     },
 
     update(id, patch) {

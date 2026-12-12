@@ -69,6 +69,16 @@ describe('projects', () => {
     await expect(createProject(capped, 'mia', 'acme', { name: 'Two' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('1 projects') })
   })
 
+  it('keeps the cap when creates race', async () => {
+    const capped = { ...deps, maxProjects: 2 }
+    await createProject(capped, 'mia', 'acme', { name: 'One' })
+
+    const results = await Promise.allSettled(['A', 'B', 'C'].map(name => createProject(capped, 'mia', 'acme', { name })))
+
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.filter(r => r.status === 'rejected').map(r => (r as PromiseRejectedResult).reason.code)).toEqual(['invalid', 'invalid'])
+  })
+
   it('takes only a workspace member as lead, and only real dates', async () => {
     await expect(createProject(deps, 'ana', 'acme', { name: 'X', leadId: 'eve' })).rejects.toMatchObject({ code: 'invalid' })
     await expect(createProject(deps, 'ana', 'acme', { name: 'X', targetDate: '2027-02-30' })).rejects.toThrow()
