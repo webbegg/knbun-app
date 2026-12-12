@@ -1,5 +1,6 @@
 import { DomainError } from '#layers/core/shared/errors'
 import { sendVerificationEmail } from '#layers/auth/server/usecases/verification'
+import { readSession, writeSession } from '#layers/auth/server/session/session'
 
 export default defineApiHandler(async (event) => {
   const userId = await requireUserId(event)
@@ -15,8 +16,9 @@ export default defineApiHandler(async (event) => {
   }
   if (!result.sent) {
     // Verified meanwhile (say, in another browser): bring this session up to date.
-    const session = await getUserSession(event)
-    await setUserSession(event, { user: { ...session.user!, emailVerified: true } })
+    const settings = useSessionSettings()
+    const session = await readSession(event, settings)
+    await writeSession(event, settings, { user: { ...session.user!, emailVerified: true } })
   }
   return result
 })

@@ -5,8 +5,12 @@ import { createTokenRepository } from '#layers/auth/server/infrastructure/token-
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
 import { createEmailVerificationRepository } from '#layers/auth/server/infrastructure/email-verification-repository'
 import type { EmailChangeDeps } from '#layers/auth/server/usecases/verification'
-import { rateLimited } from '#layers/core/shared/errors'
+import { rateLimited, unauthorized } from '#layers/core/shared/errors'
 import type { RateLimiter } from '#layers/core/server/http/rate-limit'
+import { sessionSettings } from '#layers/auth/server/session/config'
+import type { SessionSettings } from '#layers/auth/server/session/config'
+import { readSession } from '#layers/auth/server/session/session'
+import { hashPassword, verifyPassword } from '#layers/auth/server/session/hasher'
 
 /** Signup attempts per IP address: each account created also sends an email. */
 export const SIGNUP_LIMIT = { max: 10, windowMs: 60 * 60 * 1000 }
@@ -72,8 +76,19 @@ export async function requireTokenUserId(event: H3Event): Promise<string> {
   return authenticateToken({ tokens: createTokenRepository(useDb()) }, match?.[1] ?? '')
 }
 
+/**
+ * The session cookie settings, from NUXT_SESSION_PASSWORD. The Nitro startup plugin calls
+ * this first, so a missing or short password stops the server before it serves anything.
+ */
+export function useSessionSettings(): SessionSettings {
+  return sessionSettings({ password: useRuntimeConfig().session.password, secure: !import.meta.dev })
+}
+
 /** The signed-in user's id, or a 401. */
 export async function requireUserId(event: H3Event): Promise<string> {
-  const { user } = await requireUserSession(event)
+  const { user } = await readSession(event, useSessionSettings())
+  if (!user) {
+    throw unauthorized()
+  }
   return user.id
 }

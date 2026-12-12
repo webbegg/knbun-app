@@ -1,14 +1,15 @@
 import { signupSchema } from '#layers/auth/shared/schemas'
 import { signUp } from '#layers/auth/server/usecases/auth'
 import { sendVerificationEmail } from '#layers/auth/server/usecases/verification'
+import { writeSession } from '#layers/auth/server/session/session'
 
 export default defineApiHandler(async (event) => {
   const input = await readValidated(event, signupSchema)
   // Every well-formed attempt counts, failed ones too (they probe which emails have accounts).
   consumeLimits([[useRateLimiter('signup', SIGNUP_LIMIT), requestIp(event)]], 'Too many sign-ups from your network. Try again later.')
   const user = await signUp(useAuthDeps(), input)
-  // Replace, don't merge, any previous session.
-  await replaceUserSession(event, { user })
+  // Replaces, doesn't merge, any previous session.
+  await writeSession(event, useSessionSettings(), { user })
   try {
     await sendVerificationEmail(useVerificationDeps(event), user.id)
   } catch (error) {
