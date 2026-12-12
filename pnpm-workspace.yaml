@@ -7,4 +7,6 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@nuxt/ui'
+  # TEMPORARY (M0 spike): win32-arm64 binary of 0.3.345 was published 2026-12-12T01:14Z.
+  # Remove after 2026-12-13T01:14Z, before merging.
   - '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.345'
