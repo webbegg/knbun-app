@@ -299,6 +299,18 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
     - Undoing a project move fails if the old milestone was deleted meanwhile; the error toast says so.
     - Deleting a milestone records no activity on its issues, the same as deleting a project.
     - There is no milestone filter or grouping in team views yet.
+- **Project members (AR-28)** are the people on a project besides its lead.
+  - **Who:** any member can add a workspace member to a project or take one off, with `PUT`/`DELETE /projects/:id/members/:userId`. Both return 204 and are idempotent.
+    - Someone outside the workspace is refused with 400. The check is inside the INSERT, so a person removed meanwhile can't be added.
+    - Outsiders calling the routes get 404.
+  - **Storage:** migration 0014 adds `project_members`. Rows are deleted with the project or the user.
+    - Removing someone from the workspace, a person or an agent, takes them off its projects in the same transaction. For people this only happens once they are really out, so a refused last-owner removal keeps them.
+  - **Delivery:** projects carry `memberIds`, in the order they were added.
+  - **UI:**
+    - The project page has a Members chip with their avatars, next to the lead. Its picker adds or removes people and stays open between picks. The palette has "Add or remove project members".
+    - The projects list has a Members column and an All projects / My projects switch, kept in the URL as `?filter=mine`. "My projects" means those you lead or are a member of (`isOnProject`).
+  - **MCP:** `get_project` names the members.
+  - **Known limit:** being on a project grants no extra access. It is a label of who works on it, like Linear's.
 
 ## 6. Proposed delivery slices
 
