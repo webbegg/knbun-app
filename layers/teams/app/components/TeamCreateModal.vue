@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { deriveTeamKey } from '#layers/workspace/shared/domain'
-import { createTeamSchema } from '#layers/teams/shared/teams'
+import { createTeamFormSchema } from '#layers/teams/shared/teams'
 
 /** Name and key for a new team. The key follows the name until it is edited by hand. */
 const props = defineProps<{ slug: string }>()
@@ -51,7 +51,7 @@ async function submit() {
     <template #body>
       <UForm
         id="team-create"
-        :schema="createTeamSchema"
+        :schema="createTeamFormSchema"
         :state="form"
         class="space-y-4"
         @submit="submit"

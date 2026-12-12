@@ -1,28 +1,39 @@
-import { z } from 'zod'
+import { Schema, SchemaGetter } from 'effect'
 import type { MemberRole } from '#layers/workspace/shared/domain'
+import { Team } from '#layers/workspace/shared/types'
 
 /** A team as the teams settings lists it: every team in the workspace, joined or not. */
-export interface TeamSummary {
-  id: string
-  name: string
-  key: string
+export const TeamSummary = Schema.Struct({
+  ...Team.fields,
   /** Hidden from the sidebar, its issues read-only, until unarchived. */
-  archived: boolean
-  memberIds: string[]
-}
+  archived: Schema.Boolean,
+  memberIds: Schema.mutable(Schema.Array(Schema.String))
+})
+export type TeamSummary = typeof TeamSummary.Type
+export const TeamSummaries = Schema.mutable(Schema.Array(TeamSummary))
 
-export const teamNameSchema = z.string().trim().min(1, 'Enter a team name').max(60)
+const TeamName = Schema.Trim.check(Schema.isMinLength(1, { message: 'Enter a team name' }), Schema.isMaxLength(60))
 
 /** The issue prefix, e.g. "ENG" in ENG-42. Letters only: issue identifiers are parsed that way. */
-export const teamKeySchema = z.string().trim().toUpperCase()
-  .regex(/^[A-Z]{1,5}$/, 'Use 1 to 5 letters')
+const TeamKey = Schema.Trim.pipe(
+  Schema.decodeTo(Schema.String.check(Schema.isPattern(/^[A-Z]{1,5}$/, { message: 'Use 1 to 5 letters' })), {
+    decode: SchemaGetter.toUpperCase(),
+    encode: SchemaGetter.transform(key => key)
+  })
+)
 
-export const createTeamSchema = z.object({ name: teamNameSchema, key: teamKeySchema })
-export type CreateTeamInput = z.input<typeof createTeamSchema>
+export const CreateTeamPayload = Schema.Struct({ name: TeamName, key: TeamKey })
+/** What a client sends to create a team. */
+export type CreateTeamInput = typeof CreateTeamPayload.Encoded
+/** The same, decoded: trimmed name, trimmed uppercase key. */
+export type NewTeamInput = typeof CreateTeamPayload.Type
 
 /** Only the name: the key is in every issue identifier, so it stays as created. */
-export const renameTeamSchema = z.object({ name: teamNameSchema })
-export type RenameTeamInput = z.input<typeof renameTeamSchema>
+export const RenameTeamPayload = Schema.Struct({ name: TeamName })
+export type RenameTeamInput = typeof RenameTeamPayload.Encoded
+
+/** The create-team form's validation. */
+export const createTeamFormSchema = Schema.toStandardSchemaV1(CreateTeamPayload)
 
 interface Actor { id: string, role: MemberRole }
 

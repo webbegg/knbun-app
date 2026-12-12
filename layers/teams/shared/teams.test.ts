@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { canManageTeams, createTeamSchema, renameTeamSchema, teamMembershipRefusal } from './teams'
+import { Exit, Schema } from 'effect'
+import { canManageTeams, CreateTeamPayload, RenameTeamPayload, teamMembershipRefusal } from './teams'
+
+const createTeamSchema = {
+  parse: Schema.decodeUnknownSync(CreateTeamPayload),
+  safeParse: (input: unknown) => ({ success: Exit.isSuccess(Schema.decodeUnknownExit(CreateTeamPayload)(input)) })
+}
+const renameTeamSchema = { parse: Schema.decodeUnknownSync(RenameTeamPayload) }
 
 describe('team rules', () => {
   it('lets owners and admins manage teams, not members', () => {
@@ -21,6 +28,7 @@ describe('team rules', () => {
       expect(createTeamSchema.safeParse({ name: 'Design', key }).success, key).toBe(false)
     }
     expect(createTeamSchema.safeParse({ name: '  ', key: 'DES' }).success).toBe(false)
+    expect(createTeamSchema.safeParse({ name: 'x'.repeat(61), key: 'DES' }).success).toBe(false)
   })
 
   it('renames by name only', () => {

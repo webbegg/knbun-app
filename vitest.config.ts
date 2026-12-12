@@ -13,6 +13,7 @@ export default defineConfig({
       '#layers/auth': layer('auth'),
       '#layers/workspace': layer('workspace'),
       '#layers/issues': layer('issues'),
+      '#layers/teams': layer('teams'),
       '#layers/projects': layer('projects')
     }
   },

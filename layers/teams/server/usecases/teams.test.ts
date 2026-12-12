@@ -9,8 +9,8 @@ import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import { createTeamRepository } from '../infrastructure/team-repository'
-import { addTeamMember, archiveTeam, createTeam, listTeams, removeTeamMember, renameTeam, unarchiveTeam } from './teams'
-import type { TeamDeps } from './teams'
+import { addTeamMember, archiveTeam, createTeam, listTeams, removeTeamMember, renameTeam, unarchiveTeam } from './facades'
+import type { TeamDeps } from './facades'
 
 describe('teams', () => {
   let db: Db
