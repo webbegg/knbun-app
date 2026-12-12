@@ -1,3 +1,5 @@
+import { Context } from 'effect'
+import type { Effectful } from '#layers/core/server/db/port'
 import type { Label } from '#layers/workspace/shared/types'
 import type { LabelSummary } from '../../shared/labels'
 
@@ -15,3 +17,6 @@ export interface LabelRepository {
   /** Also takes it off every issue. */
   delete(id: string): Promise<void>
 }
+
+/** The same port for Effect use-cases. A database failure is a defect. */
+export class Labels extends Context.Service<Labels, Effectful<LabelRepository>>()('knbun/labels/Labels') {}

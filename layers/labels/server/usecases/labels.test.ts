@@ -8,8 +8,8 @@ import { createWorkspaceRepository } from '#layers/workspace/server/infrastructu
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/facades'
 import { issueLabels, issues } from '#layers/issues/server/db/schema'
 import { createLabelRepository } from '../infrastructure/label-repository'
-import { createLabel, deleteLabel, listLabels, updateLabel } from './labels'
-import type { LabelDeps } from './labels'
+import { createLabel, deleteLabel, listLabels, updateLabel } from './facades'
+import type { LabelDeps } from './facades'
 
 describe('labels', () => {
   let db: Db
@@ -92,7 +92,7 @@ describe('labels', () => {
   })
 
   it('rejects colors that are not hex', async () => {
-    await expect(createLabel(deps, 'ana', 'acme', { name: 'Bug', color: 'red; background:url(x)' })).rejects.toThrow()
+    await expect(createLabel(deps, 'ana', 'acme', { name: 'Bug', color: 'red; background:url(x)' })).rejects.toMatchObject({ code: 'invalid' })
   })
 
   it('lets any member rename and recolor a label', async () => {

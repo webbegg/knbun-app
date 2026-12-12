@@ -1,12 +1,15 @@
-import { z } from 'zod'
+import { Option, Schema, SchemaGetter } from 'effect'
 import type { MemberRole } from '#layers/workspace/shared/domain'
-import type { Label } from '#layers/workspace/shared/types'
+import { Label } from '#layers/workspace/shared/types'
 
 /** A label as the labels settings list it. */
-export interface LabelSummary extends Label {
+export const LabelSummary = Schema.Struct({
+  ...Label.fields,
   /** Issues outside the trash that have it. */
-  issueCount: number
-}
+  issueCount: Schema.Number
+})
+export type LabelSummary = typeof LabelSummary.Type
+export const LabelSummaries = Schema.mutable(Schema.Array(LabelSummary))
 
 /** The colors the picker offers, like Linear's. Any "#rrggbb" is accepted. */
 export const LABEL_COLORS = [
@@ -24,16 +27,30 @@ export function defaultLabelColor(name: string): (typeof LABEL_COLORS)[number] {
 
 export const LABELS_PER_WORKSPACE_MAX = 250
 
-export const labelNameSchema = z.string().trim().min(1, 'Enter a label name').max(40)
+export const LabelName = Schema.Trim.check(Schema.isMinLength(1, { message: 'Enter a label name' }), Schema.isMaxLength(40, { message: 'Use at most 40 characters' }))
+
+/** Whether `name` would be accepted as a label name (the settings form's check). */
+export const isLabelName = (name: string): boolean => Option.isSome(Schema.decodeUnknownOption(LabelName)(name))
+
 // Only hex: the color ends up in a style attribute.
-export const labelColorSchema = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'Use a color like #eb5757')
+const LabelColor = Schema.Trim.pipe(
+  Schema.decodeTo(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/, { message: 'Use a color like #eb5757' })), {
+    decode: SchemaGetter.toLowerCase(),
+    encode: SchemaGetter.transform(color => color)
+  })
+)
 
-export const createLabelSchema = z.object({ name: labelNameSchema, color: labelColorSchema })
-export type CreateLabelInput = z.input<typeof createLabelSchema>
+export const CreateLabelPayload = Schema.Struct({ name: LabelName, color: LabelColor })
+/** What a client sends to create a label. */
+export type CreateLabelInput = typeof CreateLabelPayload.Encoded
+/** The same, decoded: trimmed name, lowercase color. */
+export type NewLabelInput = typeof CreateLabelPayload.Type
 
-export const updateLabelSchema = z.object({ name: labelNameSchema.optional(), color: labelColorSchema.optional() })
-  .refine(patch => patch.name !== undefined || patch.color !== undefined, 'Nothing to update')
-export type UpdateLabelInput = z.input<typeof updateLabelSchema>
+// Fields are `optionalKey` (absent, never undefined): JSON has no undefined.
+export const UpdateLabelPayload = Schema.Struct({ name: Schema.optionalKey(LabelName), color: Schema.optionalKey(LabelColor) })
+  .check(Schema.makeFilter(patch => Object.keys(patch).length > 0 || 'Nothing to update'))
+export type UpdateLabelInput = typeof UpdateLabelPayload.Encoded
+export type LabelPatch = typeof UpdateLabelPayload.Type
 
 /** Anyone creates and edits labels; only owners and admins delete them, as that takes them off every issue. */
 export function canDeleteLabels(role: MemberRole): boolean {
