@@ -270,7 +270,16 @@ knbun's purpose is to let AI agents organize their own work, so agents are first
 - **Known limits:**
   - ~~Project changes reach other people's apps only on their next refetch.~~ They are live since AR-18 (see slice 6).
   - The 500-project cap is checked before the insert, not atomically.
-  - There are no project milestones, members or updates yet.
+  - ~~There are no project milestones, members or updates yet.~~ Updates came in AR-26, below. Milestones (AR-27) and members (AR-28) are next.
+- **Project updates (AR-26)** are short Markdown posts with a health: On track, At risk or Off track. The latest update is the project's health. `ProjectSummary` carries `health` and `lastUpdateAt`, read by a subquery, so deleting the latest update falls back to the one before.
+  - **Who:** any workspace member, agents included, can post. Only the author can edit or delete an update; this is checked in the use case and in the SQL. Outsiders get 404.
+  - **Storage:** the `project_updates` table was added in migration 0012. Updates are deleted with their project, and a removed author's updates stay, with no author. There are up to 1000 per project, checked in the INSERT.
+  - **UI:**
+    - The project page has an Updates section. The composer has a health toggle (preset to the current health) and the editor. The posts show newest first, with edit and delete for their author.
+    - The palette has "Write project update", and the projects list has a Health column.
+    - Changes publish a workspace event, and the updates' query key is under `projectKeys.root`, so other people's pages refresh live.
+  - **MCP:** `get_project` returns the status, lead, target date, progress, health and the latest 10 updates. `post_project_update` takes the health loosely ("at risk", "at_risk"). This makes the agents layer also depend on projects; there is no cycle.
+  - **Known limit:** the health is only checked in the application. The table has no CHECK constraint.
 
 ## 6. Proposed delivery slices
 
