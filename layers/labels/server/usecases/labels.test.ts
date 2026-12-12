@@ -8,8 +8,8 @@ import { createWorkspaceRepository } from '#layers/workspace/server/infrastructu
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/facades'
 import { issueLabels, issues } from '#layers/issues/server/db/schema'
 import { createLabelRepository } from '../infrastructure/label-repository'
-import { createLabel, deleteLabel, listLabels, updateLabel } from './labels'
-import type { LabelDeps } from './labels'
+import { createLabel, deleteLabel, listLabels, updateLabel } from './facades'
+import type { LabelDeps } from './facades'
 
 describe('labels', () => {
   let db: Db
@@ -92,7 +92,7 @@ describe('labels', () => {
   })
 
   it('rejects colors that are not hex', async () => {
-    await expect(createLabel(deps, 'ana', 'acme', { name: 'Bug', color: 'red; background:url(x)' })).rejects.toThrow()
+    await expect(createLabel(deps, 'ana', 'acme', { name: 'Bug', color: 'red; background:url(x)' })).rejects.toMatchObject({ code: 'invalid' })
   })
 
   it('lets any member rename and recolor a label', async () => {
@@ -120,8 +120,8 @@ describe('labels', () => {
   it('tells the workspace\'s open apps about every change; deleting changes issues too', async () => {
     const bug = await createLabel(deps, 'ana', 'acme', { name: 'Bug', color: '#eb5757' })
     await updateLabel(deps, 'mia', 'acme', bug.id, { color: '#f2994a' })
-    await expect(createLabel(deps, 'ana', 'acme', { name: 'bug', color: '#eb5757' })).rejects.toThrow()
-    await expect(deleteLabel(deps, 'mia', 'acme', bug.id)).rejects.toThrow()
+    await expect(createLabel(deps, 'ana', 'acme', { name: 'bug', color: '#eb5757' })).rejects.toMatchObject({ code: 'conflict' })
+    await expect(deleteLabel(deps, 'mia', 'acme', bug.id)).rejects.toMatchObject({ code: 'forbidden' })
     await deleteLabel(deps, 'ana', 'acme', bug.id)
 
     // Failed attempts publish nothing.

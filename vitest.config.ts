@@ -15,6 +15,7 @@ export default defineConfig({
       '#layers/issues': layer('issues'),
       '#layers/teams': layer('teams'),
       '#layers/members': layer('members'),
+      '#layers/labels': layer('labels'),
       '#layers/projects': layer('projects')
     }
   },

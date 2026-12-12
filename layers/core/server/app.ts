@@ -30,6 +30,8 @@ import { TeamsHandlers } from '#layers/teams/server/http/teams'
 import { TeamsLive } from '#layers/teams/server/infrastructure/teams-layer'
 import { MembersHandlers } from '#layers/members/server/http/members'
 import { MembersPortsLive } from '#layers/members/server/infrastructure/members-layer'
+import { LabelsHandlers } from '#layers/labels/server/http/labels'
+import { LabelsLive } from '#layers/labels/server/infrastructure/labels-layer'
 
 /** What the app is built from: the live values in Nitro, test doubles in tests. */
 export interface AppDeps {
@@ -45,7 +47,7 @@ export interface AppDeps {
 
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
-  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive).pipe(Layer.provideMerge(coreLayer(deps)))
+  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive).pipe(Layer.provideMerge(coreLayer(deps)))
 }
 
 function coreLayer(deps: AppDeps) {
@@ -91,6 +93,7 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(IssuesHandlers),
     Layer.provide(TeamsHandlers),
     Layer.provide(MembersHandlers),
+    Layer.provide(LabelsHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { canDeleteLabels, LABEL_COLORS, labelNameSchema } from '#layers/labels/shared/labels'
+import { canDeleteLabels, isLabelName, LABEL_COLORS } from '#layers/labels/shared/labels'
 import type { LabelSummary } from '#layers/labels/shared/labels'
 
 defineOptions({ name: 'LabelsSettingsPage' })
@@ -30,7 +30,7 @@ watch(() => route.query.new, (value) => {
 }, { immediate: true })
 
 async function submitDraft() {
-  if (!labelNameSchema.safeParse(draft.name).success) {
+  if (!isLabelName(draft.name)) {
     return
   }
   try {
