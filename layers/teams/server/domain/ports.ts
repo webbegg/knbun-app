@@ -1,3 +1,5 @@
+import { Context } from 'effect'
+import type { Effectful } from '#layers/core/server/db/port'
 import type { WorkflowStateTemplate } from '#layers/workspace/shared/domain'
 import type { Team } from '#layers/workspace/shared/types'
 import type { TeamSummary } from '../../shared/teams'
@@ -33,3 +35,6 @@ export interface TeamRepository {
    */
   removeMember(teamId: string, userId: string, actorId: string, at: number): Promise<boolean>
 }
+
+/** The same port for Effect use-cases. A database failure is a defect. */
+export class Teams extends Context.Service<Teams, Effectful<TeamRepository>>()('knbun/teams/Teams') {}

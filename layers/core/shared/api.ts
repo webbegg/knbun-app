@@ -3,6 +3,7 @@ import { SessionApi } from '#layers/auth/shared/session'
 import { AuthApi } from '#layers/auth/shared/api'
 import { WorkspacesApi } from '#layers/workspace/shared/api'
 import { IssuesApi } from '#layers/issues/shared/api'
+import { TeamsApi } from '#layers/teams/shared/api'
 import { finishApi } from './http'
 
 /**
@@ -10,4 +11,4 @@ import { finishApi } from './http'
  * domain adds its group (defined in its `shared/`) as it moves off the old Nitro routes,
  * which still answer their own paths until then.
  */
-export const Api = finishApi(HttpApi.make('knbun').add(SessionApi).add(AuthApi).add(WorkspacesApi).add(IssuesApi))
+export const Api = finishApi(HttpApi.make('knbun').add(SessionApi).add(AuthApi).add(WorkspacesApi).add(IssuesApi).add(TeamsApi))

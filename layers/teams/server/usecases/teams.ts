@@ -1,143 +1,130 @@
-import { conflict, forbidden, notFound } from '#layers/core/shared/errors'
-import { membershipTopic } from '#layers/core/shared/realtime'
-import type { WorkspaceEvents } from '#layers/core/shared/realtime'
-import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
+import { Clock, Effect } from 'effect'
+import { Conflict, Forbidden, NotFound } from '#layers/core/shared/errors'
+import { LiveUpdates } from '#layers/core/server/realtime/live-updates'
+import { Workspaces } from '#layers/workspace/server/domain/ports'
 import { DEFAULT_WORKFLOW_STATES } from '#layers/workspace/shared/domain'
-import { canManageTeams, createTeamSchema, renameTeamSchema, teamMembershipRefusal } from '../../shared/teams'
-import type { CreateTeamInput, RenameTeamInput, TeamSummary } from '../../shared/teams'
-import type { TeamRepository } from '../domain/ports'
-
-export interface TeamDeps {
-  teams: TeamRepository
-  workspaces: Pick<WorkspaceRepository, 'findMembership'>
-  /** Makes someone's live-update streams reconnect with their new teams (see `membershipTopic`). */
-  events: { revoke(topic: string): void }
-  /** Archiving changes every member's sidebar. */
-  workspaceEvents: WorkspaceEvents
-  now?: () => number
-}
+import { canManageTeams, teamMembershipRefusal } from '../../shared/teams'
+import type { NewTeamInput, TeamSummary } from '../../shared/teams'
+import { Teams } from '../domain/ports'
 
 const MANAGERS_ONLY = 'Only owners and admins can create and rename teams'
 const ARCHIVE_MANAGERS_ONLY = 'Only owners and admins can archive teams'
 
 /** The actor's membership. Outsiders get not_found so slugs can't be probed. */
-async function requireMember({ workspaces }: TeamDeps, actorId: string, slug: string) {
-  const membership = await workspaces.findMembership(slug, actorId)
+const requireMember = Effect.fn(function* (actorId: string, slug: string) {
+  const membership = yield* (yield* Workspaces).findMembership(slug, actorId)
   if (!membership) {
-    throw notFound('Workspace not found')
+    return yield* new NotFound({ message: 'Workspace not found' })
   }
   return { workspace: membership.workspace, actor: { id: actorId, role: membership.role } }
-}
+})
 
-async function requireTeam({ teams }: TeamDeps, workspaceId: string, key: string) {
-  const team = await teams.findByKey(workspaceId, key.toUpperCase())
+const requireTeam = Effect.fn(function* (workspaceId: string, key: string) {
+  const team = yield* (yield* Teams).findByKey(workspaceId, key.toUpperCase())
   if (!team) {
-    throw notFound('Team not found')
+    return yield* new NotFound({ message: 'Team not found' })
   }
   return team
-}
+})
 
 /** An archived team is frozen until it is unarchived. */
-function assertNotArchived(team: TeamSummary) {
-  if (team.archived) {
-    throw conflict(`${team.key} is archived. Unarchive it first.`)
-  }
-}
+const assertNotArchived = (team: TeamSummary) => team.archived
+  ? Effect.fail(new Conflict({ message: `${team.key} is archived. Unarchive it first.` }))
+  : Effect.void
 
 /** Every team in the workspace, joined or not: teams are open to any member. */
-export async function listTeams(deps: TeamDeps, actorId: string, slug: string): Promise<TeamSummary[]> {
-  const { workspace } = await requireMember(deps, actorId, slug)
-  return deps.teams.list(workspace.id)
-}
+export const listTeams = Effect.fn('teams.list')(function* (actorId: string, slug: string) {
+  const { workspace } = yield* requireMember(actorId, slug)
+  return yield* (yield* Teams).list(workspace.id)
+})
 
 /** A new team with the default statuses. Whoever creates it is its first member. */
-export async function createTeam(deps: TeamDeps, actorId: string, slug: string, input: CreateTeamInput): Promise<TeamSummary> {
-  const { name, key } = createTeamSchema.parse(input)
-  const { workspace, actor } = await requireMember(deps, actorId, slug)
+export const createTeam = Effect.fn('teams.create')(function* (actorId: string, slug: string, { name, key }: NewTeamInput) {
+  const { workspace, actor } = yield* requireMember(actorId, slug)
   if (!canManageTeams(actor.role)) {
-    throw forbidden(MANAGERS_ONLY)
+    return yield* new Forbidden({ message: MANAGERS_ONLY })
   }
   const team = { id: crypto.randomUUID(), name, key }
-  if (!await deps.teams.create({ workspaceId: workspace.id, team, creatorId: actorId, states: DEFAULT_WORKFLOW_STATES })) {
-    throw conflict(`Another team already uses the key ${key}`)
+  if (!(yield* (yield* Teams).create({ workspaceId: workspace.id, team, creatorId: actorId, states: DEFAULT_WORKFLOW_STATES }))) {
+    return yield* new Conflict({ message: `Another team already uses the key ${key}` })
   }
-  deps.events.revoke(membershipTopic(workspace.id, actorId))
-  return requireTeam(deps, workspace.id, key)
-}
+  // The creator's live updates reconnect to include the new team.
+  yield* (yield* LiveUpdates).membershipChanged(workspace.id, actorId)
+  return yield* requireTeam(workspace.id, key)
+})
 
-export async function renameTeam(deps: TeamDeps, actorId: string, slug: string, key: string, input: RenameTeamInput): Promise<TeamSummary> {
-  const { name } = renameTeamSchema.parse(input)
-  const { workspace, actor } = await requireMember(deps, actorId, slug)
-  const team = await requireTeam(deps, workspace.id, key)
+export const renameTeam = Effect.fn('teams.rename')(function* (actorId: string, slug: string, key: string, { name }: { name: string }) {
+  const { workspace, actor } = yield* requireMember(actorId, slug)
+  const team = yield* requireTeam(workspace.id, key)
   if (!canManageTeams(actor.role)) {
-    throw forbidden(MANAGERS_ONLY)
+    return yield* new Forbidden({ message: MANAGERS_ONLY })
   }
-  assertNotArchived(team)
-  await deps.teams.rename(team.id, name)
-  return { ...team, name }
-}
+  yield* assertNotArchived(team)
+  yield* (yield* Teams).rename(team.id, name)
+  return { ...team, name } satisfies TeamSummary
+})
 
 /**
  * Hides the team from the sidebar and makes its issues read-only. Nothing is deleted: its
  * key, issue numbers and links stay. A workspace keeps at least one team that isn't archived.
  */
-export async function archiveTeam(deps: TeamDeps, actorId: string, slug: string, key: string): Promise<TeamSummary> {
-  const { workspace, actor } = await requireMember(deps, actorId, slug)
-  const team = await requireTeam(deps, workspace.id, key)
+export const archiveTeam = Effect.fn('teams.archive')(function* (actorId: string, slug: string, key: string) {
+  const { workspace, actor } = yield* requireMember(actorId, slug)
+  const team = yield* requireTeam(workspace.id, key)
   if (!canManageTeams(actor.role)) {
-    throw forbidden(ARCHIVE_MANAGERS_ONLY)
+    return yield* new Forbidden({ message: ARCHIVE_MANAGERS_ONLY })
   }
-  const result = await deps.teams.archive(workspace.id, team.id, (deps.now ?? Date.now)())
+  const result = yield* (yield* Teams).archive(workspace.id, team.id, yield* Clock.currentTimeMillis)
   if (result === 'last') {
-    throw conflict('A workspace needs at least one team that isn\'t archived')
+    return yield* new Conflict({ message: 'A workspace needs at least one team that isn\'t archived' })
   }
   if (result === 'archived') {
-    deps.workspaceEvents.publish(workspace.id, { issues: false })
+    yield* (yield* LiveUpdates).workspaceChanged(workspace.id, { issues: false })
   }
-  return { ...team, archived: true }
-}
+  return { ...team, archived: true } satisfies TeamSummary
+})
 
-export async function unarchiveTeam(deps: TeamDeps, actorId: string, slug: string, key: string): Promise<TeamSummary> {
-  const { workspace, actor } = await requireMember(deps, actorId, slug)
-  const team = await requireTeam(deps, workspace.id, key)
+export const unarchiveTeam = Effect.fn('teams.unarchive')(function* (actorId: string, slug: string, key: string) {
+  const { workspace, actor } = yield* requireMember(actorId, slug)
+  const team = yield* requireTeam(workspace.id, key)
   if (!canManageTeams(actor.role)) {
-    throw forbidden(ARCHIVE_MANAGERS_ONLY)
+    return yield* new Forbidden({ message: ARCHIVE_MANAGERS_ONLY })
   }
-  if (await deps.teams.unarchive(team.id)) {
-    deps.workspaceEvents.publish(workspace.id, { issues: false })
+  if (yield* (yield* Teams).unarchive(team.id)) {
+    yield* (yield* LiveUpdates).workspaceChanged(workspace.id, { issues: false })
   }
-  return { ...team, archived: false }
-}
+  return { ...team, archived: false } satisfies TeamSummary
+})
 
 /** Joining on your own, or being added by an owner or admin. */
-export async function addTeamMember(deps: TeamDeps, actorId: string, slug: string, key: string, userId: string): Promise<void> {
-  const { workspace, actor } = await requireMember(deps, actorId, slug)
-  const team = await requireTeam(deps, workspace.id, key)
+export const addTeamMember = Effect.fn('teams.addMember')(function* (actorId: string, slug: string, key: string, userId: string) {
+  const { workspace, actor } = yield* requireMember(actorId, slug)
+  const team = yield* requireTeam(workspace.id, key)
   const refusal = teamMembershipRefusal(actor, userId)
   if (refusal) {
-    throw forbidden(refusal)
+    return yield* new Forbidden({ message: refusal })
   }
-  assertNotArchived(team)
+  yield* assertNotArchived(team)
   if (team.memberIds.includes(userId)) {
     return // Already in: nothing changes, so their live updates needn't reconnect.
   }
-  if (!await deps.teams.addMember(workspace.id, team.id, userId)) {
-    throw notFound('Member not found')
+  if (!(yield* (yield* Teams).addMember(workspace.id, team.id, userId))) {
+    return yield* new NotFound({ message: 'Member not found' })
   }
-  deps.events.revoke(membershipTopic(workspace.id, userId))
-}
+  yield* (yield* LiveUpdates).membershipChanged(workspace.id, userId)
+})
 
 /** Leaving on your own, or being taken off by an owner or admin. Their issues in the team become unassigned. */
-export async function removeTeamMember(deps: TeamDeps, actorId: string, slug: string, key: string, userId: string): Promise<void> {
-  const { workspace, actor } = await requireMember(deps, actorId, slug)
-  const team = await requireTeam(deps, workspace.id, key)
+export const removeTeamMember = Effect.fn('teams.removeMember')(function* (actorId: string, slug: string, key: string, userId: string) {
+  const { workspace, actor } = yield* requireMember(actorId, slug)
+  const team = yield* requireTeam(workspace.id, key)
   const refusal = teamMembershipRefusal(actor, userId)
   if (refusal) {
-    throw forbidden(refusal)
+    return yield* new Forbidden({ message: refusal })
   }
-  assertNotArchived(team)
-  if (!await deps.teams.removeMember(team.id, userId, actorId, (deps.now ?? Date.now)())) {
-    throw notFound('Not in this team')
+  yield* assertNotArchived(team)
+  if (!(yield* (yield* Teams).removeMember(team.id, userId, actorId, yield* Clock.currentTimeMillis))) {
+    return yield* new NotFound({ message: 'Not in this team' })
   }
-  deps.events.revoke(membershipTopic(workspace.id, userId))
-}
+  yield* (yield* LiveUpdates).membershipChanged(workspace.id, userId)
+})
