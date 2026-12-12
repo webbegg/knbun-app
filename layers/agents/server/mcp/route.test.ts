@@ -238,11 +238,11 @@ describe('per-user session cap (D23)', () => {
   })
   afterEach(() => capped.dispose())
 
-  it('ends only the user\'s own oldest sessions, in McpServer too, so another user\'s session keeps working', async () => {
-    const asGemini = await connectMcp(capped, gemini.token)
+  it.each(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'])('ends only the user\'s own oldest sessions, in McpServer too, so another user\'s session keeps working (%s)', async (protocol) => {
+    const asGemini = await connectMcp(capped, gemini.token, protocol)
     const sessions = []
     for (let i = 0; i < 8; i++) {
-      sessions.push(await connectMcp(capped, claude.token))
+      sessions.push(await connectMcp(capped, claude.token, protocol))
     }
     for (const stale of sessions.slice(0, 6)) {
       const response = await stale.send('tools/list', {})
@@ -254,6 +254,57 @@ describe('per-user session cap (D23)', () => {
     }
     // Without the internal DELETE McpServer would hold 9 sessions over its backstop of 6 and evict this idle one.
     expect((await asGemini.call('get_workspace')).isError).toBe(false)
+  })
+
+  it('ends in McpServer the sessions a burst of concurrent initializes overshot', async () => {
+    let gate: { waiting: number, release: () => void, opened: Promise<void> } | null = null
+    // Gemini's 1 + 7 fills McpServer's backstop of 8 exactly; settling trims 5 of Claude's.
+    const burst = 7
+    const gated = makeMcpHandler(makeAppLayer(testAppDeps(db)), {
+      maxSessions: 4,
+      maxSessionsPerUser: 2,
+      beforeForward: async () => {
+        if (gate !== null && ++gate.waiting === burst) {
+          gate.release()
+        }
+        await gate?.opened
+      }
+    })
+    try {
+      const asGemini = await connectMcp(gated, gemini.token)
+      let release = () => {}
+      gate = { waiting: 0, release: () => release(), opened: new Promise<void>((resolve) => {
+        release = resolve
+      }) }
+      const opened = await Promise.all(Array.from({ length: burst }, () => gated(mcpRequest(initializeMessage(), bearer(claude.token)))))
+      gate = null
+      expect(opened.every(response => response.status === 200)).toBe(true)
+
+      // Gemini's second session drops nothing of ours (3 bindings, bound 4). Had the 5 trimmed
+      // only been unbound, McpServer would hold 3 + 5 + 1 > 8 and evict Gemini's idle first one.
+      const second = await connectMcp(gated, gemini.token)
+      expect((await second.call('get_workspace')).isError).toBe(false)
+      expect((await asGemini.call('get_workspace')).isError).toBe(false)
+    } finally {
+      await gated.dispose()
+    }
+  })
+
+  it('costs other users nothing when the map is full and McpServer refuses an initialize', async () => {
+    const geminis = [await connectMcp(capped, gemini.token), await connectMcp(capped, gemini.token)]
+    const asClaude = await connectMcp(capped, claude.token)
+    const refused = [
+      mcpRequest(initializeMessage(), { ...bearer(claude.token), accept: 'application/json' }),
+      // Passes our transport checks; McpServer answers it with a JSON-RPC error and no session.
+      mcpRequest({ ...initializeMessage(), params: undefined }, bearer(claude.token))
+    ]
+    for (const request of refused) {
+      const response = await capped(request)
+      expect(response.headers.get('mcp-session-id')).toBeNull()
+    }
+    for (const session of [...geminis, asClaude]) {
+      expect((await session.call('get_workspace')).isError).toBe(false)
+    }
   })
 
   it('still answers a client\'s DELETE with 405', async () => {

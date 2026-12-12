@@ -11,11 +11,11 @@ export function mcpRequest(body: unknown, headers: Record<string, string> = {}):
   })
 }
 
-export const initializeMessage = (id: number | string = 1) => ({
+export const initializeMessage = (id: number | string = 1, protocolVersion = PROTOCOL_VERSION) => ({
   jsonrpc: '2.0',
   id,
   method: 'initialize',
-  params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'test', version: '0' } }
+  params: { protocolVersion, capabilities: {}, clientInfo: { name: 'test', version: '0' } }
 })
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- tests read arbitrary tool JSON
@@ -25,14 +25,14 @@ export interface ToolResult { isError: boolean, text: string, json: () => any }
  * A minimal Streamable HTTP MCP client over `handle`, signed in with `token`: it opens a
  * session (initialize, then the initialized notification) and calls methods in it.
  */
-export async function connectMcp(handle: McpHandler, token: string) {
+export async function connectMcp(handle: McpHandler, token: string, protocol = PROTOCOL_VERSION) {
   const auth = { authorization: `Bearer ${token}` }
-  const opened = await handle(mcpRequest(initializeMessage(), auth))
+  const opened = await handle(mcpRequest(initializeMessage(1, protocol), auth))
   if (opened.status !== 200) {
     throw new Error(`initialize answered ${opened.status}: ${await opened.text()}`)
   }
   const sessionId = opened.headers.get('mcp-session-id')!
-  const session = { ...auth, 'mcp-session-id': sessionId, 'mcp-protocol-version': PROTOCOL_VERSION }
+  const session = { ...auth, 'mcp-session-id': sessionId, 'mcp-protocol-version': protocol }
   const initialized = await handle(mcpRequest({ jsonrpc: '2.0', method: 'notifications/initialized' }, session))
   if (initialized.status !== 202) {
     throw new Error(`notifications/initialized answered ${initialized.status}`)

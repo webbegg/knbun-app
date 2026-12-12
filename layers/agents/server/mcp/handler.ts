@@ -58,20 +58,20 @@ export function sessionOwners(max: number, perUser: number) {
     return { sessionId, ...binding }
   }
   const oldestOf = (userId: string) => [...owners].find(([, binding]) => binding.userId === userId)?.[0]
-  /** Drops until `userId` can hold one more session (own oldest first) and the map has room for `extra` more. */
-  const makeRoom = (userId: string, extra: number): DroppedSession[] => {
+  /** Drops the user's own oldest sessions until they hold at most `perUser - extra` (in flight included). */
+  const dropOwn = (userId: string, extra: number): DroppedSession[] => {
     const dropped: DroppedSession[] = []
     let own: string | undefined
     while (countOf(userId) + extra > perUser && (own = oldestOf(userId)) !== undefined) {
       dropped.push(drop(own))
     }
-    // Still over the cap means all of this user's are in flight: `settle` trims their own
-    // excess afterwards, so a burst from one user never pushes out another user's session.
-    if (countOf(userId) + extra > perUser) {
-      return dropped
-    }
+    return dropped
+  }
+  /** Drops the oldest sessions of anyone until the map is within its bound. */
+  const dropOldest = (): DroppedSession[] => {
+    const dropped: DroppedSession[] = []
     let oldest: string | undefined
-    while (owners.size + openingTotal + extra > max && (oldest = owners.keys().next().value) !== undefined) {
+    while (owners.size > max && (oldest = owners.keys().next().value) !== undefined) {
       dropped.push(drop(oldest))
     }
     return dropped
@@ -88,14 +88,20 @@ export function sessionOwners(max: number, perUser: number) {
       owners.set(sessionId, binding)
       return true
     },
-    /** Before forwarding an initialize: makes room for the session it may open, and counts it as in flight. */
+    /**
+     * Before forwarding an initialize: makes room among the user's own sessions only (McpServer
+     * may still refuse it, which must cost no one else anything), and counts it as in flight.
+     */
     reserve(userId: string): DroppedSession[] {
-      const dropped = makeRoom(userId, 1)
+      const dropped = dropOwn(userId, 1)
       opening.set(userId, (opening.get(userId) ?? 0) + 1)
       openingTotal++
       return dropped
     },
-    /** After that initialize: binds the session it opened, if any, and trims what concurrent ones overshot. */
+    /**
+     * After that initialize: binds the session it opened, if any, then trims the user's own
+     * excess (concurrent initializes) and, only when a session opened, the global excess.
+     */
     settle(userId: string, opened: { sessionId: string, protocol: string | null } | null): DroppedSession[] {
       const left = (opening.get(userId) ?? 1) - 1
       if (left > 0) {
@@ -104,20 +110,36 @@ export function sessionOwners(max: number, perUser: number) {
         opening.delete(userId)
       }
       openingTotal--
-      if (opened !== null) {
-        owners.delete(opened.sessionId)
-        owners.set(opened.sessionId, { userId, protocol: opened.protocol })
+      if (opened === null) {
+        return dropOwn(userId, 0)
       }
-      return makeRoom(userId, 0)
+      owners.delete(opened.sessionId)
+      owners.set(opened.sessionId, { userId, protocol: opened.protocol })
+      return [...dropOwn(userId, 0), ...dropOldest()]
+    },
+    /** Bindings and initializes in flight, for tests. */
+    get size() {
+      return { bindings: owners.size, opening: openingTotal }
     }
   }
 }
 
-/** Whether the body is a single JSON-RPC initialize request (what may open a session). */
-async function isInitialize(request: Request): Promise<boolean> {
+/**
+ * Whether McpServer would take the request (sent without a session id) as an initialize
+ * that opens a session: its transport checks pass and the body is a single JSON-RPC
+ * `initialize` with an id. Only then may its sender's own sessions make room for it.
+ */
+export async function isInitialize(request: Request): Promise<boolean> {
+  const accept = request.headers.get('accept') ?? ''
+  if (request.headers.has('origin')
+    || !/^application\/json\b/i.test(request.headers.get('content-type') ?? '')
+    || !accept.includes('application/json') || !accept.includes('text/event-stream')) {
+    return false
+  }
   try {
-    const body = await request.clone().json() as { jsonrpc?: unknown, method?: unknown } | null
+    const body = await request.clone().json() as { jsonrpc?: unknown, method?: unknown, id?: unknown } | null
     return body !== null && !Array.isArray(body) && body.jsonrpc === '2.0' && body.method === 'initialize'
+      && (typeof body.id === 'string' || typeof body.id === 'number')
   } catch {
     return false
   }
@@ -131,14 +153,21 @@ async function isInitialize(request: Request): Promise<boolean> {
  * that request. A session only serves the user who opened it: a session id with no recorded
  * owner, or another user's, gets 404 before reaching McpServer. Each user holds at most
  * `maxSessionsPerUser` sessions and all users `maxSessions`; a session pushed out is ended
- * inside McpServer too (an internal DELETE), and room is made before an initialize is
- * forwarded, so McpServer's own bound (twice ours) is only a backstop and one user's
- * sessions never push out another's. Pass the app runtime's `memoMap` so the services are
+ * inside McpServer too (an internal DELETE). Before an initialize is forwarded only the
+ * sender's own sessions make room; the global bound is enforced once a session has opened,
+ * so a refused request never costs another user anything, and McpServer's own bound
+ * (twice ours) only absorbs initializes in flight. Pass the app runtime's `memoMap` so the services are
  * shared with it.
  */
 export function makeMcpHandler<E>(
   services: Layer.Layer<McpToolServices | Tokens, E>,
-  options: { memoMap?: Layer.MemoMap, maxSessions?: number, maxSessionsPerUser?: number } = {}
+  options: {
+    memoMap?: Layer.MemoMap
+    maxSessions?: number
+    maxSessionsPerUser?: number
+    /** Test seam: awaited after an initialize is reserved, before McpServer serves it. */
+    beforeForward?: () => Promise<void>
+  } = {}
 ): McpHandler {
   const maxSessions = options.maxSessions ?? MAX_MCP_SESSIONS
   const runtime = ManagedRuntime.make(services, { memoMap: options.memoMap })
@@ -150,15 +179,27 @@ export function makeMcpHandler<E>(
   const serve = handler as (request: Request, context: Context.Context<McpUser>) => Promise<Response>
   const owners = sessionOwners(maxSessions, options.maxSessionsPerUser ?? MAX_MCP_SESSIONS_PER_USER)
 
-  /** Ends dropped sessions inside McpServer, as their owner's DELETE would. */
-  const terminate = (dropped: ReadonlyArray<DroppedSession>) => Promise.all(dropped.map(async ({ sessionId, protocol, userId }) => {
+  const endSession = async ({ sessionId, protocol, userId }: DroppedSession, withProtocol: boolean) => {
     const headers: Record<string, string> = { [SESSION_HEADER]: sessionId }
-    if (protocol !== null) {
+    if (withProtocol && protocol !== null) {
       headers['mcp-protocol-version'] = protocol
     }
     const response = await serve(new Request('http://localhost/mcp', { method: 'DELETE', headers }), Context.make(McpUser, { userId }))
-    if (response.status !== 204 && response.status !== 404) {
-      await runtime.runPromise(Effect.logWarning(`[mcp] ending a dropped session answered ${response.status}`))
+    return response.status === 204 || response.status === 404 ? null : response.status
+  }
+  /**
+   * Ends dropped sessions inside McpServer, as their owner's DELETE would (once more without
+   * the protocol header if McpServer objects to it). Never rejects: a failure is logged and
+   * the session is left to McpServer's backstop.
+   */
+  const terminate = (dropped: ReadonlyArray<DroppedSession>) => Promise.all(dropped.map(async (session) => {
+    try {
+      const status = await endSession(session, true) ?? await endSession(session, false)
+      if (status !== null) {
+        await runtime.runPromise(Effect.logWarning(`[mcp] ending a dropped session answered ${status}`))
+      }
+    } catch (error) {
+      await runtime.runPromise(Effect.logWarning('[mcp] ending a dropped session failed', error)).catch(() => {})
     }
   }))
 
@@ -185,9 +226,11 @@ export function makeMcpHandler<E>(
     if (sessionId !== null || !(await isInitialize(request))) {
       return serve(request, Context.make(McpUser, { userId }))
     }
-    await terminate(owners.reserve(userId))
     let opened: { sessionId: string, protocol: string | null } | null = null
+    const dropped = owners.reserve(userId)
     try {
+      await terminate(dropped)
+      await options.beforeForward?.()
       const response = await serve(request, Context.make(McpUser, { userId }))
       const id = response.headers.get(SESSION_HEADER)
       opened = id === null ? null : { sessionId: id, protocol: response.headers.get('mcp-protocol-version') }
