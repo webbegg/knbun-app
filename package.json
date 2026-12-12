@@ -22,6 +22,8 @@
     "@pinia/colada-nuxt": "^1.2.1",
     "@pinia/nuxt": "^1.0.3",
     "drizzle-orm": "^0.45.4",
+    "effect": "4.2.1",
+    "h3": "1.15.11",
     "nuxt": "^4.7.1",
     "nuxt-auth-utils": "^0.6.3",
     "pinia": "^4.1.0",
@@ -29,6 +31,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@effect/language-service": "0.87.5",
+    "@effect/vitest": "4.2.1",
     "@nuxt/eslint": "^1.17.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.16.0",
