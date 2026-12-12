@@ -17,7 +17,7 @@ import { createProjectUpdateRepository } from '#layers/projects/server/infrastru
 import { createProjectMilestoneRepository } from '#layers/projects/server/infrastructure/project-milestone-repository'
 import type { ProjectDeps } from '#layers/projects/server/usecases/facades'
 import { createAgentRepository } from '../infrastructure/agent-repository'
-import { createAgent } from '../usecases/agents'
+import { createAgent } from '../usecases/facades'
 import { createKnbunMcpServer } from './server'
 
 type ToolResult = { isError?: boolean, content: { type: string, text: string }[] }

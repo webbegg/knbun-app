@@ -20,7 +20,7 @@ import { PasswordHasher } from '#layers/auth/server/session/hasher'
 import { AuthenticationLive } from '#layers/auth/server/http/authentication'
 import { SessionHandlers } from '#layers/auth/server/http/session'
 import { AuthHandlers } from '#layers/auth/server/http/auth'
-import { AuthPortsLive } from '#layers/auth/server/infrastructure/auth-layers'
+import { AuthPortsLive, TokensLive } from '#layers/auth/server/infrastructure/auth-layers'
 import { WorkspacesHandlers } from '#layers/workspace/server/http/workspaces'
 import { WorkspacesLive } from '#layers/workspace/server/infrastructure/workspaces-layer'
 import { IssuesHandlers } from '#layers/issues/server/http/issues'
@@ -34,6 +34,8 @@ import { LabelsHandlers } from '#layers/labels/server/http/labels'
 import { LabelsLive } from '#layers/labels/server/infrastructure/labels-layer'
 import { ProjectsHandlers } from '#layers/projects/server/http/projects'
 import { ProjectsPortsLive } from '#layers/projects/server/infrastructure/projects-layer'
+import { AgentsHandlers } from '#layers/agents/server/http/agents'
+import { AgentsLive } from '#layers/agents/server/infrastructure/agents-layer'
 
 /** What the app is built from: the live values in Nitro, test doubles in tests. */
 export interface AppDeps {
@@ -49,7 +51,7 @@ export interface AppDeps {
 
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
-  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive).pipe(Layer.provideMerge(coreLayer(deps)))
+  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive).pipe(Layer.provideMerge(coreLayer(deps)))
 }
 
 function coreLayer(deps: AppDeps) {
@@ -97,6 +99,7 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(MembersHandlers),
     Layer.provide(LabelsHandlers),
     Layer.provide(ProjectsHandlers),
+    Layer.provide(AgentsHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })

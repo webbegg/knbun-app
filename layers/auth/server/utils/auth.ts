@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
-import { authenticateToken } from '#layers/auth/server/usecases/tokens'
+import { authenticateToken } from '#layers/auth/server/usecases/token-facades'
 import { unauthorized } from '#layers/core/shared/errors'
 import { sessionSettings } from '#layers/auth/server/session/config'
 import type { SessionSettings } from '#layers/auth/server/session/config'

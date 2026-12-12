@@ -1,68 +1,60 @@
-import { forbidden, notFound } from '#layers/core/shared/errors'
+import { Clock, Effect } from 'effect'
+import { Forbidden, NotFound } from '#layers/core/shared/errors'
+import { Tokens } from '#layers/auth/server/domain/ports'
 import { issueToken, revokeToken } from '#layers/auth/server/usecases/tokens'
-import type { TokenDeps } from '#layers/auth/server/usecases/tokens'
-import type { WorkspaceRepository } from '#layers/workspace/server/domain/ports'
-import { createAgentSchema, createTokenSchema } from '../../shared/agents'
-import type { Agent, CreateAgentInput, CreateTokenInput, CreatedToken } from '../../shared/agents'
-import type { AgentRepository } from '../domain/ports'
-
-export interface AgentDeps {
-  agents: AgentRepository
-  workspaces: Pick<WorkspaceRepository, 'findMembership'>
-  tokens: TokenDeps
-}
+import { Workspaces } from '#layers/workspace/server/domain/ports'
+import type { Agent } from '../../shared/agents'
+import { Agents } from '../domain/ports'
 
 const FIRST_TOKEN_NAME = 'Default'
 
 /** The workspace, if the actor may manage its agents. Outsiders get not_found so slugs can't be probed. */
-async function requireManager({ workspaces }: AgentDeps, actorId: string, slug: string) {
-  const membership = await workspaces.findMembership(slug, actorId)
+const requireManager = Effect.fn(function* (actorId: string, slug: string) {
+  const membership = yield* (yield* Workspaces).findMembership(slug, actorId)
   if (!membership) {
-    throw notFound('Workspace not found')
+    return yield* new NotFound({ message: 'Workspace not found' })
   }
   if (membership.role === 'member') {
-    throw forbidden('Only workspace owners and admins can manage agents')
+    return yield* new Forbidden({ message: 'Only workspace owners and admins can manage agents' })
   }
   return membership.workspace
-}
+})
 
-async function requireAgent(deps: AgentDeps, actorId: string, slug: string, agentId: string) {
-  const workspace = await requireManager(deps, actorId, slug)
-  if (!await deps.agents.isInWorkspace(workspace.id, agentId)) {
-    throw notFound('Agent not found')
+const requireAgent = Effect.fn(function* (actorId: string, slug: string, agentId: string) {
+  const workspace = yield* requireManager(actorId, slug)
+  if (!(yield* (yield* Agents).isInWorkspace(workspace.id, agentId))) {
+    return yield* new NotFound({ message: 'Agent not found' })
   }
   return workspace
-}
+})
 
-export async function listAgents(deps: AgentDeps, actorId: string, slug: string): Promise<Agent[]> {
-  const workspace = await requireManager(deps, actorId, slug)
-  const agents = await deps.agents.listInWorkspace(workspace.id)
-  const tokens = await deps.tokens.tokens.listForUsers(agents.map(a => a.id))
-  return agents.map(agent => ({ ...agent, tokens: tokens.filter(t => t.userId === agent.id) }))
-}
+export const listAgents = Effect.fn('agents.list')(function* (actorId: string, slug: string) {
+  const workspace = yield* requireManager(actorId, slug)
+  const agents = yield* (yield* Agents).listInWorkspace(workspace.id)
+  const tokens = yield* (yield* Tokens).listForUsers(agents.map(a => a.id))
+  return agents.map((agent): Agent => ({ ...agent, tokens: tokens.filter(t => t.userId === agent.id) }))
+})
 
 /** Creates the agent with a first token. The secret is in the result and nowhere else. */
-export async function createAgent(deps: AgentDeps, actorId: string, slug: string, input: CreateAgentInput): Promise<{ agent: Agent, token: string }> {
-  const { name } = createAgentSchema.parse(input)
-  const workspace = await requireManager(deps, actorId, slug)
-  const record = { id: crypto.randomUUID(), name, createdAt: (deps.tokens.now ?? Date.now)() }
-  await deps.agents.create(workspace.id, record)
-  const { token, summary } = await issueToken(deps.tokens, record.id, FIRST_TOKEN_NAME)
-  return { agent: { ...record, tokens: [summary] }, token }
-}
+export const createAgent = Effect.fn('agents.create')(function* (actorId: string, slug: string, { name }: { name: string }) {
+  const workspace = yield* requireManager(actorId, slug)
+  const record = { id: crypto.randomUUID(), name, createdAt: yield* Clock.currentTimeMillis }
+  yield* (yield* Agents).create(workspace.id, record)
+  const { token, summary } = yield* issueToken(record.id, FIRST_TOKEN_NAME)
+  return { agent: { ...record, tokens: [summary] } satisfies Agent, token }
+})
 
-export async function createAgentToken(deps: AgentDeps, actorId: string, slug: string, agentId: string, input: CreateTokenInput): Promise<CreatedToken> {
-  const { name } = createTokenSchema.parse(input)
-  await requireAgent(deps, actorId, slug, agentId)
-  return issueToken(deps.tokens, agentId, name)
-}
+export const createAgentToken = Effect.fn('agents.createToken')(function* (actorId: string, slug: string, agentId: string, { name }: { name: string }) {
+  yield* requireAgent(actorId, slug, agentId)
+  return yield* issueToken(agentId, name)
+})
 
-export async function revokeAgentToken(deps: AgentDeps, actorId: string, slug: string, agentId: string, tokenId: string): Promise<void> {
-  await requireAgent(deps, actorId, slug, agentId)
-  await revokeToken(deps.tokens, agentId, tokenId)
-}
+export const revokeAgentToken = Effect.fn('agents.revokeToken')(function* (actorId: string, slug: string, agentId: string, tokenId: string) {
+  yield* requireAgent(actorId, slug, agentId)
+  yield* revokeToken(agentId, tokenId)
+})
 
-export async function removeAgent(deps: AgentDeps, actorId: string, slug: string, agentId: string): Promise<void> {
-  const workspace = await requireAgent(deps, actorId, slug, agentId)
-  await deps.agents.remove(workspace.id, agentId, actorId, (deps.tokens.now ?? Date.now)())
-}
+export const removeAgent = Effect.fn('agents.remove')(function* (actorId: string, slug: string, agentId: string) {
+  const workspace = yield* requireAgent(actorId, slug, agentId)
+  yield* (yield* Agents).remove(workspace.id, agentId, actorId, yield* Clock.currentTimeMillis)
+})

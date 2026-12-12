@@ -1,3 +1,6 @@
+import { Context } from 'effect'
+import type { Effectful } from '#layers/core/server/db/port'
+
 export interface AgentRecord {
   id: string
   name: string
@@ -16,3 +19,6 @@ export interface AgentRepository {
    */
   remove(workspaceId: string, agentId: string, actorId: string, at: number): Promise<void>
 }
+
+/** The same port for Effect use-cases. A database failure is a defect. */
+export class Agents extends Context.Service<Agents, Effectful<AgentRepository>>()('knbun/agents/Agents') {}

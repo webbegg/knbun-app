@@ -83,5 +83,8 @@ type AsEffects<T> = { readonly [K in keyof T]: T[K] extends (...args: infer A) =
 /** Accounts: the Effect face of `UserRepository`. */
 export class Users extends Context.Service<Users, AsEffects<UserRepository>>()('knbun/auth/Users') {}
 
+/** API tokens: the Effect face of `TokenRepository`. */
+export class Tokens extends Context.Service<Tokens, AsEffects<TokenRepository>>()('knbun/auth/Tokens') {}
+
 /** Verification and email-change links: the Effect face of `EmailVerificationRepository`. */
 export class EmailVerifications extends Context.Service<EmailVerifications, AsEffects<EmailVerificationRepository>>()('knbun/auth/EmailVerifications') {}
