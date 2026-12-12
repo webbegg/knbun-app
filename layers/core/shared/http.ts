@@ -14,6 +14,12 @@ export class CurrentEvent extends Context.Service<CurrentEvent, H3Event>()('knbu
  * cross-site form posts: a browser cannot send JSON cross-origin without a CORS preflight,
  * which this API never grants.
  *
+ * Order: an endpoint's middleware runs last-added first, and `finishApi` adds this one
+ * after every group's. A group behind `Authentication` lists `JsonBody` before it
+ * (`.middleware(JsonBody).middleware(Authentication)`), so the session is checked first and
+ * an anonymous caller gets 401, never 415, as the old routes answered. A middleware is
+ * kept once, at its first position, so `finishApi` adding it again changes nothing.
+ *
  * Errors are never declared on endpoints or middleware: a declared error would be encoded
  * with its own schema, not the h3 body. Handlers answer domain failures with
  * `respondErrors` (core/server/http/errors.ts).

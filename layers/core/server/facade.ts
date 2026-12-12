@@ -2,20 +2,23 @@ import { Cause, Effect, Exit } from 'effect'
 import { DomainError } from '#layers/core/shared/errors'
 import type { DomainErrorCode } from '#layers/core/shared/errors'
 
-const CODES: Partial<Record<string, DomainErrorCode>> = {
-  NotFound: 'not_found',
-  Conflict: 'conflict',
-  Forbidden: 'forbidden',
-  Unauthorized: 'unauthorized',
-  Invalid: 'invalid',
-  UnsupportedMediaType: 'unsupported_media_type',
-  RateLimited: 'rate_limited'
-}
+const CODES = new Map<string, DomainErrorCode>([
+  ['NotFound', 'not_found'],
+  ['Conflict', 'conflict'],
+  ['Forbidden', 'forbidden'],
+  ['Unauthorized', 'unauthorized'],
+  ['Invalid', 'invalid'],
+  ['UnsupportedMediaType', 'unsupported_media_type'],
+  ['RateLimited', 'rate_limited']
+])
 
-/** The DomainError Promise callers know for a tagged failure; anything else unchanged. */
+/** The DomainError Promise callers know for a tagged failure; anything else (even null) unchanged. */
 function toDomainError(error: unknown): unknown {
-  const tagged = error as { _tag?: string, message?: string, retryAfterSeconds?: number }
-  const code = tagged._tag === undefined ? undefined : CODES[tagged._tag]
+  if (typeof error !== 'object' || error === null) {
+    return error
+  }
+  const tagged = error as { _tag?: unknown, message?: string, retryAfterSeconds?: number }
+  const code = typeof tagged._tag === 'string' ? CODES.get(tagged._tag) : undefined
   return code ? new DomainError(code, tagged.message ?? '', tagged.retryAfterSeconds) : error
 }
 

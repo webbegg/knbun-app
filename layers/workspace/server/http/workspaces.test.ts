@@ -5,6 +5,7 @@ import { callApi, makeTestApp } from '#layers/core/server/testing'
 import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
+import { labels, projectMilestones, projects, workspaceMembers } from '#layers/workspace/server/db/schema'
 
 // Parity with the old Nitro routes (server/api/workspaces/*): same paths, statuses and bodies.
 
@@ -79,6 +80,15 @@ describe('POST /api/workspaces', () => {
     expect(response.status).toBe(401)
     expect(await response.json()).toMatchObject({ data: { code: 'unauthorized' } })
   })
+
+  // The old route checked the session before reading the body: anonymous callers learn nothing about validation.
+  it.each([
+    ['an invalid body', { body: { name: 'x', slug: 'login' } }],
+    ['a non-JSON body', { body: 'name=x', headers: { 'content-type': 'application/x-www-form-urlencoded' } }]
+  ])('answers 401, not 400 or 415, to an anonymous request with %s', async (_, options) => {
+    const response = await callApi(app, 'POST', '/api/workspaces', options)
+    expect(response.status).toBe(401)
+  })
 })
 
 describe('GET /api/workspaces', () => {
@@ -131,6 +141,33 @@ describe('GET /api/workspaces/:slug', () => {
     })
     expect(shell.teams[0].states.map((s: { name: string }) => s.name)).toEqual(['Backlog', 'Todo', 'In Progress', 'In Review', 'Done', 'Canceled'])
     expect(shell.teams[0].states[0]).toEqual({ id: uuid, name: 'Backlog', type: 'backlog', color: '#bec2c8', position: 0 })
+  })
+
+  it('encodes labels, projects, milestones and agent members as the old route did', async () => {
+    const { workspace } = await (await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } })).json()
+    await db.insert(users).values({ id: 'bot', email: 'bot@agents.knbun.invalid', name: 'Bot', passwordHash: '', kind: 'agent' })
+    await db.insert(workspaceMembers).values({ workspaceId: workspace.id, userId: 'bot', role: 'member' })
+    await db.insert(labels).values({ id: 'l1', workspaceId: workspace.id, name: 'Bug', color: '#ff0000' })
+    await db.insert(projects).values([
+      { id: 'p1', workspaceId: workspace.id, name: 'Launch', status: 'started', leadId: 'ana', targetDate: '2027-01-31' },
+      { id: 'p2', workspaceId: workspace.id, name: 'Backlog ideas', status: 'backlog' }
+    ])
+    await db.insert(projectMilestones).values([
+      { id: 'm1', projectId: 'p1', name: 'Beta', targetDate: '2027-01-15' },
+      { id: 'm2', projectId: 'p1', name: 'Someday' }
+    ])
+
+    const shell = await (await callApi(app, 'GET', '/api/workspaces/acme', { as: ana })).json()
+    expect(shell.members).toEqual([{ id: 'ana', name: 'Ana', kind: 'human' }, { id: 'bot', name: 'Bot', kind: 'agent' }])
+    expect(shell.labels).toEqual([{ id: 'l1', name: 'Bug', color: '#ff0000' }])
+    expect(shell.projects).toEqual([
+      { id: 'p2', name: 'Backlog ideas', status: 'backlog', leadId: null, targetDate: null },
+      { id: 'p1', name: 'Launch', status: 'started', leadId: 'ana', targetDate: '2027-01-31' }
+    ])
+    expect(shell.milestones).toEqual([
+      { id: 'm1', projectId: 'p1', name: 'Beta', targetDate: '2027-01-15' },
+      { id: 'm2', projectId: 'p1', name: 'Someday', targetDate: null }
+    ])
   })
 
   it('answers 404 to a non-member, so slugs cannot be probed', async () => {

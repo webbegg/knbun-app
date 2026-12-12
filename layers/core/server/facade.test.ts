@@ -23,6 +23,16 @@ describe('runFacade', () => {
     await expect(runFacade(Effect.fail(new MailUnavailable()))).rejects.toBeInstanceOf(MailUnavailable)
   })
 
+  it('rejects a defect of null or undefined as it is, without a TypeError', async () => {
+    await expect(runFacade(Effect.die(undefined))).rejects.toBeUndefined()
+    await expect(runFacade(Effect.die(null))).rejects.toBeNull()
+  })
+
+  it('does not take an inherited key for a tag', async () => {
+    const odd = { _tag: 'constructor', message: 'odd' }
+    await expect(runFacade(Effect.fail(odd))).rejects.toBe(odd)
+  })
+
   it('rejects a defect with the thrown error', async () => {
     const boom = new Error('database is locked')
     await expect(runFacade(Effect.die(boom))).rejects.toBe(boom)
