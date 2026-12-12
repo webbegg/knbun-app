@@ -28,7 +28,7 @@ describe('team rules', () => {
       expect(createTeamSchema.safeParse({ name: 'Design', key }).success, key).toBe(false)
     }
     expect(createTeamSchema.safeParse({ name: '  ', key: 'DES' }).success).toBe(false)
-    expect(createTeamSchema.safeParse({ name: 'x'.repeat(61), key: 'DES' }).success).toBe(false)
+    expect(() => createTeamSchema.parse({ name: 'x'.repeat(61), key: 'DES' })).toThrow('Use at most 60 characters')
   })
 
   it('renames by name only', () => {

@@ -106,7 +106,20 @@ describe('PATCH /teams/:key', () => {
     expect(missing.status).toBe(404)
     expect(await missing.json()).toMatchObject({ statusMessage: 'Team not found' })
     expect((await callApi(app, 'PATCH', `${base}/AR`, { as: mia, body: { name: 'x' } })).status).toBe(403)
-    expect((await callApi(app, 'PATCH', `${base}/AR`, { as: ana, body: { name: ' ' } })).status).toBe(400)
+    const blank = await callApi(app, 'PATCH', `${base}/AR`, { as: ana, body: { name: ' ' } })
+    expect(blank.status).toBe(400)
+    expect((await blank.json()).data).toMatchObject({ code: 'invalid', issues: [{ path: ['name'], message: 'Enter a team name' }] })
+  })
+
+  it('needs a session on every endpoint (401)', async () => {
+    const anonymous = await Promise.all([
+      callApi(app, 'PATCH', `${base}/AR`, { body: { name: 'x' } }),
+      callApi(app, 'POST', `${base}/AR/archive`),
+      callApi(app, 'DELETE', `${base}/AR/archive`),
+      callApi(app, 'PUT', `${base}/AR/members/ana`),
+      callApi(app, 'DELETE', `${base}/AR/members/ana`)
+    ])
+    expect(anonymous.map(r => r.status)).toEqual([401, 401, 401, 401, 401])
   })
 })
 

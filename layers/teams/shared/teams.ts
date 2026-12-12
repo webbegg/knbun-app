@@ -12,7 +12,7 @@ export const TeamSummary = Schema.Struct({
 export type TeamSummary = typeof TeamSummary.Type
 export const TeamSummaries = Schema.mutable(Schema.Array(TeamSummary))
 
-const TeamName = Schema.Trim.check(Schema.isMinLength(1, { message: 'Enter a team name' }), Schema.isMaxLength(60))
+const TeamName = Schema.Trim.check(Schema.isMinLength(1, { message: 'Enter a team name' }), Schema.isMaxLength(60, { message: 'Use at most 60 characters' }))
 
 /** The issue prefix, e.g. "ENG" in ENG-42. Letters only: issue identifiers are parsed that way. */
 const TeamKey = Schema.Trim.pipe(
