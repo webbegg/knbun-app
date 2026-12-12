@@ -29,6 +29,8 @@ export const teams = sqliteTable('teams', {
   key: text('key').notNull(),
   /** The last issue number handed out. Only ever grows, so a deleted issue's number is never reused. */
   issueCounter: integer('issue_counter').notNull().default(0),
+  /** Set while archived: hidden from the sidebar, its issues read-only. Key and numbers stay taken. */
+  archivedAt: integer('archived_at', { mode: 'timestamp_ms' }),
   createdAt: createdAt()
 }, t => [
   uniqueIndex('teams_workspace_key_idx').on(t.workspaceId, t.key)

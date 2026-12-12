@@ -57,7 +57,7 @@ export function createWorkspaceRepository(db: Db): WorkspaceRepository {
 
     async listTeamsWithStates(workspaceId, userId) {
       const teamRows = await db
-        .select({ id: teams.id, name: teams.name, key: teams.key })
+        .select({ id: teams.id, name: teams.name, key: teams.key, archivedAt: teams.archivedAt })
         .from(teams)
         .innerJoin(teamMembers, eq(teamMembers.teamId, teams.id))
         .where(and(eq(teams.workspaceId, workspaceId), eq(teamMembers.userId, userId)))
@@ -71,8 +71,9 @@ export function createWorkspaceRepository(db: Db): WorkspaceRepository {
         db.select().from(teamMembers).where(inArray(teamMembers.teamId, teamIds))
       ])
 
-      return teamRows.map((team): TeamWithStates => ({
+      return teamRows.map(({ archivedAt, ...team }): TeamWithStates => ({
         ...team,
+        archived: archivedAt !== null,
         states: stateRows
           .filter(s => s.teamId === team.id)
           .map(({ id, name, type, color, position }) => ({ id, name, type, color, position })),

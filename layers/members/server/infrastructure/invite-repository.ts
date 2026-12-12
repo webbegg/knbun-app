@@ -86,6 +86,7 @@ export function createInviteRepository(db: Db): InviteRepository {
         db.run(sql`INSERT INTO team_members (team_id, user_id)
           SELECT teams.id, ${userId} FROM teams
           WHERE teams.workspace_id = (SELECT workspace_id FROM workspace_invites WHERE ${claimedBy})
+            AND teams.archived_at IS NULL
           ON CONFLICT DO NOTHING`)
       ])
       return claim.rowsAffected > 0

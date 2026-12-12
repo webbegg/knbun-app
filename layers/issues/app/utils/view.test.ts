@@ -18,6 +18,7 @@ const team: TeamWithStates = {
   id: 't',
   name: 'Eng',
   key: 'ENG',
+  archived: false,
   memberIds: ['ana', 'bob'],
   states: [
     { id: 'todo', name: 'Todo', type: 'unstarted', color: '#fff', position: 0 },

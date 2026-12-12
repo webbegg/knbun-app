@@ -2,7 +2,7 @@ import { addTeamMember } from '#layers/teams/server/usecases/teams'
 
 export default defineApiHandler(async (event) => {
   const userId = await requireUserId(event)
-  await addTeamMember(useTeamDeps(), userId, getRouterParam(event, 'slug') ?? '', getRouterParam(event, 'key') ?? '', getRouterParam(event, 'userId') ?? '')
+  await addTeamMember(useTeamDeps(event), userId, getRouterParam(event, 'slug') ?? '', getRouterParam(event, 'key') ?? '', getRouterParam(event, 'userId') ?? '')
   setResponseStatus(event, 204)
   return null
 })

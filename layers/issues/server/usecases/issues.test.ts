@@ -61,6 +61,29 @@ describe('issue use-cases', () => {
     expect(first).toMatchObject({ stateId: stateId('Backlog'), priority: 0, assigneeId: null, creatorId: ana })
   })
 
+  it('keeps an archived team\'s issues readable but refuses every change to them', async () => {
+    await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Kept' })
+    await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'Trashed' })
+    await deleteIssue(deps, ana, 'acme-rocket', 'AR-2')
+    const comment = await addComment(deps, ana, 'acme-rocket', 'AR-1', { body: 'Hi' })
+    await db.update(teams).set({ archivedAt: new Date() }).where(eq(teams.key, 'AR'))
+    published = []
+    const frozen = { code: 'conflict', message: 'AR is archived. Unarchive it first.' }
+
+    expect((await listTeamIssues(deps, ana, 'acme-rocket', 'AR')).map(i => i.title)).toEqual(['Kept'])
+    expect((await getIssue(deps, ana, 'acme-rocket', 'AR-1')).title).toBe('Kept')
+    await expect(getIssueTimeline(deps, ana, 'acme-rocket', 'AR-1')).resolves.toBeDefined()
+    await expect(createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'New' })).rejects.toMatchObject(frozen)
+    await expect(updateIssue(deps, ana, 'acme-rocket', 'AR-1', { priority: 1 })).rejects.toMatchObject(frozen)
+    await expect(deleteIssue(deps, ana, 'acme-rocket', 'AR-1')).rejects.toMatchObject(frozen)
+    await expect(restoreIssue(deps, ana, 'acme-rocket', 'AR-2')).rejects.toMatchObject(frozen)
+    await expect(addComment(deps, ana, 'acme-rocket', 'AR-1', { body: 'More' })).rejects.toMatchObject(frozen)
+    await expect(updateComment(deps, ana, 'acme-rocket', 'AR-1', comment.id, { body: 'Edit' })).rejects.toMatchObject(frozen)
+    await expect(deleteComment(deps, ana, 'acme-rocket', 'AR-1', comment.id)).rejects.toMatchObject(frozen)
+    expect(published).toEqual([])
+    expect((await getIssue(deps, ana, 'acme-rocket', 'AR-1')).priority).toBe(0)
+  })
+
   it('lists a team’s issues', async () => {
     await createIssue(deps, ana, 'acme-rocket', 'AR', { title: 'One' })
 

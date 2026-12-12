@@ -91,6 +91,15 @@ describe('invites', () => {
       expect(await listInvites(deps, 'ana', 'acme')).toEqual([])
     })
 
+    it('skips archived teams', async () => {
+      await db.update(teams).set({ archivedAt: new Date(clock) }).where(eq(teams.id, 'ops'))
+      const { token } = await createInvite(deps, 'ana', 'acme', { email: 'bob@example.com' })
+
+      await acceptInvite(deps, 'bob', token)
+
+      expect((await workspaces().listTeamsWithStates(workspaceId, 'bob')).map(t => t.key)).toEqual(['ACM'])
+    })
+
     it('works only once', async () => {
       const { token } = await createInvite(deps, 'ana', 'acme', { email: 'bob@example.com' })
       await acceptInvite(deps, 'bob', token)
