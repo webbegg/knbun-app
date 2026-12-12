@@ -16,5 +16,7 @@ export default defineNitroPlugin((nitro) => {
     session
   })
   setEffectApp(app)
+  // The trash purge runs now (at boot, not on the first request), then hourly.
+  app.startJobs()
   nitro.hooks.hook('close', () => app.dispose())
 })

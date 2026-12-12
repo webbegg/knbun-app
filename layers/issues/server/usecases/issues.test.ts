@@ -10,9 +10,9 @@ import { createCommentRepository } from '../infrastructure/comment-repository'
 import { issueActivity, issueComments, issues } from '../db/schema'
 import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/facades'
 import { createIssueRepository } from '../infrastructure/issue-repository'
-import { addComment, createIssue, deleteComment, deleteIssue, getIssue, getIssueTimeline, listDeletedIssues, listEventTopics, listTeamIssues, purgeDeletedIssues, restoreIssue, TRASH_DAYS, updateComment, updateIssue } from './issues'
+import { addComment, createIssue, deleteComment, deleteIssue, getIssue, getIssueTimeline, listDeletedIssues, listEventTopics, listTeamIssues, purgeDeletedIssues, restoreIssue, TRASH_DAYS, updateComment, updateIssue } from './facades'
 import type { IssueChange } from '../../shared/events'
-import type { IssueDeps } from './issues'
+import type { IssueDeps } from './facades'
 
 async function seedUser(db: Db, email: string) {
   const user = await createUserRepository(db).create({ id: crypto.randomUUID(), email, name: email, passwordHash: 'x' })

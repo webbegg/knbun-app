@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { Option, Schema } from 'effect'
 import type { WorkspaceChange } from '#layers/core/shared/realtime'
 
 /**
@@ -26,21 +26,17 @@ export function eventForClient({ origin, ...change }: LiveEvent, clientId: strin
   return origin !== null && origin === clientId ? null : change as LiveChange
 }
 
-const liveChangeSchema = z.discriminatedUnion('scope', [
-  z.object({
-    scope: z.enum(['issue', 'timeline']),
-    teamKey: z.string().min(1).max(10),
-    identifier: z.string().min(3).max(24)
+const LiveChangeMessage = Schema.fromJsonString(Schema.Union([
+  Schema.Struct({
+    scope: Schema.Literals(['issue', 'timeline']),
+    teamKey: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(10)),
+    identifier: Schema.String.check(Schema.isMinLength(3), Schema.isMaxLength(24))
   }),
-  z.object({ scope: z.literal('workspace'), issues: z.boolean() })
-])
+  Schema.Struct({ scope: Schema.Literal('workspace'), issues: Schema.Boolean })
+]))
+const decodeLiveChange = Schema.decodeUnknownOption(LiveChangeMessage)
 
 /** Parses one server-sent message; anything malformed is null. */
 export function parseLiveChange(raw: string): LiveChange | null {
-  try {
-    const parsed = liveChangeSchema.safeParse(JSON.parse(raw))
-    return parsed.success ? parsed.data : null
-  } catch {
-    return null
-  }
+  return Option.getOrNull(decodeLiveChange(raw)) as LiveChange | null
 }

@@ -11,7 +11,7 @@ import { createWorkspaceRepository } from '#layers/workspace/server/infrastructu
 import { createWorkspace } from '#layers/workspace/server/usecases/facades'
 import { createCommentRepository } from '#layers/issues/server/infrastructure/comment-repository'
 import { createIssueRepository } from '#layers/issues/server/infrastructure/issue-repository'
-import type { IssueDeps } from '#layers/issues/server/usecases/issues'
+import type { IssueDeps } from '#layers/issues/server/usecases/facades'
 import { createProjectRepository } from '#layers/projects/server/infrastructure/project-repository'
 import { createProjectUpdateRepository } from '#layers/projects/server/infrastructure/project-update-repository'
 import { createProjectMilestoneRepository } from '#layers/projects/server/infrastructure/project-milestone-repository'

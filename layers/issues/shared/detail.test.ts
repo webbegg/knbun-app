@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildTimeline, commentInputSchema, createsParentCycle, issueChanges } from './detail'
+import { Exit, Schema } from 'effect'
+import { buildTimeline, CommentPayload, createsParentCycle, issueChanges } from './detail'
 
 const before = { title: 'Old', description: 'd', stateId: 's1', priority: 0, assigneeId: null, parentId: null, projectId: null, milestoneId: null, labelIds: ['bug'] }
 
@@ -59,13 +60,13 @@ describe('createsParentCycle', () => {
   })
 })
 
-describe('commentInputSchema', () => {
+describe('CommentPayload', () => {
   it('trims the body', () => {
-    expect(commentInputSchema.parse({ body: '  hi  ' })).toEqual({ body: 'hi' })
+    expect(Schema.decodeUnknownSync(CommentPayload)({ body: '  hi  ' })).toEqual({ body: 'hi' })
   })
 
   it.each([{ body: '   ' }, { body: 'x'.repeat(10_001) }, {}])('rejects %j', (input) => {
-    expect(commentInputSchema.safeParse(input).success).toBe(false)
+    expect(Exit.isSuccess(Schema.decodeUnknownExit(CommentPayload)(input))).toBe(false)
   })
 })
 

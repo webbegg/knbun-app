@@ -1,4 +1,4 @@
-import { listProjectIssues } from '#layers/issues/server/usecases/issues'
+import { listProjectIssues } from '#layers/issues/server/usecases/facades'
 
 /** The project's issues from the caller's teams. */
 export default defineApiHandler(async (event) => {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { compareIssues, createIssueSchema, groupIssuesByState, issueIdentifier, parseIssueIdentifier, updateIssueSchema } from './domain'
+import { Exit, Schema } from 'effect'
+import { compareIssues, CreateIssuePayload, groupIssuesByState, issueIdentifier, parseIssueIdentifier, UpdateIssuePayload } from './domain'
+
+const parse = <S extends Schema.Decoder<unknown>>(schema: S) => Schema.decodeUnknownSync(schema)
+const decodes = (schema: Schema.Decoder<unknown>, input: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(schema)(input))
+const createIssueSchema = { parse: parse(CreateIssuePayload) }
+const updateIssueSchema = { parse: parse(UpdateIssuePayload) }
 
 const issue = (id: string, priority: number, createdAt: number, stateId = 's1') => ({ id, priority, createdAt, stateId })
 
@@ -57,7 +63,18 @@ describe('createIssueSchema', () => {
     { title: 'ok', priority: 1.5 },
     { title: 'ok', description: 'x'.repeat(10_001) }
   ])('rejects %j', (input) => {
-    expect(createIssueSchema.safeParse(input).success).toBe(false)
+    expect(decodes(CreateIssuePayload, input)).toBe(false)
+  })
+
+  it('drops repeated labels before counting them', () => {
+    expect(createIssueSchema.parse({ title: 'x', labelIds: ['a', 'a', 'b'] }).labelIds).toEqual(['a', 'b'])
+    expect(decodes(CreateIssuePayload, { title: 'x', labelIds: Array.from({ length: 21 }, (_, i) => `l${i}`) })).toBe(false)
+    expect(decodes(CreateIssuePayload, { title: 'x', labelIds: Array.from({ length: 40 }, () => 'same') })).toBe(true)
+  })
+
+  // MCP tools pass objects whose unset fields are undefined, as zod's .optional() allowed.
+  it('accepts undefined for an optional field', () => {
+    expect(createIssueSchema.parse({ title: 'x', description: undefined, priority: undefined })).toMatchObject({ title: 'x', priority: 0 })
   })
 })
 
@@ -73,7 +90,8 @@ describe('updateIssueSchema', () => {
   })
 
   it('rejects an empty patch and unknown keys only', () => {
-    expect(updateIssueSchema.safeParse({}).success).toBe(false)
+    expect(decodes(UpdateIssuePayload, {})).toBe(false)
+    expect(decodes(UpdateIssuePayload, { title: undefined })).toBe(false)
     expect(updateIssueSchema.parse({ priority: 2, teamId: 'x' })).toEqual({ priority: 2 })
   })
 })

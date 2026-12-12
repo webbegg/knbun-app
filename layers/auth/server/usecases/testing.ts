@@ -1,5 +1,6 @@
 import { Clock, Effect, Layer } from 'effect'
 import { runFacade } from '#layers/core/server/facade'
+import { clockAt } from '#layers/core/server/clock'
 import type { Mailer } from '#layers/core/server/mail/mailer'
 import { Mail } from '#layers/core/server/mail/service'
 import type { EmailVerificationRepository, UserRepository } from '../domain/ports'
@@ -16,19 +17,7 @@ export interface AuthTestDeps {
   now?: () => number
 }
 
-/** A clock reading `now()` each time, so a test can move time between calls. */
-export function clockAt(now: () => number): Clock.Clock {
-  const nanos = () => BigInt(now()) * 1_000_000n
-  return {
-    currentTimeMillisUnsafe: now,
-    currentTimeMillis: Effect.sync(now),
-    currentTimeNanosUnsafe: nanos,
-    currentTimeNanos: Effect.sync(nanos),
-    monotonicTimeNanosUnsafe: nanos,
-    monotonicTimeNanos: Effect.sync(nanos),
-    sleep: () => Effect.void
-  }
-}
+export { clockAt }
 
 const unused = () => Promise.reject(new Error('not provided by this test'))
 
