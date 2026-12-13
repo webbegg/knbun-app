@@ -14,10 +14,7 @@ const changedTo = ref('')
 
 onMounted(async () => {
   try {
-    const { signedIn, email } = await $fetch<{ signedIn: boolean, email?: string }>('/api/auth/verify-email', {
-      method: 'POST',
-      body: { token: String(route.params.token ?? '') }
-    })
+    const { signedIn, email } = await useApiClient().auth.verifyEmail({ payload: { token: String(route.params.token ?? '') } })
     if (signedIn) {
       await refreshSession()
     }

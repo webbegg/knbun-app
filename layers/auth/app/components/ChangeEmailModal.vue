@@ -24,7 +24,7 @@ async function submit() {
   }
   sending.value = true
   try {
-    await $fetch('/api/auth/email-change', { method: 'POST', body: { ...form } })
+    await useApiClient().auth.changeEmail({ payload: { ...form } })
     sentTo.value = form.email.trim().toLowerCase()
     form.password = ''
   } catch (cause) {

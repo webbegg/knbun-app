@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDb } from '#layers/core/server/db/testing'
+import type { Db as Database } from '#layers/core/server/db/client'
+import { createEventBus } from '#layers/core/server/realtime/bus'
+import { handleForTest } from '#layers/core/server/http/testing'
+import { makeTestApp, sessionCookie } from '#layers/core/server/testing'
+import type { App } from '#layers/core/server/app'
+import { CLIENT_ID_HEADER, workspaceTopic } from '#layers/core/shared/realtime'
+import type { User } from '#layers/auth/shared/session'
+import { users } from '#layers/auth/server/db/schema'
+import { workspaceMembers } from '#layers/workspace/server/db/schema'
+import { ApiError, makeApiClient } from './api-client'
+
+const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
+const mia: User = { id: 'mia', email: 'mia@example.com', name: 'Mia' }
+
+let app: App
+let db: Database
+let workspaceId: string
+/** Every request the client sent, as the server received it. */
+let sent: Request[]
+/** What reached the workspace topic. */
+let announced: { origin?: string | null }[]
+
+/** The SPA's client, signed in as `user`, talking to the real API handler. */
+async function clientFor(user: User, clientId = 'tab-1') {
+  const cookie = await sessionCookie(user)
+  return makeApiClient({
+    clientId,
+    baseUrl: 'http://localhost',
+    fetch: async (input, init) => {
+      const request = new Request(input, init)
+      request.headers.set('cookie', cookie)
+      sent.push(request.clone())
+      return handleForTest(app.handle, request)
+    }
+  })
+}
+
+/** Runs `call` and returns what it rejected with. */
+async function rejection(call: Promise<unknown>): Promise<ApiError> {
+  try {
+    await call
+  } catch (error) {
+    return error as ApiError
+  }
+  throw new Error('expected the call to fail')
+}
+
+beforeEach(async () => {
+  db = await createTestDb()
+  await db.insert(users).values([ana, mia].map(user => ({ ...user, passwordHash: 'x', emailVerifiedAt: new Date() })))
+  const bus = createEventBus<Record<string, unknown>>()
+  app = makeTestApp(db, { bus })
+  sent = []
+  const created = await (await clientFor(ana)).workspaces.create({ payload: { name: 'Acme' } })
+  workspaceId = created.workspace.id
+  await db.insert(workspaceMembers).values({ workspaceId, userId: mia.id, role: 'member' })
+  announced = []
+  sent = []
+  bus.subscribe([workspaceTopic(workspaceId)], message => announced.push(message as { origin?: string | null }))
+})
+afterEach(() => app.dispose())
+
+describe('makeApiClient', () => {
+  it('sends this tab\'s client id on every request, so live updates skip the tab that wrote', async () => {
+    const api = await clientFor(ana, 'tab-1234abcd')
+    await api.labels.create({ params: { slug: 'acme' }, payload: { name: 'Bug', color: '#eb5757' } })
+    await api.labels.list({ params: { slug: 'acme' } })
+    expect(sent.length).toBeGreaterThan(0)
+    expect(sent.every(request => request.headers.get(CLIENT_ID_HEADER) === 'tab-1234abcd')).toBe(true)
+    expect(announced.at(-1)?.origin).toBe('tab-1234abcd')
+  })
+
+  it('returns the decoded body, and nothing for a 204', async () => {
+    const api = await clientFor(ana)
+    const label = await api.labels.create({ params: { slug: 'acme' }, payload: { name: 'Bug', color: '#eb5757' } })
+    expect(label).toMatchObject({ name: 'Bug', color: '#eb5757' })
+    expect(await api.labels.list({ params: { slug: 'acme' } })).toEqual([label])
+    expect(await api.labels.delete({ params: { slug: 'acme', labelId: label.id } })).toBeUndefined()
+  })
+
+  it('rejects a 404 in $fetch\'s shape', async () => {
+    const api = await clientFor(ana)
+    const error = await rejection(api.labels.list({ params: { slug: 'nowhere' } }))
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.statusCode).toBe(404)
+    expect(error.data).toMatchObject({ statusCode: 404, statusMessage: expect.any(String), data: { code: 'not_found' } })
+    expect(error.statusMessage).toBe(error.data?.statusMessage)
+  })
+
+  it('rejects a 403 in $fetch\'s shape', async () => {
+    const api = await clientFor(mia)
+    const error = await rejection(api.agents.list({ params: { slug: 'acme' } }))
+    expect(error.statusCode).toBe(403)
+    expect(error.data).toMatchObject({ statusMessage: 'Only workspace owners and admins can manage agents', data: { code: 'forbidden' } })
+  })
+
+  it('sends what the user typed and lets the server decode it (a lowercase team key)', async () => {
+    const api = await clientFor(ana)
+    const team = await api.teams.create({ params: { slug: 'acme' }, payload: { name: ' Design ', key: 'dsn' } })
+    expect(team).toMatchObject({ name: 'Design', key: 'DSN' })
+  })
+
+  it('rejects what the server refuses with its 400 and issues', async () => {
+    const api = await clientFor(ana)
+    const error = await rejection(api.labels.create({ params: { slug: 'acme' }, payload: { name: 'Bug', color: 'red' } }))
+    expect(error.statusCode).toBe(400)
+    expect(error.data).toMatchObject({ statusMessage: 'Invalid request', data: { code: 'invalid', issues: [{ path: ['color'], message: 'Use a color like #eb5757' }] } })
+  })
+
+  it('is typed by the API definition (checked by typecheck, never run)', () => {
+    const typed = async (api: Awaited<ReturnType<typeof clientFor>>) => {
+      // @ts-expect-error a label needs a name
+      await api.labels.create({ params: { slug: 'acme' }, payload: { color: '#eb5757' } })
+      // @ts-expect-error and its workspace
+      await api.labels.create({ payload: { name: 'Bug' } })
+      // @ts-expect-error the list is labels, not a number
+      const count: number = await api.labels.list({ params: { slug: 'acme' } })
+      // Payloads are what the user typed: priority may be left out (the server defaults it).
+      await api.issues.create({ params: { slug: 'acme', key: 'ENG' }, payload: { title: 'Hello' } })
+      // @ts-expect-error unknown endpoint
+      await api.labels.rename()
+      return count
+    }
+    expect(typed).toBeTypeOf('function')
+  })
+
+  it('leaves undefined fields out of the body, as JSON does', async () => {
+    const api = await clientFor(ana)
+    const team = await api.teams.create({ params: { slug: 'acme' }, payload: { name: 'Ops', key: 'OPS' } })
+    const issue = await api.issues.create({ params: { slug: 'acme', key: team.key }, payload: { title: 'Hello', description: undefined as unknown as string } })
+    expect(issue).toMatchObject({ title: 'Hello' })
+    expect(await sent.at(-1)!.json()).toEqual({ title: 'Hello' })
+  })
+})

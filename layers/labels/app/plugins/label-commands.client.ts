@@ -1,6 +1,5 @@
 import { labelKeys } from '#layers/labels/app/composables/useLabels'
 import { defaultLabelColor } from '#layers/labels/shared/labels'
-import type { LabelSummary } from '#layers/labels/shared/labels'
 import { registerLabelCreator } from '#layers/issues/app/utils/label-creator'
 import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
 
@@ -16,10 +15,7 @@ export default defineNuxtPlugin({
     registerWorkspaceData('labels', labelKeys.list)
     const queryCache = useQueryCache()
     registerLabelCreator(async (slug, name) => {
-      const { id, color } = await $fetch<LabelSummary>(`/api/workspaces/${encodeURIComponent(slug)}/labels`, {
-        method: 'POST',
-        body: { name, color: defaultLabelColor(name) }
-      })
+      const { id, color } = await useApiClient().labels.create({ params: { slug }, payload: { name, color: defaultLabelColor(name) } })
       // Issue views read labels from the shell: wait for it, so the new label shows at once.
       await Promise.all([
         queryCache.invalidateQueries({ key: workspaceKeys.shell(slug) }),
