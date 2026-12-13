@@ -26,8 +26,14 @@ export class Db extends Context.Service<Db, {
    * first (libsql does not). On shutdown, a migration in flight may finish (up to
    * `shutdownWaitMs`) before the client is closed, and nothing opens a client after.
    */
-  static layer(config: DbConfig, options: { migrate?: (database: Database, folder: string) => Promise<void>, shutdownWaitMs?: number } = {}) {
+  static layer(config: DbConfig, options: {
+    /** Test seams: how migrations run and how the folder of a `file:` database is made. */
+    migrate?: (database: Database, folder: string) => Promise<void>
+    makeFolder?: (path: string) => Promise<unknown>
+    shutdownWaitMs?: number
+  } = {}) {
     const migrate = options.migrate ?? migrateDb
+    const makeFolder = options.makeFolder ?? ((path: string) => mkdir(path, { recursive: true }))
     return Layer.effect(Db, Effect.gen(function* () {
       let database: ReturnType<typeof createDb> | undefined
       let ready: Promise<Database> | undefined
@@ -44,11 +50,15 @@ export class Db extends Context.Service<Db, {
           ])
           clearTimeout(timer)
         }
-        database?.$client.close()
+        try {
+          database?.$client.close()
+        } catch (error) {
+          console.error('[knbun] closing the database failed', error)
+        }
       }))
       const open = () => ready ??= (async () => {
         if (config.url.startsWith('file:')) {
-          await mkdir(dirname(config.url.slice('file:'.length)), { recursive: true })
+          await makeFolder(dirname(config.url.slice('file:'.length)))
         }
         if (closed) {
           throw new Error('[knbun] the database is closed: the server is shutting down')

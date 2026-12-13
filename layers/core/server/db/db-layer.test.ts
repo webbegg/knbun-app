@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +16,24 @@ const openClient = Effect.gen(function* () {
   const db = yield* Db
   return yield* db.client
 })
+
+/** A promise to open from outside, and one that says when code reached it. */
+function gate() {
+  let open = () => {}
+  let reached = () => {}
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const entered = new Promise<void>((resolve) => {
+    reached = resolve
+  })
+  return { open, entered, wait: () => (reached(), opened) }
+}
+
+/** Lets every fiber that is ready run (they are scheduled on later ticks). */
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+const closedClient = (database: Database | undefined) => (database as unknown as { $client: { closed: boolean } } | undefined)?.$client.closed
 
 const tables = (database: Database) =>
   database.all<{ name: string }>(sql`select name from sqlite_master where type = 'table' and name = 'issues'`)
@@ -72,21 +90,21 @@ describe('Db.layer', () => {
 
   it('fails every request that waited on a failed migration as a defect, then retries once', async () => {
     let attempts = 0
-    let fail = () => {}
+    const first = gate()
     const migrate = async (database: Database, folder: string) => {
       attempts++
       if (attempts === 1) {
-        await new Promise<void>((_, reject) => {
-          fail = () => reject(new Error('database is locked'))
-        })
+        await first.wait()
+        throw new Error('database is locked')
       }
       await migrateDb(database, folder)
     }
     const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate }))
     try {
       const waiting = [runtime.runPromiseExit(openClient), runtime.runPromiseExit(openClient), runtime.runPromiseExit(openClient)]
-      await new Promise(resolve => setTimeout(resolve, 20))
-      fail()
+      await first.entered
+      await settle()
+      first.open()
       const exits = await Promise.all(waiting)
       expect(exits.every(exit => Exit.isFailure(exit) && Cause.hasDies(exit.cause))).toBe(true)
       expect(attempts).toBe(1)
@@ -113,14 +131,12 @@ describe('Db.layer', () => {
   })
 
   it('lets a migration in flight finish before it closes the client on shutdown', async () => {
-    let release = () => {}
+    const running = gate()
     const opened: Database[] = []
     let migration: 'running' | 'done' | 'failed' = 'running'
     const migrate = async (database: Database, folder: string) => {
       opened.push(database)
-      await new Promise<void>((resolve) => {
-        release = resolve
-      })
+      await running.wait()
       await migrateDb(database, folder).then(() => {
         migration = 'done'
       }, (error: unknown) => {
@@ -130,15 +146,58 @@ describe('Db.layer', () => {
     }
     const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate }))
     const first = runtime.runPromiseExit(openClient)
-    await new Promise(resolve => setTimeout(resolve, 20))
-    const disposed = runtime.dispose()
-    release()
-    await disposed
+    await running.entered
+    let disposed = false
+    const disposing = runtime.dispose().then(() => {
+      disposed = true
+    })
+    await settle()
+    // Still waiting for the migration.
+    expect(disposed).toBe(false)
+    running.open()
+    await disposing
     await first
     // Not closed under the running migration (that read as "migration failed").
     expect(migration).toBe('done')
     expect(opened).toHaveLength(1)
-    expect((opened[0] as unknown as { $client: { closed: boolean } }).$client.closed).toBe(true)
+    expect(closedClient(opened[0])).toBe(true)
+  })
+
+  it('closes the client anyway once a hung migration outlasts the shutdown wait', async () => {
+    const opened: Database[] = []
+    const migrate = async (database: Database) => {
+      opened.push(database)
+      await new Promise(() => {})
+    }
+    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate, shutdownWaitMs: 10 }))
+    void runtime.runPromiseExit(openClient)
+    await settle()
+    await runtime.dispose()
+    expect(closedClient(opened[0])).toBe(true)
+  })
+
+  it('opens no client for a request still making the folder when it shuts down', async () => {
+    const folder = gate()
+    let migrated = 0
+    const root = await mkdtemp(join(tmpdir(), 'knbun-db-'))
+    const runtime = ManagedRuntime.make(Db.layer({ url: `file:${join(root, 'later', 'knbun.db')}`, migrationsDir }, {
+      makeFolder: async (path) => {
+        await folder.wait()
+        await mkdir(path, { recursive: true })
+      },
+      migrate: async () => {
+        migrated++
+      }
+    }))
+    const request = runtime.runPromiseExit(openClient)
+    await folder.entered
+    const disposing = runtime.dispose()
+    await settle()
+    folder.open()
+    await disposing
+    const exit = await request
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(migrated).toBe(0)
   })
 
   it('creates the folder of a file: database that does not exist yet', async () => {
