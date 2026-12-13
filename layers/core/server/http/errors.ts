@@ -3,6 +3,7 @@ import { HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/h
 import { HttpApiError } from 'effect/http-api'
 import { isDomainFailure } from '#layers/core/shared/errors'
 import type { DomainFailure } from '#layers/core/shared/errors'
+import { DatabaseUnavailable } from '../db/service'
 
 /**
  * Error responses keep the body Nitro's error handler writes for a thrown `createError`,
@@ -77,7 +78,8 @@ const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 
 /**
  * Answers what the handlers did not: domain failures their own response, decode failures 400 `invalid` with
- * `data.issues` (`{ path, message }`), unknown paths 404, and anything else a 500 that
+ * `data.issues` (`{ path, message }`), an unavailable database 503 with Retry-After, unknown paths 404,
+ * and anything else a 500 that
  * exposes nothing (the cause is logged).
  */
 export const answerUnhandled = (cause: Cause.Cause<unknown>) => {
@@ -100,6 +102,12 @@ export const answerUnhandled = (cause: Cause.Cause<unknown>) => {
       statusMessage: 'Invalid request',
       data: { code: 'invalid', issues: issues.map(({ path, message }) => ({ path: (path ?? []).map(String), message })) }
     })
+  }
+  if (error instanceof DatabaseUnavailable) {
+    return Effect.flatMap(
+      Effect.sync(() => console.error('[knbun] database unavailable', error.cause ?? '(cooling down after a failure)')),
+      () => errorResponse({ statusCode: 503, statusMessage: 'Service Unavailable', headers: { 'retry-after': String(Math.max(1, Math.ceil(error.retryAfterSeconds))) } })
+    )
   }
   if (HttpServerError.isHttpServerError(error) && error.reason._tag === 'RouteNotFound') {
     return errorResponse({ statusCode: 404, statusMessage: `Cannot find any path matching ${error.reason.request.url.split('?')[0]}.` })

@@ -1,6 +1,6 @@
 import { Effect } from 'effect'
 import { makeApp } from '#layers/core/server/app'
-import { Db } from '#layers/core/server/db/service'
+import { DatabaseUnavailable, Db } from '#layers/core/server/db/service'
 
 // Builds the Effect app from the live Nitro values: the database and its migrations, the
 // event bus, the rate limiters and the session cookie all live in it.
@@ -17,12 +17,13 @@ export default defineNitroPlugin((nitro) => {
     session
   })
   setEffectApp(app)
-  // Migrate at boot, not on the first request. A failure is logged; the next use retries.
+  // Migrate at boot, not on the first request, waiting however long it takes. A failure is
+  // logged; requests get 503 during the cool-down, then the next one retries.
   app.runtime.runPromise(Effect.gen(function* () {
     const db = yield* Db
-    yield* db.client
+    yield* db.ready
   })).catch((error: unknown) => {
-    console.error('[knbun] database migration failed', error)
+    console.error('[knbun] database migration failed', error instanceof DatabaseUnavailable ? error.cause : error)
   })
   // The trash purge runs now (at boot, not on the first request), then hourly.
   app.startJobs()

@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm'
 import { Cause, Effect, Exit, ManagedRuntime } from 'effect'
 import { migrateDb } from './client'
 import type { Db as Database } from './client'
-import { Db } from './service'
+import { DatabaseUnavailable, Db } from './service'
 
 const migrationsDir = fileURLToPath(new URL('./migrations', import.meta.url))
 
@@ -35,6 +35,9 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
 
 const closedClient = (database: Database | undefined) => (database as unknown as { $client: { closed: boolean } } | undefined)?.$client.closed
 
+/** The defect a failed exit died with. */
+const died = (exit: Exit.Exit<unknown>) => Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+
 const tables = (database: Database) =>
   database.all<{ name: string }>(sql`select name from sqlite_master where type = 'table' and name = 'issues'`)
 
@@ -58,7 +61,7 @@ describe('Db.layer', () => {
       }
       await migrateDb(database, folder)
     }
-    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate }))
+    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate, retryAfterMs: 0 }))
     try {
       const client = openClient
       expect((await runtime.runPromiseExit(client))._tag).toBe('Failure')
@@ -99,7 +102,7 @@ describe('Db.layer', () => {
       }
       await migrateDb(database, folder)
     }
-    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate }))
+    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate, retryAfterMs: 0 }))
     try {
       const waiting = [runtime.runPromiseExit(openClient), runtime.runPromiseExit(openClient), runtime.runPromiseExit(openClient)]
       await first.entered
@@ -119,7 +122,7 @@ describe('Db.layer', () => {
     const root = await mkdtemp(join(tmpdir(), 'knbun-db-'))
     // A file where the folder should be: making it fails until the file is gone.
     await writeFile(join(root, 'data'), 'not a folder')
-    const runtime = ManagedRuntime.make(Db.layer({ url: `file:${join(root, 'data', 'knbun.db')}`, migrationsDir }))
+    const runtime = ManagedRuntime.make(Db.layer({ url: `file:${join(root, 'data', 'knbun.db')}`, migrationsDir }, { retryAfterMs: 0 }))
     try {
       const failed = await runtime.runPromiseExit(openClient)
       expect(Exit.isFailure(failed) && Cause.hasDies(failed.cause)).toBe(true)
@@ -198,6 +201,81 @@ describe('Db.layer', () => {
     const exit = await request
     expect(Exit.isFailure(exit)).toBe(true)
     expect(migrated).toBe(0)
+  })
+
+  it('answers unavailable without a new attempt while cooling down, doubling the wait after each failure', async () => {
+    let now = 0
+    let attempts = 0
+    const migrate = async (database: Database, folder: string) => {
+      attempts++
+      if (attempts <= 2) {
+        throw new Error('database is locked')
+      }
+      await migrateDb(database, folder)
+    }
+    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate, retryAfterMs: 1000, now: () => now }))
+    try {
+      expect(died(await runtime.runPromiseExit(openClient))).toBeInstanceOf(DatabaseUnavailable)
+      now = 400
+      expect(died(await runtime.runPromiseExit(openClient))).toMatchObject({ retryAfterSeconds: 0.6 })
+      expect(attempts).toBe(1)
+      now = 1000
+      await runtime.runPromiseExit(openClient)
+      expect(attempts).toBe(2)
+      now = 2900
+      expect(died(await runtime.runPromiseExit(openClient))).toMatchObject({ retryAfterSeconds: 0.1 })
+      expect(attempts).toBe(2)
+      now = 3000
+      expect(await tables(await runtime.runPromise(openClient))).toEqual([{ name: 'issues' }])
+      expect(attempts).toBe(3)
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('caps the cool-down at 30 seconds', async () => {
+    let now = 0
+    const migrate = async () => {
+      throw new Error('database is locked')
+    }
+    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate, retryAfterMs: 1000, now: () => now }))
+    try {
+      let last: unknown
+      for (let failure = 0; failure < 8; failure++) {
+        last = died(await runtime.runPromiseExit(openClient))
+        now += 60_000
+      }
+      expect(last).toMatchObject({ retryAfterSeconds: 30 })
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('stops a request waiting on a slow migration, without starting another', async () => {
+    let attempts = 0
+    const slow = gate()
+    const migrate = async (database: Database, folder: string) => {
+      attempts++
+      await slow.wait()
+      await migrateDb(database, folder)
+    }
+    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate, waitMs: 10 }))
+    try {
+      expect(died(await runtime.runPromiseExit(openClient))).toBeInstanceOf(DatabaseUnavailable)
+      expect(died(await runtime.runPromiseExit(openClient))).toBeInstanceOf(DatabaseUnavailable)
+      expect(attempts).toBe(1)
+      // Boot waits past waitMs on the same run.
+      const booted = runtime.runPromise(Effect.gen(function* () {
+        const db = yield* Db
+        return yield* db.ready
+      }))
+      slow.open()
+      expect(await tables(await booted)).toEqual([{ name: 'issues' }])
+      expect(await tables(await runtime.runPromise(openClient))).toEqual([{ name: 'issues' }])
+      expect(attempts).toBe(1)
+    } finally {
+      await runtime.dispose()
+    }
   })
 
   it('creates the folder of a file: database that does not exist yet', async () => {
