@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { TRASH_DAYS } from '#layers/issues/shared/domain'
+import { issueTrail } from '#layers/issues/app/utils/issue-trail'
 import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 
@@ -9,7 +10,7 @@ const props = defineProps<{
 }>()
 
 const context = provideIssueContext(computed(() => props.team))
-const { slug, update, memberById, readOnly } = context
+const { slug, update, memberById, readOnly, projectById } = context
 // A deleted issue is read-only: no command acts on it until it's restored.
 const deleted = computed(() => props.issue.deletedAt !== null)
 // So is every issue of an archived team.
@@ -37,6 +38,14 @@ registerCommands('issues:trash', () => ({
 const { data: teamIssues } = useTeamIssuesQuery(slug, () => props.team.key)
 const children = computed(() => (teamIssues.value ?? []).filter(i => i.parentId === props.issue.id))
 const parent = computed(() => props.issue.parentId ? teamIssues.value?.find(i => i.id === props.issue.parentId) : undefined)
+// Team, project and every parent, so the breadcrumb traces where it sits.
+const trail = computed(() => issueTrail({
+  slug: slug.value,
+  team: props.team,
+  project: props.issue.projectId ? projectById.value.get(props.issue.projectId) : undefined,
+  teamIssues: teamIssues.value,
+  issue: props.issue
+}))
 
 useHead({ title: () => `${props.issue.identifier} ${props.issue.title}` })
 
@@ -65,17 +74,7 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
     <template #header>
       <UDashboardNavbar>
         <template #title>
-          <NuxtLink
-            :to="teamIssuesPath"
-            class="text-muted hover:text-highlighted"
-          >
-            {{ team.name }}
-          </NuxtLink>
-          <UIcon
-            name="i-lucide-chevron-right"
-            class="size-3 text-dimmed"
-          />
-          <span class="text-highlighted">{{ issue.identifier }}</span>
+          <AppBreadcrumb :items="trail" />
         </template>
       </UDashboardNavbar>
     </template>

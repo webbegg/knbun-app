@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Exit, Schema } from 'effect'
-import { buildTimeline, CommentPayload, createsParentCycle, issueChanges } from './detail'
+import { ancestorsOfIssue, buildTimeline, CommentPayload, createsParentCycle, issueChanges } from './detail'
 
 const before = { title: 'Old', description: 'd', stateId: 's1', priority: 0, assigneeId: null, parentId: null, projectId: null, milestoneId: null, labelIds: ['bug'] }
 
@@ -57,6 +57,36 @@ describe('createsParentCycle', () => {
   it('stops on a corrupt loop instead of spinning', () => {
     const loop = new Map<string, string | null>([['x', 'y'], ['y', 'x']])
     expect(createsParentCycle('z', 'x', loop)).toBe(true)
+  })
+})
+
+describe('ancestorsOfIssue', () => {
+  const issue = (id: string, parentId: string | null) => ({ id, parentId })
+  // a ← b ← c
+  const team = [issue('a', null), issue('b', 'a'), issue('c', 'b'), issue('d', null)]
+
+  const ids = (path: { chain: { id: string }[], cut: boolean }) => ({ chain: path.chain.map(i => i.id), cut: path.cut })
+
+  it('lists the parents from the top one down, without the issue itself', () => {
+    expect(ids(ancestorsOfIssue(team, issue('c', 'b')))).toEqual({ chain: ['a', 'b'], cut: false })
+    expect(ids(ancestorsOfIssue(team, issue('b', 'a')))).toEqual({ chain: ['a'], cut: false })
+  })
+
+  it('is empty for a top-level issue', () => {
+    expect(ids(ancestorsOfIssue(team, issue('d', null)))).toEqual({ chain: [], cut: false })
+  })
+
+  it('starts from the issue itself, so one missing from the list (deleted) still has its parents', () => {
+    expect(ids(ancestorsOfIssue(team, issue('deleted', 'b')))).toEqual({ chain: ['a', 'b'], cut: false })
+  })
+
+  it('says where the chain is cut by a parent missing from the list', () => {
+    expect(ids(ancestorsOfIssue([issue('b', 'gone'), issue('c', 'b')], issue('c', 'b')))).toEqual({ chain: ['b'], cut: true })
+    expect(ids(ancestorsOfIssue([], issue('c', 'gone')))).toEqual({ chain: [], cut: true })
+  })
+
+  it('stops on a corrupt loop instead of spinning', () => {
+    expect(ids(ancestorsOfIssue([issue('x', 'y'), issue('y', 'x')], issue('z', 'x')))).toEqual({ chain: ['y', 'x'], cut: false })
   })
 })
 
