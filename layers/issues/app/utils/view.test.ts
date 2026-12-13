@@ -221,7 +221,7 @@ describe('buildGroups', () => {
   })
 
   it('groups by project, "No project" first', () => {
-    const projects = [{ id: 'launch', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null }]
+    const projects = [{ id: 'launch', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null, repoUrl: null }]
     const inLaunch = issue({ projectId: 'launch' })
     const bare = issue()
     const groups = buildGroups([inLaunch, bare], { ...DEFAULT_VIEW, grouping: 'project' }, team, members, [], projects)

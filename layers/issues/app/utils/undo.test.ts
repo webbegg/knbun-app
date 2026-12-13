@@ -88,7 +88,7 @@ describe('describeUpdate', () => {
     expect(describeUpdate([issue(1)], { priority: 2 }, team, members)).toBe('ENG-1 priority set to High')
     expect(describeUpdate([issue(1)], { assigneeId: 'ana' }, team, members)).toBe('ENG-1 assigned to Ana')
     expect(describeUpdate([issue(1)], { assigneeId: null }, team, members)).toBe('ENG-1 unassigned')
-    const projects = [{ id: 'p1', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null }]
+    const projects = [{ id: 'p1', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null, repoUrl: null }]
     expect(describeUpdate([issue(1)], { projectId: 'p1' }, team, members, projects)).toBe('ENG-1 moved to Launch')
     expect(describeUpdate([issue(1)], { projectId: null }, team, members, projects)).toBe('ENG-1 removed from its project')
     expect(describeUpdate([issue(1), issue(2)], { projectId: null }, team, members, projects)).toBe('2 issues removed from their projects')

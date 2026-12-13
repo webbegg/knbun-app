@@ -28,7 +28,7 @@ const shell: WorkspaceShell = {
     { id: 'l-ui', name: 'UI', color: '#4ea7fc' }
   ],
   projects: [
-    { id: 'p-launch', name: 'Launch', status: 'started', leadId: 'ana', targetDate: null }
+    { id: 'p-launch', name: 'Launch', status: 'started', leadId: 'ana', targetDate: null, repoUrl: null }
   ],
   milestones: [
     { id: 'm-alpha', projectId: 'p-launch', name: 'Alpha', targetDate: null }

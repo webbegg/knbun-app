@@ -63,7 +63,9 @@ export const Project = Schema.Struct({
   /** A workspace member, or null. */
   leadId: Schema.NullOr(Schema.String),
   /** "YYYY-MM-DD", or null. */
-  targetDate: Schema.NullOr(Schema.String)
+  targetDate: Schema.NullOr(Schema.String),
+  /** The git remote of the project's code, or null. */
+  repoUrl: Schema.NullOr(Schema.String)
 })
 export type Project = typeof Project.Type
 

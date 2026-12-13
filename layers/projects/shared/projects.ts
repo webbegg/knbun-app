@@ -110,12 +110,31 @@ export const CreateProjectPayload = Schema.Struct({
 export type CreateProjectInput = typeof CreateProjectPayload.Encoded
 export type NewProjectInput = typeof CreateProjectPayload.Type
 
+export const REPO_URL_MAX = 500
+
+const HOST = '[A-Za-z0-9][A-Za-z0-9.-]*'
+const PATH = '(?!-)[\\w.-]+(?:/[\\w.-]+)*'
+/**
+ * `https://<host>/<path>`, `ssh://[git@]<host>[:port]/<path>` or `git@<host>:<path>`. No
+ * credentials, query, fragment or whitespace, and no host or path starting with `-`, so a
+ * later clone can't be turned into an option or leak a token.
+ */
+const REPO_URL = new RegExp(`^(?:https://${HOST}/${PATH}|ssh://(?:git@)?${HOST}(?::\\d{1,5})?/${PATH}|git@${HOST}:${PATH})$`)
+
+/** A git remote the project's code lives at. */
+export const RepoUrl = Schema.String.check(
+  Schema.isMaxLength(REPO_URL_MAX, { message: `Use at most ${REPO_URL_MAX} characters` }),
+  Schema.isPattern(REPO_URL, { message: 'Use a git URL like https://github.com/acme/app or git@github.com:acme/app.git' })
+)
+
 export const UpdateProjectPayload = Schema.Struct({
   name: Schema.optionalKey(ProjectName),
   description: Schema.optionalKey(Description),
   status: Schema.optionalKey(Status),
   leadId: Schema.optionalKey(Schema.NullOr(Id)),
-  targetDate: MaybeTargetDate
+  targetDate: MaybeTargetDate,
+  /** Null clears it. */
+  repoUrl: Schema.optionalKey(Schema.NullOr(RepoUrl))
 }).check(somethingToUpdate)
 export type UpdateProjectInput = typeof UpdateProjectPayload.Encoded
 export type ProjectChanges = typeof UpdateProjectPayload.Type

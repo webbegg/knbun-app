@@ -181,6 +181,10 @@ registerCommands('projects:detail', () => ({
               @update:lead-id="save({ leadId: $event })"
               @update:target-date="save({ targetDate: $event })"
             />
+            <ProjectRepoUrl
+              :repo-url="project.repoUrl"
+              @update:repo-url="save({ repoUrl: $event })"
+            />
             <ProjectMembers
               ref="membersPicker"
               :project-id="project.id"
