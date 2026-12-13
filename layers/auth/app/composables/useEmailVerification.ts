@@ -10,7 +10,7 @@ export function useEmailVerification() {
   async function resend() {
     sending.value = true
     try {
-      const { sent } = await $fetch<{ sent: boolean }>('/api/auth/verify-email/resend', { method: 'POST' })
+      const { sent } = await useApiClient().auth.resendVerification()
       if (sent) {
         toast.add({ title: `Sent a new link to ${user.value?.email}`, icon: 'i-lucide-mail' })
       } else {

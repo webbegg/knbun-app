@@ -5,7 +5,7 @@ definePageMeta({ layout: 'focus' })
 useHead({ title: 'Log in · knbun' })
 
 const state = reactive({ email: '', password: '' })
-const { submit, pending, error, keepRedirect } = useAuthForm('/api/auth/login')
+const { submit, pending, error, keepRedirect } = useAuthForm('login')
 </script>
 
 <template>

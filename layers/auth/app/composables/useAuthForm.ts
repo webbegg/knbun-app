@@ -1,17 +1,21 @@
 import { safeRedirect } from '#layers/auth/shared/redirect'
+import type { LoginInput, SignupInput } from '#layers/auth/shared/schemas'
+
+interface AuthForms { login: LoginInput, signup: SignupInput }
 
 /** Submits a login/signup form, then refreshes the session and follows ?redirect safely. */
-export function useAuthForm(endpoint: '/api/auth/login' | '/api/auth/signup') {
+export function useAuthForm<Form extends keyof AuthForms>(form: Form) {
+  const api = useApiClient()
   const route = useRoute()
   const { fetch: refreshSession } = useUserSession()
   const pending = ref(false)
   const error = ref<string>()
 
-  async function submit(body: Record<string, unknown>) {
+  async function submit(body: AuthForms[Form]) {
     pending.value = true
     error.value = undefined
     try {
-      await $fetch(endpoint, { method: 'POST', body })
+      await (form === 'login' ? api.auth.login({ payload: body as LoginInput }) : api.auth.signup({ payload: body as SignupInput }))
       await refreshSession()
       await navigateTo(safeRedirect(route.query.redirect))
     } catch (e) {

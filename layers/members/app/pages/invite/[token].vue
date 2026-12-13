@@ -11,10 +11,11 @@ const route = useRoute()
 const token = computed(() => String(route.params.token ?? ''))
 const { user, clear } = useUserSession()
 const queryCache = useQueryCache()
+const api = useApiClient()
 
 const { data: invite, error, isPending, refetch } = useQuery({
   key: () => ['invite', token.value],
-  query: () => $fetch<InvitePreview>(`/api/invites/${encodeURIComponent(token.value)}`),
+  query: () => api.members.previewInvite({ params: { token: token.value } }),
   // They may verify their email in another tab, then come back here.
   refetchOnWindowFocus: 'always'
 })
@@ -28,7 +29,7 @@ async function accept() {
   accepting.value = true
   acceptError.value = undefined
   try {
-    const { slug } = await $fetch<{ slug: string }>(`/api/invites/${encodeURIComponent(token.value)}/accept`, { method: 'POST' })
+    const { slug } = await api.members.acceptInvite({ params: { token: token.value } })
     await queryCache.invalidateQueries({ key: workspaceKeys.root })
     await navigateTo(`/${slug}`)
   } catch (cause) {

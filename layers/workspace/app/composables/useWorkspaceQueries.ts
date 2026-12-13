@@ -1,6 +1,6 @@
 import type { MaybeRefOrGetter } from 'vue'
 import type { CreateWorkspaceInput, MemberRole } from '#layers/workspace/shared/domain'
-import type { Team, Workspace, WorkspaceShell } from '#layers/workspace/shared/types'
+import type { WorkspaceShell } from '#layers/workspace/shared/types'
 
 export const workspaceKeys = {
   root: ['workspaces'] as const,
@@ -11,14 +11,14 @@ export const workspaceKeys = {
 export function useWorkspacesQuery() {
   return useQuery({
     key: workspaceKeys.list(),
-    query: () => $fetch<Workspace[]>('/api/workspaces')
+    query: () => useApiClient().workspaces.list()
   })
 }
 
 export function useWorkspaceShellQuery(slug: MaybeRefOrGetter<string>) {
   return useQuery({
     key: () => workspaceKeys.shell(toValue(slug)),
-    query: () => $fetch<WorkspaceShell>(`/api/workspaces/${encodeURIComponent(toValue(slug))}`)
+    query: () => useApiClient().workspaces.shell({ params: { slug: toValue(slug) } })
   })
 }
 
@@ -35,8 +35,7 @@ export function useCachedRole() {
 export function useCreateWorkspaceMutation() {
   const queryCache = useQueryCache()
   return useMutation({
-    mutation: (input: CreateWorkspaceInput) =>
-      $fetch<{ workspace: Workspace, team: Team }>('/api/workspaces', { method: 'POST', body: input }),
+    mutation: (input: CreateWorkspaceInput) => useApiClient().workspaces.create({ payload: input }),
     onSettled: () => queryCache.invalidateQueries({ key: workspaceKeys.root })
   })
 }

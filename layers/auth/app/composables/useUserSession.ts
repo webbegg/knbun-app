@@ -12,10 +12,10 @@ export function useUserSession() {
     user: computed(() => state.value?.user ?? null),
     loggedIn: computed(() => Boolean(state.value?.user)),
     /** Reloads the session, e.g. after logging in or verifying the email. */
-    fetch: () => loadSession(() => $fetch('/api/auth/session'), state),
+    fetch: () => loadSession(() => useApiClient().session.get(), state),
     /** Signs out. */
     clear: async () => {
-      await $fetch('/api/auth/session', { method: 'DELETE' })
+      await useApiClient().session.clear()
       state.value = {}
     }
   }

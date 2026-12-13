@@ -1,7 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import type { Issue } from '#layers/issues/shared/types'
-import type { CreateMilestoneInput, CreateProjectInput, EditProjectUpdateInput, ProjectSummary, ProjectUpdate, ProjectUpdateInput, UpdateMilestoneInput, UpdateProjectInput } from '#layers/projects/shared/projects'
-import type { Milestone } from '#layers/workspace/shared/types'
+import type { CreateMilestoneInput, CreateProjectInput, EditProjectUpdateInput, ProjectUpdateInput, UpdateMilestoneInput, UpdateProjectInput } from '#layers/projects/shared/projects'
 import { issueKeys } from '#layers/issues/app/composables/useIssueQueries'
 import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
 
@@ -15,27 +13,31 @@ export const projectKeys = {
   issues: (slug: string, id: string) => [...issueKeys.workspace(slug), 'project', id] as const
 }
 
-const api = (slug: string) => `/api/workspaces/${encodeURIComponent(slug)}/projects`
+/** The params naming one project. */
+const project = (slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string>) => ({ slug: toValue(slug), projectId: toValue(projectId) })
 
 export function useProjectsQuery(slug: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   return useQuery({
     key: () => projectKeys.list(toValue(slug)),
-    query: () => $fetch<ProjectSummary[]>(api(toValue(slug)))
+    query: () => api.projects.list({ params: { slug: toValue(slug) } })
   })
 }
 
 export function useProjectQuery(slug: MaybeRefOrGetter<string>, id: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   return useQuery({
     key: () => projectKeys.detail(toValue(slug), toValue(id)),
-    query: () => $fetch<ProjectSummary>(`${api(toValue(slug))}/${encodeURIComponent(toValue(id))}`)
+    query: () => api.projects.get({ params: project(slug, id) })
   })
 }
 
 /** The project's issues from the teams you are in. */
 export function useProjectIssuesQuery(slug: MaybeRefOrGetter<string>, id: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   return useQuery({
     key: () => projectKeys.issues(toValue(slug), toValue(id)),
-    query: () => $fetch<Issue[]>(`${api(toValue(slug))}/${encodeURIComponent(toValue(id))}/issues`)
+    query: () => api.projects.issues({ params: project(slug, id) })
   })
 }
 
@@ -44,26 +46,26 @@ export function useProjectIssuesQuery(slug: MaybeRefOrGetter<string>, id: MaybeR
  * views read project names from; deleting also refreshes issues (it takes them out).
  */
 export function useProjectMutations(slug: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   const queryCache = useQueryCache()
   const refresh = () => Promise.all([
     queryCache.invalidateQueries({ key: projectKeys.root(toValue(slug)) }),
     queryCache.invalidateQueries({ key: workspaceKeys.shell(toValue(slug)) })
   ])
-  const url = (id: string) => `${api(toValue(slug))}/${encodeURIComponent(id)}`
 
   const create = useMutation({
-    mutation: (input: CreateProjectInput) => $fetch<ProjectSummary>(api(toValue(slug)), { method: 'POST', body: input }),
+    mutation: (input: CreateProjectInput) => api.projects.create({ params: { slug: toValue(slug) }, payload: input }),
     onSettled: refresh
   })
 
   const update = useMutation({
-    mutation: ({ id, patch }: { id: string, patch: UpdateProjectInput }) => $fetch<ProjectSummary>(url(id), { method: 'PATCH', body: patch }),
+    mutation: ({ id, patch }: { id: string, patch: UpdateProjectInput }) => api.projects.update({ params: project(slug, id), payload: patch }),
     onSuccess: saved => queryCache.setQueryData(projectKeys.detail(toValue(slug), saved.id), saved),
     onSettled: refresh
   })
 
   const remove = useMutation({
-    mutation: (id: string) => $fetch(url(id), { method: 'DELETE' }),
+    mutation: (id: string) => api.projects.delete({ params: project(slug, id) }),
     onSettled: () => Promise.all([refresh(), queryCache.invalidateQueries({ key: issueKeys.workspace(toValue(slug)) })])
   })
 
@@ -75,23 +77,23 @@ export function useProjectMutations(slug: MaybeRefOrGetter<string>) {
  * refreshed; deleting one also refreshes issues (it takes them out of it).
  */
 export function useMilestoneMutations(slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   const queryCache = useQueryCache()
   const refresh = () => queryCache.invalidateQueries({ key: workspaceKeys.shell(toValue(slug)) })
-  const url = (milestoneId?: string) =>
-    `${api(toValue(slug))}/${encodeURIComponent(toValue(projectId))}/milestones${milestoneId ? `/${encodeURIComponent(milestoneId)}` : ''}`
+  const milestone = (milestoneId: string) => ({ ...project(slug, projectId), milestoneId })
 
   const create = useMutation({
-    mutation: (input: CreateMilestoneInput) => $fetch<Milestone>(url(), { method: 'POST', body: input }),
+    mutation: (input: CreateMilestoneInput) => api.projects.createMilestone({ params: project(slug, projectId), payload: input }),
     onSettled: refresh
   })
 
   const update = useMutation({
-    mutation: ({ id, patch }: { id: string, patch: UpdateMilestoneInput }) => $fetch<Milestone>(url(id), { method: 'PATCH', body: patch }),
+    mutation: ({ id, patch }: { id: string, patch: UpdateMilestoneInput }) => api.projects.updateMilestone({ params: milestone(id), payload: patch }),
     onSettled: refresh
   })
 
   const remove = useMutation({
-    mutation: (id: string) => $fetch(url(id), { method: 'DELETE' }),
+    mutation: (id: string) => api.projects.deleteMilestone({ params: milestone(id) }),
     onSettled: () => Promise.all([refresh(), queryCache.invalidateQueries({ key: issueKeys.workspace(toValue(slug)) })])
   })
 
@@ -100,17 +102,17 @@ export function useMilestoneMutations(slug: MaybeRefOrGetter<string>, projectId:
 
 /** Add someone to a project or take them off; refreshes the projects pages. */
 export function useProjectMemberMutations(slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   const queryCache = useQueryCache()
   const refresh = () => queryCache.invalidateQueries({ key: projectKeys.root(toValue(slug)) })
-  const url = (userId: string) => `${api(toValue(slug))}/${encodeURIComponent(toValue(projectId))}/members/${encodeURIComponent(userId)}`
 
   const add = useMutation({
-    mutation: (userId: string) => $fetch(url(userId), { method: 'PUT' }),
+    mutation: (userId: string) => api.projects.addMember({ params: { ...project(slug, projectId), userId } }),
     onSettled: refresh
   })
 
   const remove = useMutation({
-    mutation: (userId: string) => $fetch(url(userId), { method: 'DELETE' }),
+    mutation: (userId: string) => api.projects.removeMember({ params: { ...project(slug, projectId), userId } }),
     onSettled: refresh
   })
 
@@ -118,9 +120,10 @@ export function useProjectMemberMutations(slug: MaybeRefOrGetter<string>, projec
 }
 
 export function useProjectUpdatesQuery(slug: MaybeRefOrGetter<string>, id: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   return useQuery({
     key: () => projectKeys.updates(toValue(slug), toValue(id)),
-    query: () => $fetch<ProjectUpdate[]>(`${api(toValue(slug))}/${encodeURIComponent(toValue(id))}/updates`)
+    query: () => api.projects.listUpdates({ params: project(slug, id) })
   })
 }
 
@@ -129,23 +132,23 @@ export function useProjectUpdatesQuery(slug: MaybeRefOrGetter<string>, id: Maybe
  * since the latest update is the project's health.
  */
 export function useProjectUpdateMutations(slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   const queryCache = useQueryCache()
   const refresh = () => queryCache.invalidateQueries({ key: projectKeys.root(toValue(slug)) })
-  const url = (updateId?: string) =>
-    `${api(toValue(slug))}/${encodeURIComponent(toValue(projectId))}/updates${updateId ? `/${encodeURIComponent(updateId)}` : ''}`
+  const update = (updateId: string) => ({ ...project(slug, projectId), updateId })
 
   const post = useMutation({
-    mutation: (input: ProjectUpdateInput) => $fetch<ProjectUpdate>(url(), { method: 'POST', body: input }),
+    mutation: (input: ProjectUpdateInput) => api.projects.postUpdate({ params: project(slug, projectId), payload: input }),
     onSettled: refresh
   })
 
   const edit = useMutation({
-    mutation: ({ id, patch }: { id: string, patch: EditProjectUpdateInput }) => $fetch<ProjectUpdate>(url(id), { method: 'PATCH', body: patch }),
+    mutation: ({ id, patch }: { id: string, patch: EditProjectUpdateInput }) => api.projects.editUpdate({ params: update(id), payload: patch }),
     onSettled: refresh
   })
 
   const remove = useMutation({
-    mutation: (id: string) => $fetch(url(id), { method: 'DELETE' }),
+    mutation: (id: string) => api.projects.deleteUpdate({ params: update(id) }),
     onSettled: refresh
   })
 

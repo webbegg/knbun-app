@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import type { CreateIssueInput, UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { CommentInput } from '#layers/issues/shared/detail'
-import type { Issue, IssueComment, TimelineEntry } from '#layers/issues/shared/types'
+import type { Issue, TimelineEntry } from '#layers/issues/shared/types'
 import { parseLiveChange } from '#layers/issues/shared/events'
 import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
 
@@ -17,7 +17,8 @@ export const issueKeys = {
 /** Kept outside issueKeys so issue patches (which walk every issueKeys entry) never touch timelines. */
 export const timelineKey = (slug: string, identifier: string) => ['issue-timeline', slug, identifier.toUpperCase()] as const
 
-const api = (slug: string) => `/api/workspaces/${encodeURIComponent(slug)}`
+/** The SSE stream is an EventSource (it cannot use the API client); the rest goes through `useApiClient`. */
+const eventsUrl = (slug: string) => `/api/workspaces/${encodeURIComponent(slug)}/events?client=${encodeURIComponent(tabClientId)}`
 
 // Module scope is safe: the app is client-only (ssr: false), one user per tab.
 const writes = createWriteGate()
@@ -51,7 +52,7 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
   // The server skips this tab's own changes (`client`); their results are already in the cache.
   useEventStream(() => {
     const current = toValue(slug)
-    return current ? `${api(current)}/events?client=${encodeURIComponent(tabClientId)}` : null
+    return current ? eventsUrl(current) : null
   }, {
     onMessage(raw) {
       const event = parseLiveChange(raw)
@@ -91,31 +92,38 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
   })
 }
 
+/** The params naming one issue. */
+const issueParams = (slug: MaybeRefOrGetter<string>, identifier: string) => ({ slug: toValue(slug), identifier })
+
 export function useTeamIssuesQuery(slug: MaybeRefOrGetter<string>, teamKey: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   return useQuery({
     key: () => issueKeys.team(toValue(slug), toValue(teamKey)),
-    query: () => $fetch<Issue[]>(`${api(toValue(slug))}/teams/${encodeURIComponent(toValue(teamKey))}/issues`)
+    query: () => api.issues.listByTeam({ params: { slug: toValue(slug), key: toValue(teamKey) } })
   })
 }
 
 export function useIssueQuery(slug: MaybeRefOrGetter<string>, identifier: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   return useQuery({
     key: () => issueKeys.detail(toValue(slug), toValue(identifier)),
-    query: () => $fetch<Issue>(`${api(toValue(slug))}/issues/${encodeURIComponent(toValue(identifier))}`)
+    query: () => api.issues.get({ params: issueParams(slug, toValue(identifier)) })
   })
 }
 
 export function useTrashQuery(slug: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   return useQuery({
     key: () => issueKeys.trash(toValue(slug)),
-    query: () => $fetch<Issue[]>(`${api(toValue(slug))}/trash`)
+    query: () => api.issues.trash({ params: { slug: toValue(slug) } })
   })
 }
 
 export function useIssueTimelineQuery(slug: MaybeRefOrGetter<string>, identifier: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   return useQuery({
     key: () => timelineKey(toValue(slug), toValue(identifier)),
-    query: () => $fetch<TimelineEntry[]>(`${api(toValue(slug))}/issues/${encodeURIComponent(toValue(identifier))}/timeline`)
+    query: () => api.issues.timeline({ params: issueParams(slug, toValue(identifier)) })
   })
 }
 
@@ -149,12 +157,13 @@ function errorMessage(error: unknown) {
  * UI never waits. On failure only the patched fields roll back.
  */
 export function useUpdateIssueMutation(slug: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   const queryCache = useQueryCache()
   const toast = useToast()
 
   return useMutation({
     mutation: ({ issue, patch }: { issue: Issue, patch: UpdateIssueInput }) =>
-      $fetch<Issue>(`${api(toValue(slug))}/issues/${encodeURIComponent(issue.identifier)}`, { method: 'PATCH', body: patch }),
+      api.issues.update({ params: issueParams(slug, issue.identifier), payload: patch }),
 
     onMutate: ({ issue, patch }) => {
       const previous = Object.fromEntries(Object.keys(patch).map(key => [key, issue[key as keyof Issue]])) as Partial<Issue>
@@ -184,9 +193,9 @@ export function useUpdateIssueMutation(slug: MaybeRefOrGetter<string>) {
  * an open issue page as deleted; restoring refetches, since the issue may be in no cache.
  */
 export function useTrashMutations(slug: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   const queryCache = useQueryCache()
   const toast = useToast()
-  const url = (issue: Issue, path = '') => `${api(toValue(slug))}/issues/${encodeURIComponent(issue.identifier)}${path}`
   const teamLists = () => [...issueKeys.workspace(toValue(slug)), 'team']
   const settle = (done?: () => void) => {
     done?.()
@@ -194,7 +203,7 @@ export function useTrashMutations(slug: MaybeRefOrGetter<string>) {
   }
 
   const remove = useMutation({
-    mutation: (issue: Issue) => $fetch<Issue>(url(issue), { method: 'DELETE' }),
+    mutation: (issue: Issue) => api.issues.delete({ params: issueParams(slug, issue.identifier) }),
     onMutate: (issue) => {
       const done = beginWrite(queryCache, issueKeys.workspace(toValue(slug)))
       queryCache.setQueriesData<Issue[] | undefined>({ key: teamLists() }, list => list?.filter(i => i.id !== issue.id))
@@ -212,7 +221,7 @@ export function useTrashMutations(slug: MaybeRefOrGetter<string>) {
   })
 
   const restore = useMutation({
-    mutation: (issue: Issue) => $fetch<Issue>(url(issue, '/restore'), { method: 'POST' }),
+    mutation: (issue: Issue) => api.issues.restore({ params: issueParams(slug, issue.identifier) }),
     onMutate: () => ({ done: writes.begin() }),
     onSuccess: (saved) => {
       patchCachedIssue(queryCache, toValue(slug), saved.id, saved)
@@ -234,10 +243,11 @@ type CommentEntry = Extract<TimelineEntry, { kind: 'comment' }>
  * timeline first; on failure the timeline is refetched from the server.
  */
 export function useCommentMutations(slug: MaybeRefOrGetter<string>, identifier: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   const queryCache = useQueryCache()
   const toast = useToast()
   const key = () => timelineKey(toValue(slug), toValue(identifier))
-  const url = (path = '') => `${api(toValue(slug))}/issues/${encodeURIComponent(toValue(identifier))}/comments${path}`
+  const comment = (commentId: string) => ({ ...issueParams(slug, toValue(identifier)), commentId })
   // Cancel any timeline fetch in flight first: its older response would drop the optimistic entry.
   const setTimeline = (fn: (entries: TimelineEntry[]) => TimelineEntry[]) => {
     queryCache.cancelQueries({ key: key() })
@@ -250,7 +260,7 @@ export function useCommentMutations(slug: MaybeRefOrGetter<string>, identifier: 
 
   const add = useMutation({
     mutation: ({ input }: { input: CommentInput, draft: CommentEntry }) =>
-      $fetch<IssueComment>(url(), { method: 'POST', body: input }),
+      api.issues.addComment({ params: issueParams(slug, toValue(identifier)), payload: input }),
     onMutate: ({ draft }) => {
       setTimeline(entries => [...entries, draft])
       return { done: writes.begin() }
@@ -262,7 +272,7 @@ export function useCommentMutations(slug: MaybeRefOrGetter<string>, identifier: 
 
   const edit = useMutation({
     mutation: ({ id, input }: { id: string, input: CommentInput }) =>
-      $fetch<IssueComment>(url(`/${encodeURIComponent(id)}`), { method: 'PATCH', body: input }),
+      api.issues.updateComment({ params: comment(id), payload: input }),
     onMutate: ({ id, input }) => {
       setTimeline(entries => entries.map(e => e.id === id && e.kind === 'comment' ? { ...e, body: input.body } : e))
       return { done: writes.begin() }
@@ -273,7 +283,7 @@ export function useCommentMutations(slug: MaybeRefOrGetter<string>, identifier: 
   })
 
   const remove = useMutation({
-    mutation: (id: string) => $fetch(url(`/${encodeURIComponent(id)}`), { method: 'DELETE' }),
+    mutation: (id: string) => api.issues.deleteComment({ params: comment(id) }),
     onMutate: (id) => {
       setTimeline(entries => entries.filter(e => e.id !== id))
       return { done: writes.begin() }
@@ -287,12 +297,13 @@ export function useCommentMutations(slug: MaybeRefOrGetter<string>, identifier: 
 
 /** Optimistic create: a draft row shows up immediately and is swapped for the saved issue. */
 export function useCreateIssueMutation(slug: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
   const queryCache = useQueryCache()
   const toast = useToast()
 
   return useMutation({
     mutation: ({ teamKey, input }: { teamKey: string, input: CreateIssueInput, draft: Issue }) =>
-      $fetch<Issue>(`${api(toValue(slug))}/teams/${encodeURIComponent(teamKey)}/issues`, { method: 'POST', body: input }),
+      api.issues.create({ params: { slug: toValue(slug), key: teamKey }, payload: input }),
 
     onMutate: ({ teamKey, draft }) => {
       const done = beginWrite(queryCache, issueKeys.team(toValue(slug), teamKey))
