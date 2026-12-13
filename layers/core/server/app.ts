@@ -35,6 +35,8 @@ import { ProjectsHandlers } from '#layers/projects/server/http/projects'
 import { ProjectsPortsLive } from '#layers/projects/server/infrastructure/projects-layer'
 import { AgentsHandlers } from '#layers/agents/server/http/agents'
 import { AgentsLive } from '#layers/agents/server/infrastructure/agents-layer'
+import { DocsHandlers } from '#layers/docs/server/http/docs'
+import { DocsPortsLive } from '#layers/docs/server/infrastructure/docs-layer'
 import { makeMcpHandler } from '#layers/agents/server/mcp/handler'
 import type { McpHandler } from '#layers/agents/server/mcp/handler'
 
@@ -54,7 +56,7 @@ export interface AppDeps {
 
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
-  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive).pipe(Layer.provideMerge(coreLayer(deps)))
+  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive, DocsPortsLive).pipe(Layer.provideMerge(coreLayer(deps)))
 }
 
 function coreLayer(deps: AppDeps) {
@@ -105,6 +107,7 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(LabelsHandlers),
     Layer.provide(ProjectsHandlers),
     Layer.provide(AgentsHandlers),
+    Layer.provide(DocsHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })

@@ -3,6 +3,9 @@ import { Invalid } from '#layers/core/shared/errors'
 import { runUseCase } from '#layers/core/server/use-case-testing'
 import { clockAt } from '#layers/core/server/clock'
 import { effectPort } from '#layers/core/server/db/port'
+import { liveUpdatesFrom } from '#layers/core/server/realtime/live-updates'
+import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
+import type { DocsChange } from '#layers/core/shared/realtime'
 import type { WorkspaceRepository, Workspaces } from '#layers/workspace/server/domain/ports'
 import { workspacesLayer } from '#layers/workspace/server/infrastructure/workspaces-layer'
 import { Projects } from '#layers/projects/server/domain/ports'
@@ -27,15 +30,18 @@ export interface DocDeps {
   maxDocsPerWorkspace?: number
   /** Epoch ms; defaults to Date.now. */
   now?: () => number
+  /** What the use-cases announce; dropped when not given. */
+  docsEvents?: (workspaceId: string, change: Omit<DocsChange, 'scope'>) => void
 }
 
-type Services = Docs | DocCommentsPort | DocsLimits | DocWriteLock | Projects | Workspaces
+type Services = Docs | DocCommentsPort | DocsLimits | DocWriteLock | Projects | Workspaces | LiveUpdates
 
 const run = <A, E>(deps: DocDeps, effect: Effect.Effect<A, E, Services>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
     docsPortsLayer(deps, { maxDocsPerWorkspace: deps.maxDocsPerWorkspace }),
     Layer.succeed(Projects, Projects.of(effectPort(Effect.succeed(deps.projects)))),
-    workspacesLayer(deps.workspaces)
+    workspacesLayer(deps.workspaces),
+    liveUpdatesFrom({ revoke: () => {}, workspaceEvents: { publish: () => {} }, docsEvents: deps.docsEvents })
   )),
   Effect.provideService(Clock.Clock, clockAt(deps.now ?? Date.now))
 ))
@@ -60,7 +66,7 @@ export const createDoc = (deps: DocDeps, actorId: string, slug: string, input: C
 export const updateDoc = (deps: DocDeps, actorId: string, slug: string, id: string, input: UpdateDocInput): Promise<Doc> =>
   run(deps, Effect.flatMap(decode(UpdateDocPayload, input), patch => UseCases.updateDoc(actorId, slug, id, patch)))
 
-export const deleteDoc = (deps: DocDeps, actorId: string, slug: string, id: string): Promise<Doc> =>
+export const deleteDoc = (deps: DocDeps, actorId: string, slug: string, id: string): Promise<void> =>
   run(deps, UseCases.deleteDoc(actorId, slug, id))
 
 export const searchDocs = (deps: DocDeps, actorId: string, slug: string, query: string, filter: DocFilter = {}): Promise<DocSearchResult[]> =>

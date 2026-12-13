@@ -1,5 +1,6 @@
 import { Clock, Effect } from 'effect'
 import { Conflict, Forbidden, Invalid, NotFound } from '#layers/core/shared/errors'
+import { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import { Workspaces } from '#layers/workspace/server/domain/ports'
 import { Projects } from '#layers/projects/server/domain/ports'
 import { canDeleteProjects } from '#layers/projects/shared/projects'
@@ -37,6 +38,10 @@ const requireDoc = Effect.fn(function* (workspaceId: string, id: string) {
   }
   return doc
 })
+
+/** Tells members' open apps that a document changed. */
+export const announceDoc = (workspaceId: string, doc: { id: string, projectId: string | null }) =>
+  Effect.flatMap(LiveUpdates, live => live.docsChanged(workspaceId, { documentId: doc.id, projectId: doc.projectId }))
 
 /** Runs `effect` under the document write lock. */
 const serialized = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(DocWriteLock, lock => lock.serialize(effect))
@@ -86,7 +91,7 @@ export const createDoc = Effect.fn('docs.create')(function* (actorId: string, sl
   }
   const { maxDocsPerWorkspace } = yield* DocsLimits
   const id = crypto.randomUUID()
-  return yield* serialized(Effect.gen(function* () {
+  const created = yield* serialized(Effect.gen(function* () {
     const parentId = data.parentId ?? null
     if (parentId !== null) {
       yield* checkParent(workspace.id, projectId, parentId, 1)
@@ -110,6 +115,8 @@ export const createDoc = Effect.fn('docs.create')(function* (actorId: string, sl
     }
     return yield* requireDoc(workspace.id, id)
   }))
+  yield* announceDoc(workspace.id, created)
+  return created
 })
 
 /**
@@ -119,7 +126,7 @@ export const createDoc = Effect.fn('docs.create')(function* (actorId: string, sl
  */
 export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, slug: string, id: string, patch: DocChanges) {
   const { workspace } = yield* requireMember(actorId, slug)
-  return yield* serialized(Effect.gen(function* () {
+  const { doc, changed } = yield* serialized(Effect.gen(function* () {
     const docs = yield* Docs
     const doc = yield* requireDoc(workspace.id, id)
     if (patch.version !== undefined && patch.version !== doc.version) {
@@ -143,7 +150,7 @@ export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, sl
       write.parentId = patch.parentId
     }
     if (Object.keys(write).length === 2) {
-      return doc
+      return { doc, changed: false }
     }
     let revision: RevisionWrite = { type: 'none' }
     if (write.title !== undefined || write.body !== undefined) {
@@ -158,14 +165,18 @@ export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, sl
     if (!(yield* docs.update(doc.id, doc.version, write, revision))) {
       return yield* notFound()
     }
-    return yield* requireDoc(workspace.id, id)
+    return { doc: yield* requireDoc(workspace.id, id), changed: true }
   }))
+  if (changed) {
+    yield* announceDoc(workspace.id, doc)
+  }
+  return doc
 })
 
 /** The creator, or an owner or admin. One with sub-documents can't go. */
 export const deleteDoc = Effect.fn('docs.delete')(function* (actorId: string, slug: string, id: string) {
   const { workspace, role } = yield* requireMember(actorId, slug)
-  return yield* serialized(Effect.gen(function* () {
+  const deleted = yield* serialized(Effect.gen(function* () {
     const docs = yield* Docs
     const doc = yield* requireDoc(workspace.id, id)
     if (doc.createdBy?.id !== actorId && !canDeleteProjects(role)) {
@@ -179,6 +190,7 @@ export const deleteDoc = Effect.fn('docs.delete')(function* (actorId: string, sl
     }
     return doc
   }))
+  yield* announceDoc(workspace.id, deleted)
 })
 
 /** Matches in titles and bodies (case-insensitive), title matches first, at most SEARCH_RESULTS_MAX. */

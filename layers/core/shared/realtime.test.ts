@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { eventForClient, parseLiveChange } from './events'
+import { eventForClient, parseLiveChange } from './realtime'
 
 describe('eventForClient', () => {
   const change = { scope: 'issue', teamKey: 'AR', identifier: 'AR-7' } as const
@@ -14,6 +14,8 @@ describe('eventForClient', () => {
     expect(eventForClient({ ...change, origin: null }, null)).toEqual(change)
     expect(eventForClient({ ...change, origin: null }, 'tab-1234abcd')).toEqual(change)
     expect(eventForClient({ scope: 'workspace', issues: true, origin: 'tab-1234abcd' }, null)).toEqual({ scope: 'workspace', issues: true })
+    expect(eventForClient({ scope: 'docs', documentId: 'd1', projectId: null, origin: 'tab-1234abcd' }, 'tab-other-99'))
+      .toEqual({ scope: 'docs', documentId: 'd1', projectId: null })
   })
 })
 
@@ -27,8 +29,14 @@ describe('parseLiveChange', () => {
     expect(parseLiveChange('{"scope":"workspace","issues":true}')).toEqual({ scope: 'workspace', issues: true })
   })
 
+  it('accepts a docs change, workspace-level or in a project', () => {
+    expect(parseLiveChange('{"scope":"docs","documentId":"d1","projectId":null}')).toEqual({ scope: 'docs', documentId: 'd1', projectId: null })
+    expect(parseLiveChange('{"scope":"docs","documentId":"d1","projectId":"p1"}')).toEqual({ scope: 'docs', documentId: 'd1', projectId: 'p1' })
+  })
+
   it('rejects anything else instead of throwing', () => {
-    for (const raw of ['', 'nope', '[]', 'null', '{"scope":"drop","teamKey":"AR","identifier":"AR-1"}', '{"scope":"issue"}', '{"scope":"workspace"}']) {
+    for (const raw of ['', 'nope', '[]', 'null', '{"scope":"drop","teamKey":"AR","identifier":"AR-1"}', '{"scope":"issue"}', '{"scope":"workspace"}',
+      '{"scope":"docs","documentId":"d1"}', '{"scope":"docs","documentId":"","projectId":null}', '{"scope":"unknown","documentId":"d1","projectId":null}']) {
       expect(parseLiveChange(raw)).toBeNull()
     }
   })

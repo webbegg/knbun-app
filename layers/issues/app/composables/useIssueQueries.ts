@@ -60,6 +60,10 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
       if (!event || !current) {
         return
       }
+      // Not an issue change: the docs layer refreshes its own queries.
+      if (event.scope === 'docs') {
+        return
+      }
       if (event.scope === 'workspace') {
         refresh(workspaceKeys.shell(current))
         workspaceDataKeys(current).forEach(refresh)
