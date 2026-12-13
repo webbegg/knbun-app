@@ -87,8 +87,7 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
               <span
                 class="shrink-0 text-dimmed"
                 title="A parent issue above here was deleted"
-                aria-label="A deleted parent issue"
-              >…</span>
+              ><span aria-hidden="true">…</span><span class="sr-only">A deleted parent issue</span></span>
             </template>
             <template
               v-for="ancestor in path.chain"
