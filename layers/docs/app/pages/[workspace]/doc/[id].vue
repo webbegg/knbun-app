@@ -5,6 +5,7 @@ import type { DocKind, DocRevision, UpdateDocInput } from '#layers/docs/shared/d
 import { ancestorsOf, buildDocTree } from '#layers/docs/shared/tree'
 import { savedDraft, syncDraft } from '#layers/docs/shared/draft'
 import type { Draft } from '#layers/docs/shared/draft'
+import { SAVE_WAIT_MS, serialSaves } from '#layers/docs/shared/save-queue'
 
 defineOptions({ name: 'DocPage' })
 
@@ -97,35 +98,66 @@ async function save(patch: Omit<UpdateDocInput, 'version'>): Promise<boolean> {
   }
 }
 
-/** The body save in flight, so a blur and a route change right after it don't send it twice. */
-let savingBody: { docId: string, text: string, done: Promise<boolean> } | null = null
+// Body saves run one at a time: a later one waits for the one in flight and is sent with
+// the version it came back at. The same text in flight is not sent twice.
+const queueBodySave = serialSaves(async (docId, text) => {
+  if (!stillOn(docId)) {
+    return false
+  }
+  return doc.value?.body === text ? true : save({ body: text })
+})
 
 /** Saves the body if it changed; true when there is nothing left unsaved. */
 function saveBody(): Promise<boolean> {
   const current = doc.value
+  if (body.value.length <= DOC_BODY_MAX) {
+    toast.remove('doc-too-long')
+  }
   if (!current || body.value === current.body) {
     return Promise.resolve(true)
   }
   if (body.value.length > DOC_BODY_MAX) {
+    // It stays until the text fits: it is why the page won't save or let you leave.
+    toast.add({
+      id: 'doc-too-long',
+      duration: 0,
+      title: 'This document is too long to save',
+      description: `Your text is kept here, but it isn't saved and you can't leave this page until it is ${DOC_BODY_MAX.toLocaleString()} characters or fewer.`,
+      color: 'error',
+      icon: 'i-lucide-circle-alert'
+    })
     return Promise.resolve(false)
   }
-  if (savingBody?.docId === current.id && savingBody.text === body.value) {
-    return savingBody.done
-  }
-  const done = save({ body: body.value })
-  const mine = { docId: current.id, text: body.value, done }
-  savingBody = mine
-  void done.finally(() => {
-    if (savingBody === mine) {
-      savingBody = null
-    }
-  })
-  return done
+  return queueBodySave(current.id, body.value)
 }
 
-// Leaving (or moving to another document) waits for the text to be saved; if it can't be
-// (a conflict, an error), the page stays, with the text and the toast saying why.
-const saveBeforeLeaving = async () => (await saveBody()) ? undefined : false
+// The document just deleted here: its text has nowhere to go, so leaving never waits for it.
+let deletedId: string | undefined
+
+// The 'too long' message goes as soon as the text fits, not at the next blur.
+watch(() => body.value.length <= DOC_BODY_MAX, (fits) => {
+  if (fits) {
+    toast.remove('doc-too-long')
+  }
+})
+
+/** Saves before leaving; a save that doesn't answer in time keeps the page and says so. */
+async function saveBeforeLeaving() {
+  if (deletedId !== undefined && deletedId === doc.value?.id) {
+    return undefined
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), 2 * SAVE_WAIT_MS)
+  })
+  const saved = await Promise.race([saveBody(), timedOut])
+  clearTimeout(timer)
+  if (saved === 'timeout') {
+    toast.add({ id: 'doc-save-slow', title: 'Still saving', description: 'The server hasn\'t answered yet. Your text is kept here; try again in a moment.', color: 'warning', icon: 'i-lucide-loader' })
+    return false
+  }
+  return saved ? undefined : false
+}
 onBeforeRouteLeave(saveBeforeLeaving)
 onBeforeRouteUpdate((to, from) => to.params.id === from.params.id ? undefined : saveBeforeLeaving())
 // Closing or reloading the tab with unsaved text asks first.
@@ -156,6 +188,8 @@ async function confirmDelete() {
   }
   try {
     await remove.mutateAsync(current.id)
+    deletedId = current.id
+    toast.remove('doc-too-long')
     toast.add({ title: `Deleted ${current.title}`, icon: 'i-lucide-trash-2' })
     await navigateTo(project.value ? `/${slug.value}/project/${project.value.id}` : `/${slug.value}/docs`)
   } catch (cause) {
