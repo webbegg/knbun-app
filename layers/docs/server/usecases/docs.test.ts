@@ -350,6 +350,21 @@ describe('documents', () => {
 
       await expect(updateDoc(racing, 'mia', 'acme', doc.id, { body: 'late' })).rejects.toMatchObject({ code: 'not_found' })
     })
+
+    it('answers a conflict when the version moved on between the read and the guarded write', async () => {
+      const doc = await create('Plan')
+      // As if another process wrote between the read and the write.
+      const docs = createDocumentRepository(db)
+      const racing = { ...deps, docs: { ...docs, latestRevision: async (id: string) => {
+        const latest = await docs.latestRevision(id)
+        await db.run(sql`UPDATE documents SET version = version + 1, body = 'theirs' WHERE id = ${id}`)
+        return latest
+      } } }
+
+      await expect(updateDoc(racing, 'mia', 'acme', doc.id, { body: 'mine' })).rejects.toMatchObject({ code: 'conflict' })
+      expect(await getDoc(deps, 'mia', 'acme', doc.id)).toMatchObject({ body: 'theirs', version: 2 })
+      expect(await listRevisions(deps, 'mia', 'acme', doc.id)).toHaveLength(1)
+    })
   })
 
   describe('search (S5)', () => {

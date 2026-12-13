@@ -160,10 +160,11 @@ export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, sl
         && write.at - latest.createdAt < REVISION_COALESCE_MS
       revision = coalesce ? { type: 'coalesce', id: latest.id, ...text } : { type: 'insert', id: crypto.randomUUID(), ...text }
     }
-    // Under the lock nothing else writes documents; only a cascade (a project or workspace
-    // delete) can have removed it since it was read.
+    // Under the lock nothing else in this process writes documents; a cascade (a project or
+    // workspace delete) may have removed it since it was read, and the guarded write is a
+    // backstop should anything else ever move its version on.
     if (!(yield* docs.update(doc.id, doc.version, write, revision))) {
-      return yield* notFound()
+      return yield* ((yield* docs.find(workspace.id, doc.id)) ? new Conflict({ message: 'This document changed since you opened it' }) : notFound())
     }
     return { doc: yield* requireDoc(workspace.id, id), changed: true }
   }))

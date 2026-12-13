@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`knbun MCP server > offers the issue tools, with their titles and hints 1`] = `
+exports[`knbun MCP server > offers the issue and document tools, with their titles and hints 1`] = `
 [
   {
     "annotations": {
@@ -406,7 +406,7 @@ exports[`knbun MCP server > offers the issue tools, with their titles and hints 
       "readOnlyHint": true,
       "title": "Project details",
     },
-    "description": "One project: status, lead, members, target date, progress (issues of your teams), health, its milestones with their progress, and its latest 10 updates, newest first.",
+    "description": "One project: status, lead, members, target date, repository URL, progress (issues of your teams), health, its milestones with their progress, its latest 10 updates (newest first), and the guidance documents that apply to it: the workspace's first, then the project's. Project guidance wins where they conflict. Read each with get_doc before working on the project.",
     "inputSchema": {
       "additionalProperties": true,
       "properties": {
@@ -457,6 +457,194 @@ exports[`knbun MCP server > offers the issue tools, with their titles and hints 
     },
     "name": "post_project_update",
     "title": "Post a project update",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "List documents",
+    },
+    "description": "Documents by title, without their bodies: every one of the workspace, workspace-level ones only (project null), or one project's. Read one with get_doc.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "description": "One of: spec, decision, research, guidance, note, pitch",
+          "enum": [
+            "spec",
+            "decision",
+            "research",
+            "guidance",
+            "note",
+            "pitch",
+          ],
+          "type": "string",
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": "Project name; null or "none" for workspace-level documents only. Omit for all.",
+        },
+      },
+      "type": "object",
+    },
+    "name": "list_docs",
+    "title": "List documents",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Read a document",
+    },
+    "description": "A document with its Markdown body and its version (pass the version to update_doc).",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "description": "The document id, from list_docs, search_docs or get_project",
+          "type": "string",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "get_doc",
+    "title": "Read a document",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Search documents",
+    },
+    "description": "Documents whose title or body contains the query (2-100 characters, any case), title matches first, at most 20, each with a snippet of its body.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "project": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": "Project name; null or "none" for workspace-level documents only. Omit for all.",
+        },
+        "query": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+    "name": "search_docs",
+    "title": "Search documents",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Create a document",
+    },
+    "description": "Writes a new Markdown document, for the workspace or one project, optionally under a parent document (same project, at most 5 levels deep). Returns it with its id and version.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "description": "Markdown",
+          "type": "string",
+        },
+        "kind": {
+          "description": "One of: spec, decision, research, guidance, note, pitch",
+          "enum": [
+            "spec",
+            "decision",
+            "research",
+            "guidance",
+            "note",
+            "pitch",
+          ],
+          "type": "string",
+        },
+        "parent": {
+          "description": "Id of the parent document",
+          "type": "string",
+        },
+        "project": {
+          "description": "Project name; omit for a workspace-level document",
+          "type": "string",
+        },
+        "title": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "title",
+        "body",
+        "kind",
+      ],
+      "type": "object",
+    },
+    "name": "create_doc",
+    "title": "Create a document",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Update a document",
+    },
+    "description": "Changes a document's title or body (the body is replaced whole). Pass the version from get_doc (or from your last update_doc, which returns the new one): if someone changed it since, nothing is saved and you are told to read it again.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "description": "Markdown; replaces the whole body",
+          "type": "string",
+        },
+        "id": {
+          "type": "string",
+        },
+        "title": {
+          "type": "string",
+        },
+        "version": {
+          "description": "The version you read; omit to overwrite whatever is there",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "update_doc",
+    "title": "Update a document",
   },
 ]
 `;

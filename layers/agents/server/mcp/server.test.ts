@@ -63,10 +63,13 @@ describe('knbun MCP server', () => {
     client = await connectMcp(app.mcp, token)
   })
 
-  it('offers the issue tools, with their titles and hints', async () => {
+  it('offers the issue and document tools, with their titles and hints', async () => {
     const tools = await client.listTools()
 
-    expect(tools.map(t => t.name).sort()).toEqual(['add_comment', 'create_issue', 'delete_issue', 'get_issue', 'get_project', 'get_workspace', 'list_issues', 'next_task', 'post_project_update', 'restore_issue', 'update_issue'])
+    expect(tools.map(t => t.name).sort()).toEqual([
+      'add_comment', 'create_doc', 'create_issue', 'delete_issue', 'get_doc', 'get_issue', 'get_project', 'get_workspace', 'list_docs', 'list_issues',
+      'next_task', 'post_project_update', 'restore_issue', 'search_docs', 'update_doc', 'update_issue'
+    ])
     const hints = Object.fromEntries(tools.map(t => [t.name, t.annotations]))
     expect(hints.get_workspace).toMatchObject({ title: 'Workspace overview', readOnlyHint: true, destructiveHint: false })
     expect(hints.delete_issue).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true })
