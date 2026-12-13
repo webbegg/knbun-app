@@ -57,20 +57,28 @@ async function reload() {
   }
 }
 
-/** Saves `patch`; a body save is checked against the draft's base version, anything else against the current one. */
-async function save(patch: Omit<UpdateDocInput, 'version'>) {
+/** Whether the page still shows document `docId` (a save may outlive a move to another one). */
+const stillOn = (docId: string) => id.value === docId && doc.value?.id === docId
+
+/**
+ * Saves `patch`; true when it was saved. A body save is checked against the draft's base
+ * version, anything else against the current one. Its result only touches the draft and
+ * the conflict toast while the page still shows that document.
+ */
+async function save(patch: Omit<UpdateDocInput, 'version'>): Promise<boolean> {
   const current = doc.value
   if (!current) {
-    return
+    return false
   }
   const version = patch.body !== undefined && !patch.restore ? draft.value.base.version : current.version
   try {
     const saved = await update.mutateAsync({ id: current.id, patch: { ...patch, version } })
-    if (patch.body !== undefined) {
+    if (patch.body !== undefined && stillOn(current.id)) {
       draft.value = savedDraft(draft.value, saved.body, saved.version)
     }
+    return true
   } catch (cause) {
-    if (isConflict(cause)) {
+    if (isConflict(cause) && stillOn(current.id)) {
       // Keep what was typed; Reload brings the newer text in its place. It stays until
       // acted on or closed: the choice decides what happens to the typed text.
       toast.add({
@@ -85,18 +93,49 @@ async function save(patch: Omit<UpdateDocInput, 'version'>) {
     } else {
       toast.add({ title: `Could not save ${current.title}`, description: errorOf(cause), color: 'error', icon: 'i-lucide-circle-alert' })
     }
+    return false
   }
 }
 
-function saveBody() {
-  if (doc.value && body.value !== doc.value.body && body.value.length <= DOC_BODY_MAX) {
-    void save({ body: body.value })
+/** The body save in flight, so a blur and a route change right after it don't send it twice. */
+let savingBody: { docId: string, text: string, done: Promise<boolean> } | null = null
+
+/** Saves the body if it changed; true when there is nothing left unsaved. */
+function saveBody(): Promise<boolean> {
+  const current = doc.value
+  if (!current || body.value === current.body) {
+    return Promise.resolve(true)
   }
+  if (body.value.length > DOC_BODY_MAX) {
+    return Promise.resolve(false)
+  }
+  if (savingBody?.docId === current.id && savingBody.text === body.value) {
+    return savingBody.done
+  }
+  const done = save({ body: body.value })
+  const mine = { docId: current.id, text: body.value, done }
+  savingBody = mine
+  void done.finally(() => {
+    if (savingBody === mine) {
+      savingBody = null
+    }
+  })
+  return done
 }
 
-// Leaving (or moving to another document) without leaving the editor still saves the text.
-onBeforeRouteLeave(saveBody)
-onBeforeRouteUpdate(saveBody)
+// Leaving (or moving to another document) waits for the text to be saved; if it can't be
+// (a conflict, an error), the page stays, with the text and the toast saying why.
+const saveBeforeLeaving = async () => (await saveBody()) ? undefined : false
+onBeforeRouteLeave(saveBeforeLeaving)
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id ? undefined : saveBeforeLeaving())
+// Closing or reloading the tab with unsaved text asks first.
+function warnUnsaved(event: BeforeUnloadEvent) {
+  if (doc.value && body.value !== doc.value.body) {
+    event.preventDefault()
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', warnUnsaved))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnUnsaved))
 
 const kinds = DOC_KINDS.map(k => ({ label: k.label, value: k.value, icon: k.icon }))
 
