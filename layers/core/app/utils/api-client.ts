@@ -1,5 +1,5 @@
-import { Cause, Effect, Exit, Layer, Schema, SchemaIssue } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from 'effect/http'
+import { Cause, Effect, Exit, Layer, Option, Schema, SchemaIssue } from 'effect'
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { HttpApiClient } from 'effect/http-api'
 import type { HttpApi, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
 import { Api } from '#layers/core/shared/api'
@@ -30,7 +30,11 @@ type RequestPart<Key extends string, S> = [S] extends [never] ? unknown : { read
 /** The schema a domain declared, under the wire codec HttpApi wraps it in. */
 type Declared<S> = S extends Schema.toCodecJson<infer Inner> | Schema.toCodecStringTree<infer Inner> ? Inner : S extends Schema.Top ? S : never
 type RequestOf<E extends HttpApiEndpoint.ConstraintRequest> = RequestPart<'params', E['~Params']> & RequestPart<'query', E['~Query']> & RequestPart<'payload', E['~Payload']>
-/** An endpoint as a function returning a Promise of its decoded success, for Pinia Colada. */
+/**
+ * An endpoint as a function returning a Promise of its success body, for Pinia Colada. The
+ * body is the JSON as sent (`$fetch`'s answer), typed by the success schema, whose decoded
+ * and encoded sides are the same for every knbun response.
+ */
 type PromiseMethod<E extends HttpApiEndpoint.ConstraintRequest> = unknown extends RequestOf<E>
   ? () => Promise<HttpApiClient.SuccessType<E['~Success']>>
   : (request: RequestOf<E>) => Promise<HttpApiClient.SuccessType<E['~Success']>>
@@ -68,23 +72,33 @@ function wireApi<A>(source: A): A {
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 
-/** The `$fetch`-shaped error for a failed call: the server's own error body when it answered. */
-async function toApiError(cause: Cause.Cause<unknown>): Promise<unknown> {
-  const failures = cause.reasons.filter(Cause.isFailReason).map(reason => reason.error)
-  const answered = failures.find(error => HttpClientError.isHttpClientError(error) && error.response !== undefined) as HttpClientError.HttpClientError | undefined
-  if (answered?.response !== undefined) {
-    const response = answered.response
-    const data = await Effect.runPromise(Effect.orElseSucceed(response.json, () => undefined)) as ApiError['data']
-    return new ApiError(response.status, data?.statusMessage ?? response.request.url, data)
-  }
-  const invalid = failures.find(Schema.isSchemaError)
+/**
+ * The `$fetch`-shaped error for a response that is not a success: the server's own error
+ * body, else (a proxy's HTML page, an empty body) the HTTP status text, as `$fetch` had.
+ * Never the URL, which may hold a secret (an invite token).
+ */
+async function errorFromResponse(response: HttpClientResponse.HttpClientResponse): Promise<ApiError> {
+  const body = await Effect.runPromise(Effect.orElseSucceed(response.json, () => undefined))
+  const data = body !== null && typeof body === 'object' && !Array.isArray(body) ? body as ApiError['data'] : undefined
+  // After the body is read, so handing the web Response over changes nothing.
+  const statusText = Option.getOrUndefined(HttpClientResponse.toWeb(response))?.statusText
+  return new ApiError(response.status, data?.statusMessage ?? (statusText || `Request failed (${response.status})`), data)
+}
+
+/**
+ * The error for a call that got no response: a request the client could not encode (the
+ * 400 the server would have answered had it gone out), else what failed (the network).
+ */
+function errorFromCause(cause: Cause.Cause<unknown>): unknown {
+  const invalid = cause.reasons.filter(Cause.isFailReason).map(reason => reason.error).find(Schema.isSchemaError)
   if (invalid !== undefined) {
-    // What the server would have answered had the request gone out.
     const issues = formatIssues(invalid.issue).issues.map(({ path, message }) => ({ path: (path ?? []).map(String), message }))
     return new ApiError(400, 'Invalid request', { statusCode: 400, statusMessage: 'Invalid request', data: { code: 'invalid', issues } })
   }
   return Cause.squash(cause)
 }
+
+type EndpointMethod = (request: unknown) => Effect.Effect<HttpClientResponse.HttpClientResponse, unknown>
 
 /**
  * A typed client for the knbun API (`Api`, from every domain's `shared/api.ts`) whose
@@ -94,26 +108,57 @@ async function toApiError(cause: Cause.Cause<unknown>): Promise<unknown> {
  */
 export function makeApiClient(options: { clientId: string, baseUrl?: string, fetch?: typeof globalThis.fetch }): KnbunApiClient {
   const http = Layer.provide(FetchHttpClient.layer, options.fetch === undefined ? Layer.empty : Layer.succeed(FetchHttpClient.Fetch, options.fetch))
-  const make = HttpApiClient.make(wireApi(Api), {
+  const api = wireApi(Api)
+  const make = HttpApiClient.make(api, {
     baseUrl: options.baseUrl ?? globalThis.location?.origin,
     transformClient: HttpClient.mapRequest(HttpClientRequest.setHeader(CLIENT_ID_HEADER, options.clientId))
   }).pipe(Effect.provide(http)) as Effect.Effect<unknown>
-  const client = Effect.runSync(make) as Record<string, Record<string, (request: unknown) => Effect.Effect<unknown, unknown>>>
+  const client = Effect.runSync(make) as Record<string, Record<string, EndpointMethod>>
+  const decoders = new Map<string, (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<unknown, unknown>>()
+  const decoderFor = (group: string, endpoint: string) => {
+    const key = `${group}.${endpoint}`
+    let decode = decoders.get(key)
+    if (decode === undefined) {
+      decode = HttpApiClient.decodeResponse(api, { group, endpoint } as never) as unknown as (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<unknown, unknown>
+      decoders.set(key, decode)
+    }
+    return decode
+  }
 
-  const call = async (method: (request: unknown) => Effect.Effect<unknown, unknown>, request: unknown) => {
+  /**
+   * Sends the request and answers what `$fetch` answered: the JSON body of a success
+   * (nothing for a 204), or an ApiError. The body is checked against the endpoint's success
+   * schema, but a mismatch (the server and this tab on different versions) is only logged:
+   * the request already took effect, so it must not read as a failure.
+   */
+  const call = async (group: string, endpoint: string, method: EndpointMethod, request: unknown) => {
     // As `$fetch` did, the body goes out as JSON: undefined fields are left out.
     const sent = request !== null && typeof request === 'object' && 'payload' in request
       ? { ...request, payload: JSON.parse(JSON.stringify(request.payload ?? null)) ?? undefined }
-      : request
-    const exit = await Effect.runPromiseExit(method(sent))
-    if (Exit.isSuccess(exit)) {
-      return exit.value
+      : request ?? {}
+    // No trace headers: the server does not read them, and `$fetch` sent none.
+    const exit = await Effect.runPromiseExit(method({ ...sent as object, responseMode: 'response-only' }).pipe(
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false)
+    ))
+    if (Exit.isFailure(exit)) {
+      throw errorFromCause(exit.cause)
     }
-    throw await toApiError(exit.cause)
+    const response = exit.value
+    if (response.status < 200 || response.status >= 300) {
+      throw await errorFromResponse(response)
+    }
+    if (response.status === 204) {
+      return undefined
+    }
+    const checked = await Effect.runPromiseExit(decoderFor(group, endpoint)(response))
+    if (Exit.isFailure(checked)) {
+      console.warn(`[knbun] ${group}.${endpoint} answered a body its schema does not describe`, Cause.squash(checked.cause))
+    }
+    return Effect.runPromise(response.json)
   }
   return Object.fromEntries(Object.entries(client).map(([group, methods]) => [
     group,
-    Object.fromEntries(Object.entries(methods).map(([name, method]) => [name, (request?: unknown) => call(method, request)]))
+    Object.fromEntries(Object.entries(methods).map(([name, method]) => [name, (request?: unknown) => call(group, name, method, request)]))
   ])) as unknown as KnbunApiClient
 }
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db as Database } from '#layers/core/server/db/client'
 import { createEventBus } from '#layers/core/server/realtime/bus'
@@ -9,7 +9,12 @@ import { CLIENT_ID_HEADER, workspaceTopic } from '#layers/core/shared/realtime'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
-import { ApiError, makeApiClient } from './api-client'
+import { ApiError, makeApiClient, useApiClient } from './api-client'
+import { tabClientId } from './client-id'
+
+/** A client whose every request is answered by `answer` (no server). */
+const clientAnswering = (answer: (request: Request) => Response | Promise<Response>) =>
+  makeApiClient({ clientId: 'tab-1234abcd', baseUrl: 'http://localhost', fetch: async (input, init) => answer(new Request(input, init)) })
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
 const mia: User = { id: 'mia', email: 'mia@example.com', name: 'Mia' }
@@ -126,11 +131,77 @@ describe('makeApiClient', () => {
     expect(typed).toBeTypeOf('function')
   })
 
+  it('rejects a 401 when signed out, in $fetch\'s shape', async () => {
+    const api = makeApiClient({ clientId: 'tab-1234abcd', baseUrl: 'http://localhost', fetch: async (input, init) => handleForTest(app.handle, new Request(input, init)) })
+    const error = await rejection(api.labels.list({ params: { slug: 'acme' } }))
+    expect(error.statusCode).toBe(401)
+    expect(error.data).toMatchObject({ statusCode: 401, data: { code: 'unauthorized' } })
+  })
+
+  it('falls back to the status text for an error body that is not knbun\'s, never to the URL', async () => {
+    const api = clientAnswering(() => new Response('<html>Bad gateway</html>', { status: 502, statusText: 'Bad Gateway', headers: { 'content-type': 'text/html' } }))
+    const error = await rejection(api.members.acceptInvite({ params: { token: 'knbun_inv_secret' } }))
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.statusCode).toBe(502)
+    expect(error.statusMessage).toBe('Bad Gateway')
+    expect(error.data).toBeUndefined()
+    expect(error.message).not.toContain('knbun_inv_secret')
+  })
+
+  it('returns a success body its schema does not describe, as $fetch did, and logs it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const api = clientAnswering(() => Response.json({ not: 'labels' }))
+      expect(await api.labels.list({ params: { slug: 'acme' } })).toEqual({ not: 'labels' })
+      expect(warn).toHaveBeenCalledOnce()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('keeps fields the schema leaves out, as $fetch did', async () => {
+    const api = clientAnswering(() => Response.json([{ id: 'l1', name: 'Bug', color: '#eb5757', issueCount: 0, extra: true }]))
+    expect(await api.labels.list({ params: { slug: 'acme' } })).toEqual([{ id: 'l1', name: 'Bug', color: '#eb5757', issueCount: 0, extra: true }])
+  })
+
+  it('rejects with what failed when the network does, with no status or body', async () => {
+    const api = clientAnswering(() => {
+      throw new TypeError('Failed to fetch')
+    })
+    const error = await rejection(api.labels.list({ params: { slug: 'acme' } })) as unknown as { statusCode?: number, data?: unknown }
+    expect(error).not.toBeInstanceOf(ApiError)
+    expect(error.statusCode).toBeUndefined()
+    expect(error.data).toBeUndefined()
+  })
+
+  it('sends no trace headers, as $fetch did', async () => {
+    const api = await clientFor(ana)
+    await api.labels.list({ params: { slug: 'acme' } })
+    expect([...sent.at(-1)!.headers.keys()].filter(name => name === 'traceparent' || name === 'b3')).toEqual([])
+  })
+
   it('leaves undefined fields out of the body, as JSON does', async () => {
     const api = await clientFor(ana)
     const team = await api.teams.create({ params: { slug: 'acme' }, payload: { name: 'Ops', key: 'OPS' } })
     const issue = await api.issues.create({ params: { slug: 'acme', key: team.key }, payload: { title: 'Hello', description: undefined as unknown as string } })
     expect(issue).toMatchObject({ title: 'Hello' })
     expect(await sent.at(-1)!.json()).toEqual({ title: 'Hello' })
+  })
+})
+
+describe('useApiClient', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('calls the page\'s own origin with this tab\'s client id, through one shared client', async () => {
+    const requests: Request[] = []
+    vi.stubGlobal('location', { origin: 'https://knbun.example' })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(new Request(input, init))
+      return Response.json({})
+    })
+    expect(useApiClient()).toBe(useApiClient())
+    await useApiClient().session.get()
+    expect(requests.map(request => request.url)).toEqual(['https://knbun.example/api/auth/session'])
+    expect(requests[0]!.headers.get(CLIENT_ID_HEADER)).toBe(tabClientId)
   })
 })
