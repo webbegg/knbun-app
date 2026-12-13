@@ -131,8 +131,21 @@ function saveBody(): Promise<boolean> {
   return queueBodySave(current.id, body.value)
 }
 
+// The document just deleted here: its text has nowhere to go, so leaving never waits for it.
+let deletedId: string | undefined
+
+// The 'too long' message goes as soon as the text fits, not at the next blur.
+watch(() => body.value.length <= DOC_BODY_MAX, (fits) => {
+  if (fits) {
+    toast.remove('doc-too-long')
+  }
+})
+
 /** Saves before leaving; a save that doesn't answer in time keeps the page and says so. */
 async function saveBeforeLeaving() {
+  if (deletedId !== undefined && deletedId === doc.value?.id) {
+    return undefined
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   const timedOut = new Promise<'timeout'>((resolve) => {
     timer = setTimeout(() => resolve('timeout'), 2 * SAVE_WAIT_MS)
@@ -175,6 +188,8 @@ async function confirmDelete() {
   }
   try {
     await remove.mutateAsync(current.id)
+    deletedId = current.id
+    toast.remove('doc-too-long')
     toast.add({ title: `Deleted ${current.title}`, icon: 'i-lucide-trash-2' })
     await navigateTo(project.value ? `/${slug.value}/project/${project.value.id}` : `/${slug.value}/docs`)
   } catch (cause) {
