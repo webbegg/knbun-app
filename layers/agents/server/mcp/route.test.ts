@@ -8,6 +8,7 @@ import { makeAppLayer } from '#layers/core/server/app'
 import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
+import { DatabaseUnavailable } from '#layers/core/server/db/service'
 import { makeMcpHandler } from './handler'
 import type { McpHandler } from './handler'
 import { connectMcp, initializeMessage, mcpRequest, PROTOCOL_VERSION } from './testing'
@@ -314,6 +315,95 @@ describe('per-user session cap (D23)', () => {
     }))
     expect(response.status).toBe(405)
     expect((await asClaude.call('get_workspace')).isError).toBe(false)
+  })
+})
+
+describe('limits', () => {
+  const limited = (limits: Parameters<typeof makeMcpHandler>[1]) => makeMcpHandler(makeAppLayer(testAppDeps(db)), limits)
+  const bigBody = (size: number) => ({ ...initializeMessage(), padding: 'x'.repeat(size) })
+
+  it('refuses a body over the limit with 413, by its content-length before the token is checked', async () => {
+    const small = limited({ maxBodyBytes: 512 })
+    try {
+      const response = await small(mcpRequest(bigBody(1024)))
+      expect(response.status).toBe(413)
+      expect(await response.json()).toEqual(jsonRpcError('Request body too large'))
+    } finally {
+      await small.dispose()
+    }
+  })
+
+  it('refuses a streamed body that grows past the limit with 413', async () => {
+    const small = limited({ maxBodyBytes: 512 })
+    try {
+      const bytes = new TextEncoder().encode(JSON.stringify(bigBody(1024)))
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let at = 0; at < bytes.length; at += 100) {
+            controller.enqueue(bytes.slice(at, at + 100))
+          }
+          controller.close()
+        }
+      })
+      const response = await small(new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'accept': 'application/json, text/event-stream', ...bearer(claude.token) },
+        body: stream,
+        duplex: 'half'
+      } as RequestInit))
+      expect(response.status).toBe(413)
+      // A body under the limit still opens a session.
+      expect((await connectMcp(small, claude.token)).sessionId).toBeTruthy()
+    } finally {
+      await small.dispose()
+    }
+  })
+
+  it('limits the requests of one user with 429 and retry-after, leaving other users alone', async () => {
+    // connectMcp sends 2 (initialize, initialized); one more is allowed.
+    const few = limited({ requestsPerUser: { max: 3, windowMs: 60_000 } })
+    try {
+      const asClaude = await connectMcp(few, claude.token)
+      expect((await asClaude.send('tools/list', {})).status).toBe(200)
+      const refused = await asClaude.send('tools/list', {})
+      expect(refused.status).toBe(429)
+      expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0)
+      expect(await refused.json()).toEqual(jsonRpcError('Too many requests'))
+      expect((await connectMcp(few, gemini.token)).sessionId).toBeTruthy()
+    } finally {
+      await few.dispose()
+    }
+  })
+
+  it('limits failed token checks per address, then refuses even a valid token from it with 429', async () => {
+    const strict = limited({ authFailuresPerIp: { max: 2, windowMs: 60_000 } })
+    try {
+      const from = (ip: string, token: string) => strict(mcpRequest(initializeMessage(), bearer(token)), { ip })
+      expect((await from('203.0.113.7', 'knbun_guess-1')).status).toBe(401)
+      expect((await from('203.0.113.7', 'knbun_guess-2')).status).toBe(401)
+      const refused = await from('203.0.113.7', claude.token)
+      expect(refused.status).toBe(429)
+      expect(refused.headers.get('retry-after')).not.toBeNull()
+      expect((await from('198.51.100.1', claude.token)).status).toBe(200)
+    } finally {
+      await strict.dispose()
+    }
+  })
+
+  it('answers an unavailable database with 503 and retry-after', async () => {
+    const down = Layer.succeed(Tokens, Tokens.of({
+      ...unusedTokens,
+      findActiveByHash: () => Effect.die(new DatabaseUnavailable(4))
+    }))
+    const broken = makeMcpHandler(Layer.mergeAll(makeAppLayer(testAppDeps(db)), down))
+    try {
+      const response = await broken(mcpRequest(initializeMessage(), bearer(claude.token)))
+      expect(response.status).toBe(503)
+      expect(response.headers.get('retry-after')).toBe('4')
+      expect(await response.json()).toEqual(jsonRpcError('Service unavailable'))
+    } finally {
+      await broken.dispose()
+    }
   })
 })
 

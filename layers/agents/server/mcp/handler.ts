@@ -1,6 +1,9 @@
 import { Cause, Context, Effect, Exit, Layer, ManagedRuntime } from 'effect'
 import { HttpRouter, HttpServer } from 'effect/http'
 import { Unauthorized } from '#layers/core/shared/errors'
+import { DatabaseUnavailable } from '#layers/core/server/db/service'
+import { RateLimiters } from '#layers/core/server/http/request-context'
+import type { RateLimiter } from '#layers/core/server/http/rate-limit'
 import type { Tokens } from '#layers/auth/server/domain/ports'
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
 import { McpUser, mcpServerLayer } from './server'
@@ -16,9 +19,53 @@ export const MAX_MCP_BINDINGS = 1000
 /** How many of those one user may hold (D23); their 17th ends their own least recently used. */
 export const MAX_MCP_BINDINGS_PER_USER = 16
 
+/** The largest request body /mcp reads (413 past it): tool arguments are small JSON. */
+export const MAX_MCP_BODY_BYTES = 1024 * 1024
+
+/** Requests per user (all their tokens and sessions), 10 a second on average. */
+export const MCP_REQUESTS_PER_USER = { max: 600, windowMs: 60 * 1000 }
+
+/** Failed token checks per address, against guessing; a valid token from it counts nothing. */
+export const MCP_AUTH_FAILURES_PER_IP = { max: 30, windowMs: 15 * 60 * 1000 }
+
 const SESSION_HEADER = 'mcp-session-id'
 
-export type McpHandler = ((request: Request) => Promise<Response>) & { dispose: () => Promise<void> }
+/** `client.ip` keys the per-address limit (the route passes `requestIp(event)`). */
+export type McpHandler = ((request: Request, client?: { ip?: string }) => Promise<Response>) & { dispose: () => Promise<void> }
+
+const retryAfter = (seconds: number) => ({ 'retry-after': String(Math.max(1, Math.ceil(seconds))) })
+
+/**
+ * The request with its body read, or null once the body passes `max` bytes (by its
+ * content-length, without reading, or while streaming it).
+ */
+async function withBodyAtMost(request: Request, max: number): Promise<Request | null> {
+  if (Number(request.headers.get('content-length') ?? 0) > max) {
+    return null
+  }
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const reader = request.body?.getReader()
+  while (reader) {
+    const { done, value } = await reader.read()
+    if (done) {
+      break
+    }
+    size += value.byteLength
+    if (size > max) {
+      await reader.cancel()
+      return null
+    }
+    chunks.push(value)
+  }
+  const body = new Uint8Array(size)
+  let at = 0
+  for (const chunk of chunks) {
+    body.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return new Request(request.url, { method: request.method, headers: request.headers, body })
+}
 
 const jsonRpcError = (status: number, message: string, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message }, id: null }), {
@@ -164,11 +211,14 @@ export async function isInitialize(request: Request): Promise<boolean> {
  * shared with it.
  */
 export function makeMcpHandler<E>(
-  services: Layer.Layer<McpToolServices | Tokens, E>,
+  services: Layer.Layer<McpToolServices | Tokens | RateLimiters, E>,
   options: {
     memoMap?: Layer.MemoMap
     maxBindings?: number
     maxBindingsPerUser?: number
+    maxBodyBytes?: number
+    requestsPerUser?: { max: number, windowMs: number }
+    authFailuresPerIp?: { max: number, windowMs: number }
     /** Test seam: awaited after an initialize is reserved, before McpServer serves it. */
     beforeForward?: () => Promise<void>
   } = {}
@@ -207,10 +257,30 @@ export function makeMcpHandler<E>(
     }
   }))
 
-  const handle = async (request: Request): Promise<Response> => {
+  let limiters: Promise<{ requests: RateLimiter, authFailures: RateLimiter }> | undefined
+  const limits = () => limiters ??= runtime.runPromise(Effect.gen(function* () {
+    const registry = yield* RateLimiters
+    return {
+      requests: registry.get('mcp-requests', options.requestsPerUser ?? MCP_REQUESTS_PER_USER),
+      authFailures: registry.get('mcp-auth-failures', options.authFailuresPerIp ?? MCP_AUTH_FAILURES_PER_IP)
+    }
+  }))
+
+  const handle = async (received: Request, client: { ip?: string } = {}): Promise<Response> => {
     // No server-initiated stream (GET) and no client-ended sessions (DELETE): see D23.
-    if (request.method !== 'POST') {
+    if (received.method !== 'POST') {
       return jsonRpcError(405, 'Method not allowed', { allow: 'POST' })
+    }
+    const request = await withBodyAtMost(received, options.maxBodyBytes ?? MAX_MCP_BODY_BYTES)
+    if (request === null) {
+      return jsonRpcError(413, 'Request body too large')
+    }
+    const { requests, authFailures } = await limits()
+    // Counted before the check, so parallel guesses can't all pass; given back unless refused.
+    const ip = client.ip ?? 'unknown'
+    const guess = authFailures.consume(ip)
+    if (!guess.ok) {
+      return jsonRpcError(429, 'Too many requests', retryAfter(guess.retryAfterMs / 1000))
     }
     const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? ''
     const authenticated = await runtime.runPromiseExit(authenticateToken(token))
@@ -219,10 +289,19 @@ export function makeMcpHandler<E>(
       if (error instanceof Unauthorized) {
         return jsonRpcError(401, error.message, { 'www-authenticate': 'Bearer realm="knbun"' })
       }
+      authFailures.release(ip)
+      if (error instanceof DatabaseUnavailable) {
+        return jsonRpcError(503, 'Service unavailable', retryAfter(error.retryAfterSeconds))
+      }
       await runtime.runPromise(Effect.logError('[mcp] authentication failed', authenticated.cause))
       return jsonRpcError(500, 'Internal error')
     }
+    authFailures.release(ip)
     const userId = authenticated.value
+    const allowed = requests.consume(userId)
+    if (!allowed.ok) {
+      return jsonRpcError(429, 'Too many requests', retryAfter(allowed.retryAfterMs / 1000))
+    }
     const sessionId = request.headers.get(SESSION_HEADER)
     if (sessionId !== null && !owners.isOwner(sessionId, userId)) {
       return jsonRpcError(404, 'Session not found')
