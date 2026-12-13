@@ -5,6 +5,7 @@ import type { DocKind, DocRevision, UpdateDocInput } from '#layers/docs/shared/d
 import { ancestorsOf, buildDocTree } from '#layers/docs/shared/tree'
 import { savedDraft, syncDraft } from '#layers/docs/shared/draft'
 import type { Draft } from '#layers/docs/shared/draft'
+import { serialSaves } from '#layers/docs/shared/save-queue'
 
 defineOptions({ name: 'DocPage' })
 
@@ -97,8 +98,14 @@ async function save(patch: Omit<UpdateDocInput, 'version'>): Promise<boolean> {
   }
 }
 
-/** The body save in flight, so a blur and a route change right after it don't send it twice. */
-let savingBody: { docId: string, text: string, done: Promise<boolean> } | null = null
+// Body saves run one at a time: a later one waits for the one in flight and is sent with
+// the version it came back at. The same text in flight is not sent twice.
+const queueBodySave = serialSaves(async (docId, text) => {
+  if (!stillOn(docId)) {
+    return false
+  }
+  return doc.value?.body === text ? true : save({ body: text })
+})
 
 /** Saves the body if it changed; true when there is nothing left unsaved. */
 function saveBody(): Promise<boolean> {
@@ -107,20 +114,16 @@ function saveBody(): Promise<boolean> {
     return Promise.resolve(true)
   }
   if (body.value.length > DOC_BODY_MAX) {
+    toast.add({
+      id: 'doc-too-long',
+      title: 'This document is too long to save',
+      description: `Shorten it to ${DOC_BODY_MAX.toLocaleString()} characters or fewer (it has ${body.value.length.toLocaleString()}).`,
+      color: 'error',
+      icon: 'i-lucide-circle-alert'
+    })
     return Promise.resolve(false)
   }
-  if (savingBody?.docId === current.id && savingBody.text === body.value) {
-    return savingBody.done
-  }
-  const done = save({ body: body.value })
-  const mine = { docId: current.id, text: body.value, done }
-  savingBody = mine
-  void done.finally(() => {
-    if (savingBody === mine) {
-      savingBody = null
-    }
-  })
-  return done
+  return queueBodySave(current.id, body.value)
 }
 
 // Leaving (or moving to another document) waits for the text to be saved; if it can't be
