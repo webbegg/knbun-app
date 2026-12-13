@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createTestDb } from '#layers/core/server/db/testing'
-import { DomainError } from '#layers/core/shared/errors'
+import { Unauthorized } from '#layers/core/shared/errors'
 import type { Db } from '#layers/core/server/db/client'
 import { createUserRepository } from '../infrastructure/user-repository'
 import { createEmailVerificationRepository } from '../infrastructure/email-verification-repository'
@@ -61,7 +61,7 @@ describe('auth use-cases', () => {
     const wrongPassword = await logIn(deps, { email: 'ana@example.com', password: 'nope' }).catch(e => e)
     const unknownEmail = await logIn(deps, { email: 'ghost@example.com', password: 'nope' }).catch(e => e)
 
-    expect(wrongPassword).toBeInstanceOf(DomainError)
+    expect(wrongPassword).toBeInstanceOf(Unauthorized)
     expect(wrongPassword.code).toBe('unauthorized')
     expect(unknownEmail.code).toBe(wrongPassword.code)
     expect(unknownEmail.message).toBe(wrongPassword.message)

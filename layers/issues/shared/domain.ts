@@ -69,8 +69,8 @@ const LabelIds = Schema.Array(Id).check(Schema.isMaxLength(LABELS_PER_ISSUE_MAX 
 
 // Fields are `optionalKey` (absent, never undefined): JSON has no undefined, and the HttpApi
 // JSON codec would read `null` as undefined for an `optional` field, accepting `null` where
-// zod refused it. Promise callers (MCP tools) pass undefined fields, so the facades drop
-// those keys before decoding (`withoutUndefined`). Unknown keys are dropped.
+// zod refused it. MCP tool arguments and test inputs may hold undefined fields, so their
+// callers drop those keys before decoding (`withoutUndefined`). Unknown keys are dropped.
 export const CreateIssuePayload = Schema.Struct({
   title: Title,
   description: Schema.optionalKey(Description),

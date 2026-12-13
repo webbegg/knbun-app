@@ -14,8 +14,8 @@ import type { IssueRecord } from '../domain/ports'
 
 /**
  * A request's input, read after the access checks pass (so a stranger learns nothing from a
- * validation error). The API edge has decoded it already (`Effect.succeed`); the facades
- * decode here, as the old use-cases did.
+ * validation error). The API edge has decoded it already (`Effect.succeed`); the MCP tools
+ * and the use-case tests decode here.
  */
 export type Input<T> = Effect.Effect<T, Invalid>
 

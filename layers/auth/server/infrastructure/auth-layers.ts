@@ -42,7 +42,7 @@ export const AuthPortsLive = Layer.mergeAll(
 /** API tokens, over the app's database. */
 export const TokensLive = Layer.effect(Tokens, Effect.map(Effect.service(Db), db => Tokens.of(effectPort(Effect.map(db.client, createTokenRepository)))))
 
-/** Over a given repository, for the Promise facades (D11). */
+/** Over a given repository, for the use-case tests (`usecases/tokens-testing.ts`). */
 export const tokensLayer = (repository: TokenRepository) => Layer.succeed(Tokens, Tokens.of(effectPort(Effect.succeed(repository))))
 
 /** Over given repositories, for tests. */

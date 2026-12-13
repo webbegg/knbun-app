@@ -5,12 +5,12 @@ import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { teamMembers, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { createWorkspace } from '#layers/workspace/server/usecases/facades'
+import { createWorkspace } from '#layers/workspace/server/usecases/testing'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import { createTeamRepository } from '../infrastructure/team-repository'
-import { addTeamMember, archiveTeam, createTeam, listTeams, removeTeamMember, renameTeam, unarchiveTeam } from './facades'
-import type { TeamDeps } from './facades'
+import { addTeamMember, archiveTeam, createTeam, listTeams, removeTeamMember, renameTeam, unarchiveTeam } from './testing'
+import type { TeamDeps } from './testing'
 
 describe('teams', () => {
   let db: Db
@@ -102,7 +102,7 @@ describe('teams', () => {
     it('is for owners and admins only, and checks its input', async () => {
       await expect(createTeam(deps, 'mia', 'acme', { name: 'Mine', key: 'MIN' })).rejects.toMatchObject({ code: 'forbidden' })
       await expect(createTeam(deps, 'eve', 'acme', { name: 'Evil', key: 'EV' })).rejects.toMatchObject({ code: 'not_found' })
-      await expect(createTeam(deps, 'ana', 'acme', { name: 'Bad', key: 'B4D' })).rejects.toThrow()
+      await expect(createTeam(deps, 'ana', 'acme', { name: 'Bad', key: 'B4D' })).rejects.toMatchObject({ code: 'invalid' })
     })
   })
 

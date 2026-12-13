@@ -1,49 +1,57 @@
 import { Schema } from 'effect'
 
-/**
- * Domain errors are thrown by use-cases and translated to HTTP errors at the
- * API edge (see server/utils/api.ts). Use-cases never import h3.
- */
-export type DomainErrorCode = 'not_found' | 'conflict' | 'forbidden' | 'unauthorized' | 'invalid' | 'unsupported_media_type' | 'rate_limited'
+// Use-cases fail with these; they never import h3. The HTTP edge (`respondErrors` in
+// core/server/http/errors.ts) answers each with today's h3 error body: its status, its
+// message as `statusMessage`, and its `code` as `data.code`.
 
-export class DomainError extends Error {
-  constructor(readonly code: DomainErrorCode, message: string, readonly retryAfterSeconds?: number) {
-    super(message)
-    this.name = 'DomainError'
+export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', { message: Schema.String }, { httpApiStatus: 404 }) {
+  get code() {
+    return 'not_found' as const
   }
 }
 
-export const notFound = (message = 'Not found') => new DomainError('not_found', message)
-export const conflict = (message: string) => new DomainError('conflict', message)
-export const forbidden = (message = 'Forbidden') => new DomainError('forbidden', message)
-export const invalid = (message: string) => new DomainError('invalid', message)
-export const rateLimited = (message: string, retryAfterMs: number) =>
-  new DomainError('rate_limited', message, Math.max(1, Math.ceil(retryAfterMs / 1000)))
-export const unauthorized = (message = 'Unauthorized') => new DomainError('unauthorized', message)
+export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { message: Schema.String }, { httpApiStatus: 409 }) {
+  get code() {
+    return 'conflict' as const
+  }
+}
 
-// Effect use-cases fail with these. The HTTP edge (`respondErrors` in
-// core/server/http/errors.ts) answers each with today's h3 error body and status.
+export class Forbidden extends Schema.TaggedError<Forbidden>()('Forbidden', { message: Schema.String }, { httpApiStatus: 403 }) {
+  get code() {
+    return 'forbidden' as const
+  }
+}
 
-export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', { message: Schema.String }, { httpApiStatus: 404 }) {}
+export class Unauthorized extends Schema.TaggedError<Unauthorized>()('Unauthorized', { message: Schema.String }, { httpApiStatus: 401 }) {
+  get code() {
+    return 'unauthorized' as const
+  }
+}
 
-export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { message: Schema.String }, { httpApiStatus: 409 }) {}
+export class Invalid extends Schema.TaggedError<Invalid>()('Invalid', { message: Schema.String }, { httpApiStatus: 400 }) {
+  get code() {
+    return 'invalid' as const
+  }
+}
 
-export class Forbidden extends Schema.TaggedError<Forbidden>()('Forbidden', { message: Schema.String }, { httpApiStatus: 403 }) {}
-
-export class Unauthorized extends Schema.TaggedError<Unauthorized>()('Unauthorized', { message: Schema.String }, { httpApiStatus: 401 }) {}
-
-export class Invalid extends Schema.TaggedError<Invalid>()('Invalid', { message: Schema.String }, { httpApiStatus: 400 }) {}
-
-export class UnsupportedMediaType extends Schema.TaggedError<UnsupportedMediaType>()('UnsupportedMediaType', { message: Schema.String }, { httpApiStatus: 415 }) {}
+export class UnsupportedMediaType extends Schema.TaggedError<UnsupportedMediaType>()('UnsupportedMediaType', { message: Schema.String }, { httpApiStatus: 415 }) {
+  get code() {
+    return 'unsupported_media_type' as const
+  }
+}
 
 /** Over a rate limit. `retryAfterSeconds` (whole seconds, at least 1) goes out as `retry-after`. */
 export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited', { message: Schema.String, retryAfterSeconds: Schema.Number }, { httpApiStatus: 429 }) {
+  get code() {
+    return 'rate_limited' as const
+  }
+
   static fromMs(message: string, retryAfterMs: number) {
     return new RateLimited({ message, retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)) })
   }
 }
 
-/** The mail provider failed: not the person's doing. */
+/** The mail provider failed: not the person's doing, so it has no `code` (as before). */
 export class MailUnavailable extends Schema.TaggedError<MailUnavailable>()('MailUnavailable', {}, { httpApiStatus: 503 }) {}
 
 /** Every domain failure class; `DomainFailure` is derived from this list, so the two cannot drift. */

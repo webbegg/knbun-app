@@ -5,12 +5,12 @@ import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { projectMembers, projects, teamMembers, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { createWorkspace } from '#layers/workspace/server/usecases/facades'
+import { createWorkspace } from '#layers/workspace/server/usecases/testing'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import { createMemberRepository } from '../infrastructure/member-repository'
-import { changeMemberRole, listMembers, removeMember } from './facades'
-import type { MemberDeps } from './facades'
+import { changeMemberRole, listMembers, removeMember } from './testing'
+import type { MemberDeps } from './testing'
 
 describe('members', () => {
   let db: Db

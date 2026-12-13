@@ -1,10 +1,10 @@
 import { Clock, Effect, Layer, Schema } from 'effect'
 import { Invalid } from '#layers/core/shared/errors'
-import { runFacade } from '#layers/core/server/facade'
+import { runUseCase } from '#layers/core/server/use-case-testing'
 import { clockAt } from '#layers/core/server/clock'
 import type { Tokens } from '#layers/auth/server/domain/ports'
 import { tokensLayer } from '#layers/auth/server/infrastructure/auth-layers'
-import type { TokenDeps } from '#layers/auth/server/usecases/token-facades'
+import type { TokenDeps } from '#layers/auth/server/usecases/tokens-testing'
 import type { WorkspaceRepository, Workspaces } from '#layers/workspace/server/domain/ports'
 import { workspacesLayer } from '#layers/workspace/server/infrastructure/workspaces-layer'
 import { CreateAgentPayload, CreateTokenPayload } from '../../shared/agents'
@@ -13,8 +13,8 @@ import type { AgentRepository, Agents } from '../domain/ports'
 import { agentsLayer } from '../infrastructure/agents-layer'
 import * as UseCases from './agents'
 
-// Promise facades over the Effect use-cases, with the old `(deps, ...args)` signatures, for
-// the use-case and MCP tests. Removed in T11 (D11).
+// The agents use-cases as Promises over test repositories, with `(deps, ...args)`
+// signatures, for the use-case and MCP tests. Failures reject as the tagged error.
 
 export interface AgentDeps {
   agents: AgentRepository
@@ -22,7 +22,7 @@ export interface AgentDeps {
   tokens: TokenDeps
 }
 
-const run = <A, E>(deps: AgentDeps, effect: Effect.Effect<A, E, Agents | Tokens | Workspaces>) => runFacade(effect.pipe(
+const run = <A, E>(deps: AgentDeps, effect: Effect.Effect<A, E, Agents | Tokens | Workspaces>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(agentsLayer(deps.agents), tokensLayer(deps.tokens.tokens), workspacesLayer(deps.workspaces))),
   Effect.provideService(Clock.Clock, clockAt(deps.tokens.now ?? Date.now))
 ))

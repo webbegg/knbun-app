@@ -73,7 +73,7 @@ describe('createIssueSchema', () => {
   })
 
   // MCP tools pass objects whose unset fields are undefined, as zod's .optional() allowed:
-  // the facades drop those keys first.
+  // their callers drop those keys first.
   it('accepts undefined for an optional field once withoutUndefined drops it', () => {
     expect(createIssueSchema.parse(withoutUndefined({ title: 'x', description: undefined, priority: undefined }))).toMatchObject({ title: 'x', priority: 0 })
   })

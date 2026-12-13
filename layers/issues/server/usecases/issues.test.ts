@@ -8,11 +8,11 @@ import { teamMembers, teams, workspaceMembers } from '#layers/workspace/server/d
 import { membershipTopic, workspaceTopic } from '#layers/core/shared/realtime'
 import { createCommentRepository } from '../infrastructure/comment-repository'
 import { issueActivity, issueComments, issues } from '../db/schema'
-import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/facades'
+import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/testing'
 import { createIssueRepository } from '../infrastructure/issue-repository'
-import { addComment, createIssue, deleteComment, deleteIssue, getIssue, getIssueTimeline, listDeletedIssues, listEventTopics, listTeamIssues, purgeDeletedIssues, restoreIssue, TRASH_DAYS, updateComment, updateIssue } from './facades'
+import { addComment, createIssue, deleteComment, deleteIssue, getIssue, getIssueTimeline, listDeletedIssues, listEventTopics, listTeamIssues, purgeDeletedIssues, restoreIssue, TRASH_DAYS, updateComment, updateIssue } from './testing'
 import type { IssueChange } from '../../shared/events'
-import type { IssueDeps } from './facades'
+import type { IssueDeps } from './testing'
 
 async function seedUser(db: Db, email: string) {
   const user = await createUserRepository(db).create({ id: crypto.randomUUID(), email, name: email, passwordHash: 'x' })

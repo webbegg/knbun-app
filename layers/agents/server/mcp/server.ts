@@ -1,6 +1,6 @@
 import { Cause, Context, Effect, Layer, Schema, SchemaIssue } from 'effect'
 import { McpProtocol, McpServer, Tool, Toolkit } from 'effect/ai'
-import { DomainError, Invalid, invalid, isDomainFailure, NotFound } from '#layers/core/shared/errors'
+import { Invalid, isDomainFailure, NotFound } from '#layers/core/shared/errors'
 import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
 import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import type { Events } from '#layers/core/server/realtime/service'
@@ -18,7 +18,7 @@ import { getWorkspaceShell, listMyWorkspaces } from '#layers/workspace/server/us
 import type { Workspaces } from '#layers/workspace/server/domain/ports'
 import { PROJECT_STATUSES } from '#layers/workspace/shared/domain'
 import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
-import { createVocabulary } from './vocabulary'
+import { createVocabulary, invalid } from './vocabulary'
 import type { Vocabulary } from './vocabulary'
 
 /**
@@ -75,7 +75,7 @@ const answer = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<string, 
   Effect.map(value => typeof value === 'string' ? value : JSON.stringify(value, null, 2)),
   Effect.catchCause((cause) => {
     const error = Cause.squash(cause)
-    if (error instanceof DomainError || isDomainFailure(error)) {
+    if (isDomainFailure(error)) {
       return Effect.fail(new ToolFailure({ message: error.message }))
     }
     return Effect.logError('[mcp] tool failed', cause).pipe(Effect.andThen(Effect.fail(new ToolFailure({ message: 'Internal error' }))))

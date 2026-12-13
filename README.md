@@ -44,10 +44,10 @@ A project with progress, milestones and status updates.
 ## Tech stack
 
 - [Nuxt 4](https://nuxt.com) (client-only SPA plus a Nitro API) and [Nuxt UI v4](https://ui.nuxt.com), Tailwind CSS 4
-- TypeScript, [Effect](https://effect.website) for use-cases and schemas, Zod for MCP tool inputs
+- TypeScript and [Effect](https://effect.website): the server (HttpApi, services and layers, use-cases), every schema, and the SPA's typed API client
 - [Drizzle ORM](https://orm.drizzle.team) on libsql (a local SQLite file, or Turso)
 - Pinia and Pinia Colada for client state and data fetching
-- [Model Context Protocol](https://modelcontextprotocol.io) SDK
+- [Model Context Protocol](https://modelcontextprotocol.io) through Effect's `McpServer`
 - Vitest for tests, ESLint (`@nuxt/eslint`) for linting, GitHub Actions for CI
 
 ## Quick start

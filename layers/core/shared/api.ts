@@ -11,8 +11,8 @@ import { AgentsApi } from '#layers/agents/shared/api'
 import { finishApi } from './http'
 
 /**
- * The knbun JSON API, served by the catch-all route `server/routes/api/[...].ts`. Each
- * domain adds its group (defined in its `shared/`) as it moves off the old Nitro routes,
- * which still answer their own paths until then.
+ * The knbun JSON API, served by the catch-all route `server/routes/api/[...].ts` and called
+ * by the SPA's client (`app/utils/api-client.ts`). Each domain defines its group in its
+ * `shared/api.ts`.
  */
 export const Api = finishApi(HttpApi.make('knbun').add(SessionApi).add(AuthApi).add(WorkspacesApi).add(IssuesApi).add(TeamsApi).add(MembersApi).add(LabelsApi).add(ProjectsApi).add(AgentsApi))

@@ -5,13 +5,13 @@ import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { teamMembers, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/facades'
+import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/testing'
 import { issues } from '#layers/issues/server/db/schema'
 import { createProjectRepository } from '../infrastructure/project-repository'
 import { createProjectUpdateRepository } from '../infrastructure/project-update-repository'
 import { createProjectMilestoneRepository } from '../infrastructure/project-milestone-repository'
-import { createProject, deleteProject, getProject, listProjects, updateProject } from './facades'
-import type { ProjectDeps } from './facades'
+import { createProject, deleteProject, getProject, listProjects, updateProject } from './testing'
+import type { ProjectDeps } from './testing'
 
 describe('projects', () => {
   let db: Db

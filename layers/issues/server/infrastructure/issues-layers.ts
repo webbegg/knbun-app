@@ -19,7 +19,7 @@ export const issueEventsOn = (origin: string | null) => Layer.effect(IssueEvents
   events => IssueEvents.of({ publish: (topic, change) => events.publish(topic, { ...change, origin }) })
 ))
 
-/** Over given Promise ports, for the facades (D11). */
+/** Over given Promise ports, for the use-case tests (`usecases/testing.ts`). */
 export const issuesLayer = (deps: { issues: IssueRepository, comments: CommentRepository, events: IssueEventPublisher }) => Layer.mergeAll(
   Layer.succeed(Issues, Issues.of(effectPort(Effect.succeed(deps.issues)))),
   Layer.succeed(Comments, Comments.of(effectPort(Effect.succeed(deps.comments)))),

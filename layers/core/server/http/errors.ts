@@ -50,13 +50,13 @@ const MAIL_UNAVAILABLE = 'We couldn\'t send the email. Try again in a minute.'
 /** The response for a domain failure: today's status, message and `data.code`. */
 export function domainErrorResponse(error: DomainFailure) {
   switch (error._tag) {
-    case 'NotFound': return errorResponse({ statusCode: 404, statusMessage: error.message, data: { code: 'not_found' } })
-    case 'Conflict': return errorResponse({ statusCode: 409, statusMessage: error.message, data: { code: 'conflict' } })
-    case 'Forbidden': return errorResponse({ statusCode: 403, statusMessage: error.message, data: { code: 'forbidden' } })
-    case 'Unauthorized': return errorResponse({ statusCode: 401, statusMessage: error.message, data: { code: 'unauthorized' } })
-    case 'Invalid': return errorResponse({ statusCode: 400, statusMessage: error.message, data: { code: 'invalid' } })
-    case 'UnsupportedMediaType': return errorResponse({ statusCode: 415, statusMessage: error.message, data: { code: 'unsupported_media_type' } })
-    case 'RateLimited': return errorResponse({ statusCode: 429, statusMessage: error.message, data: { code: 'rate_limited' }, headers: { 'retry-after': String(error.retryAfterSeconds) } })
+    case 'NotFound': return errorResponse({ statusCode: 404, statusMessage: error.message, data: { code: error.code } })
+    case 'Conflict': return errorResponse({ statusCode: 409, statusMessage: error.message, data: { code: error.code } })
+    case 'Forbidden': return errorResponse({ statusCode: 403, statusMessage: error.message, data: { code: error.code } })
+    case 'Unauthorized': return errorResponse({ statusCode: 401, statusMessage: error.message, data: { code: error.code } })
+    case 'Invalid': return errorResponse({ statusCode: 400, statusMessage: error.message, data: { code: error.code } })
+    case 'UnsupportedMediaType': return errorResponse({ statusCode: 415, statusMessage: error.message, data: { code: error.code } })
+    case 'RateLimited': return errorResponse({ statusCode: 429, statusMessage: error.message, data: { code: error.code }, headers: { 'retry-after': String(error.retryAfterSeconds) } })
     // The provider failed, not the person: no code, as today.
     case 'MailUnavailable': return errorResponse({ statusCode: 503, statusMessage: MAIL_UNAVAILABLE })
   }

@@ -1,7 +1,7 @@
 import { Clock, Effect, Layer, Schema } from 'effect'
 import { Invalid } from '#layers/core/shared/errors'
 import type { WorkspaceEvents } from '#layers/core/shared/realtime'
-import { runFacade } from '#layers/core/server/facade'
+import { runUseCase } from '#layers/core/server/use-case-testing'
 import { clockAt } from '#layers/core/server/clock'
 import { liveUpdatesFrom } from '#layers/core/server/realtime/live-updates'
 import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
@@ -13,8 +13,8 @@ import type { TeamRepository, Teams } from '../domain/ports'
 import { teamsLayer } from '../infrastructure/teams-layer'
 import * as UseCases from './teams'
 
-// Promise facades over the Effect use-cases, with the old `(deps, ...args)` signatures, for
-// the use-case tests. Removed in T11 (D11).
+// The teams use-cases as Promises over test repositories, with `(deps, ...args)`
+// signatures, for the use-case tests. Failures reject as the tagged error.
 
 export interface TeamDeps {
   teams: TeamRepository
@@ -26,7 +26,7 @@ export interface TeamDeps {
   now?: () => number
 }
 
-const run = <A, E>(deps: TeamDeps, effect: Effect.Effect<A, E, Teams | Workspaces | LiveUpdates>) => runFacade(effect.pipe(
+const run = <A, E>(deps: TeamDeps, effect: Effect.Effect<A, E, Teams | Workspaces | LiveUpdates>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
     teamsLayer(deps.teams),
     workspacesLayer(deps.workspaces),

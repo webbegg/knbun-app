@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
-import { DomainError } from '#layers/core/shared/errors'
+import { NotFound } from '#layers/core/shared/errors'
 import { users } from '../db/schema'
 import { createTokenRepository } from '../infrastructure/token-repository'
 import { TOKEN_PREFIX } from './tokens'
-import { authenticateToken, issueToken, revokeToken } from './token-facades'
-import type { TokenDeps } from './token-facades'
+import { authenticateToken, issueToken, revokeToken } from './tokens-testing'
+import type { TokenDeps } from './tokens-testing'
 
 describe('API tokens', () => {
   let db: Db
@@ -49,7 +49,7 @@ describe('API tokens', () => {
   it('only revokes a token that belongs to the given user', async () => {
     const { token, summary } = await issueToken(deps, 'bot', 'ci')
 
-    await expect(revokeToken(deps, 'someone-else', summary.id)).rejects.toBeInstanceOf(DomainError)
+    await expect(revokeToken(deps, 'someone-else', summary.id)).rejects.toBeInstanceOf(NotFound)
     expect(await authenticateToken(deps, token)).toBe('bot')
   })
 })

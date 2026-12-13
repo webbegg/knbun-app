@@ -1,7 +1,7 @@
 import { Clock, Effect, Layer, Schema, SchemaIssue } from 'effect'
 import { Invalid } from '#layers/core/shared/errors'
 import type { WorkspaceEvents } from '#layers/core/shared/realtime'
-import { runFacade } from '#layers/core/server/facade'
+import { runUseCase } from '#layers/core/server/use-case-testing'
 import { clockAt } from '#layers/core/server/clock'
 import { liveUpdatesFrom } from '#layers/core/server/realtime/live-updates'
 import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
@@ -21,8 +21,8 @@ import type { ProjectMilestoneRepository, ProjectMilestones, ProjectRepository, 
 import { projectsPortsLayer } from '../infrastructure/projects-layer'
 import * as UseCases from './projects'
 
-// Promise facades over the Effect use-cases, with the old `(deps, ...args)` signatures, for
-// the use-case tests and the MCP server (until T8). Removed in T11 (D11).
+// The projects use-cases as Promises over test repositories, with `(deps, ...args)`
+// signatures, for the use-case tests. Failures reject as the tagged error.
 
 export interface ProjectDeps {
   projects: ProjectRepository
@@ -43,7 +43,7 @@ export interface ProjectDeps {
 
 type Services = Projects | ProjectMilestones | ProjectUpdates | Workspaces | LiveUpdates
 
-const run = <A, E>(deps: ProjectDeps, effect: Effect.Effect<A, E, Services>) => runFacade(effect.pipe(
+const run = <A, E>(deps: ProjectDeps, effect: Effect.Effect<A, E, Services>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
     projectsPortsLayer(deps),
     workspacesLayer(deps.workspaces),

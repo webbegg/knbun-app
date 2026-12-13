@@ -6,7 +6,7 @@ import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
-import { authenticateToken } from '#layers/auth/server/usecases/token-facades'
+import { authenticateToken } from '#layers/auth/server/usecases/tokens-testing'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 
 // Parity with the old Nitro routes (layers/agents/server/api/...): same paths, statuses and bodies.

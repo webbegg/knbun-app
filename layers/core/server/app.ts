@@ -3,8 +3,7 @@ import type { Effect } from 'effect'
 import type { H3Event } from 'h3'
 import { HttpApiBuilder } from 'effect/http-api'
 import { Api } from '#layers/core/shared/api'
-import { Db } from '#layers/core/server/db/service'
-import type { Db as Database } from '#layers/core/server/db/client'
+import type { Db } from '#layers/core/server/db/service'
 import { Mail } from '#layers/core/server/mail/service'
 import type { Mailer } from '#layers/core/server/mail/mailer'
 import { Events } from '#layers/core/server/realtime/service'
@@ -41,9 +40,11 @@ import type { McpHandler } from '#layers/agents/server/mcp/handler'
 
 /** What the app is built from: the live values in Nitro, test doubles in tests. */
 export interface AppDeps {
-  db: { open: () => Database, ready: () => Promise<void> }
+  /** `Db.layer(runtimeConfig.db)` in Nitro, `Db.layerReady(createTestDb())` in tests. */
+  db: Layer.Layer<Db>
   mailer: Mailer
-  bus: EventBus<Record<string, unknown>>
+  /** A bus to observe in tests; by default the app makes its own. */
+  bus?: EventBus<Record<string, unknown>>
   rateLimiter: (name: string, options: { max: number, windowMs: number }) => RateLimiter
   trustProxy: boolean
   /** The origin email links point at, for a request (see `AppUrl`). */
@@ -58,9 +59,9 @@ export function makeAppLayer(deps: AppDeps) {
 
 function coreLayer(deps: AppDeps) {
   return Layer.mergeAll(
-    Db.layerFrom(deps.db.open, deps.db.ready),
+    deps.db,
     Mail.layerFrom(deps.mailer),
-    Events.layerFrom(deps.bus),
+    deps.bus === undefined ? Events.layer() : Events.layerFrom(deps.bus),
     RequestIp.layer({ trustProxy: deps.trustProxy }),
     AppUrl.layerFrom(deps.appUrl),
     RateLimiters.layerFrom(deps.rateLimiter),

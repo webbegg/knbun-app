@@ -1,9 +1,12 @@
-import { invalid } from '#layers/core/shared/errors'
+import { Invalid } from '#layers/core/shared/errors'
 import { nameKey } from '#layers/core/shared/names'
 import { PRIORITIES } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
 import { NOBODY_WORDS, SELF_WORD } from '../../shared/agents'
+
+/** What the vocabulary throws for a name it cannot resolve; the tool answers with its message. */
+export const invalid = (message: string) => new Invalid({ message })
 
 /** An issue as an agent reads it: names, not ids. */
 export interface IssueSummary {

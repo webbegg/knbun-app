@@ -1,4 +1,5 @@
 import type { Db as Database } from './db/client'
+import { Db } from './db/service'
 import { createEventBus } from './realtime/bus'
 import { createRateLimiter } from './http/rate-limit'
 import type { RateLimiter } from './http/rate-limit'
@@ -36,7 +37,7 @@ export function makeTestApp(database: Database, overrides: Partial<AppDeps> = {}
 /** What `makeTestApp` builds the app from, for tests that build a part of it (e.g. `makeAppLayer`). */
 export function testAppDeps(database: Database, overrides: Partial<AppDeps> = {}): AppDeps {
   return {
-    db: { open: () => database, ready: async () => {} },
+    db: Db.layerReady(database),
     mailer: { send: async () => {} },
     bus: createEventBus(),
     rateLimiter: rateLimiterRegistry(),
