@@ -69,18 +69,28 @@ export function createsParentCycle(issueId: string, parentId: string | null, par
 }
 
 /**
- * The parents of issue `id`, from the top one down (the breadcrumb). It stops at a parent
- * missing from `issues` (deleted, not loaded) and at a corrupt loop.
+ * The parents of `issue`, from the top one down (the breadcrumb), looked up in `issues`.
+ * The walk starts from the issue itself, so it works for one that isn't in the list (a
+ * deleted issue). `cut` is true when a parent is missing from the list (deleted, not
+ * loaded): the chain shown is only the part below it. A corrupt loop stops the walk.
  */
-export function ancestorsOfIssue<T extends { id: string, parentId: string | null }>(issues: readonly T[], id: string): T[] {
+export function ancestorsOfIssue<T extends { id: string, parentId: string | null }>(
+  issues: readonly T[],
+  issue: { id: string, parentId: string | null }
+): { chain: T[], cut: boolean } {
   const byId = new Map(issues.map(i => [i.id, i]))
   const chain: T[] = []
-  const seen = new Set([id])
-  for (let parent = byId.get(byId.get(id)?.parentId ?? ''); parent && !seen.has(parent.id); parent = byId.get(parent.parentId ?? '')) {
+  const seen = new Set([issue.id])
+  for (let parentId = issue.parentId; parentId && !seen.has(parentId);) {
+    const parent = byId.get(parentId)
+    if (!parent) {
+      return { chain, cut: true }
+    }
     seen.add(parent.id)
     chain.unshift(parent)
+    parentId = parent.parentId
   }
-  return chain
+  return { chain, cut: false }
 }
 
 /** Creation first, then activity and comments in time order. */

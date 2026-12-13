@@ -38,8 +38,9 @@ registerCommands('issues:trash', () => ({
 const { data: teamIssues } = useTeamIssuesQuery(slug, () => props.team.key)
 const children = computed(() => (teamIssues.value ?? []).filter(i => i.parentId === props.issue.id))
 const parent = computed(() => props.issue.parentId ? teamIssues.value?.find(i => i.id === props.issue.parentId) : undefined)
-// Its parents, top one first, so the breadcrumb traces where it sits.
-const ancestors = computed(() => ancestorsOfIssue(teamIssues.value ?? [], props.issue.id))
+// Its parents, top one first, so the breadcrumb traces where it sits. Until the team list
+// is in, nothing is shown, rather than a false cut.
+const path = computed(() => teamIssues.value ? ancestorsOfIssue(teamIssues.value, props.issue) : { chain: [], cut: false })
 
 useHead({ title: () => `${props.issue.identifier} ${props.issue.title}` })
 
@@ -68,36 +69,52 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
     <template #header>
       <UDashboardNavbar>
         <template #title>
-          <NuxtLink
-            :to="teamIssuesPath"
-            class="text-muted hover:text-highlighted"
+          <nav
+            aria-label="Breadcrumb"
+            class="flex min-w-0 items-center gap-1.5"
           >
-            {{ team.name }}
-          </NuxtLink>
-          <template
-            v-for="ancestor in ancestors"
-            :key="ancestor.id"
-          >
+            <NuxtLink
+              :to="teamIssuesPath"
+              class="truncate text-muted hover:text-highlighted"
+            >
+              {{ team.name }}
+            </NuxtLink>
+            <template v-if="path.cut">
+              <UIcon
+                name="i-lucide-chevron-right"
+                class="size-3.5 shrink-0 text-dimmed"
+              />
+              <span
+                class="shrink-0 text-dimmed"
+                title="A parent issue above here was deleted"
+                aria-label="A deleted parent issue"
+              >…</span>
+            </template>
+            <template
+              v-for="ancestor in path.chain"
+              :key="ancestor.id"
+            >
+              <UIcon
+                name="i-lucide-chevron-right"
+                class="size-3.5 shrink-0 text-dimmed"
+              />
+              <NuxtLink
+                :to="`/${slug}/issue/${ancestor.identifier}`"
+                :title="`${ancestor.identifier} ${ancestor.title}`"
+                class="truncate text-muted hover:text-highlighted"
+              >
+                {{ ancestor.identifier }}
+              </NuxtLink>
+            </template>
             <UIcon
               name="i-lucide-chevron-right"
-              class="size-3 shrink-0 text-dimmed"
+              class="size-3.5 shrink-0 text-dimmed"
             />
-            <NuxtLink
-              :to="`/${slug}/issue/${ancestor.identifier}`"
-              :title="ancestor.title"
-              class="shrink-0 text-muted hover:text-highlighted"
-            >
-              {{ ancestor.identifier }}
-            </NuxtLink>
-          </template>
-          <UIcon
-            name="i-lucide-chevron-right"
-            class="size-3 shrink-0 text-dimmed"
-          />
-          <span
-            class="text-highlighted"
-            aria-current="page"
-          >{{ issue.identifier }}</span>
+            <span
+              class="shrink-0 text-highlighted"
+              aria-current="page"
+            >{{ issue.identifier }}</span>
+          </nav>
         </template>
       </UDashboardNavbar>
     </template>

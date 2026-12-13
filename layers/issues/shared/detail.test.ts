@@ -65,22 +65,28 @@ describe('ancestorsOfIssue', () => {
   // a ← b ← c
   const team = [issue('a', null), issue('b', 'a'), issue('c', 'b'), issue('d', null)]
 
+  const ids = (path: { chain: { id: string }[], cut: boolean }) => ({ chain: path.chain.map(i => i.id), cut: path.cut })
+
   it('lists the parents from the top one down, without the issue itself', () => {
-    expect(ancestorsOfIssue(team, 'c').map(i => i.id)).toEqual(['a', 'b'])
-    expect(ancestorsOfIssue(team, 'b').map(i => i.id)).toEqual(['a'])
+    expect(ids(ancestorsOfIssue(team, issue('c', 'b')))).toEqual({ chain: ['a', 'b'], cut: false })
+    expect(ids(ancestorsOfIssue(team, issue('b', 'a')))).toEqual({ chain: ['a'], cut: false })
   })
 
-  it('is empty for a top-level or unknown issue', () => {
-    expect(ancestorsOfIssue(team, 'd')).toEqual([])
-    expect(ancestorsOfIssue(team, 'zz')).toEqual([])
+  it('is empty for a top-level issue', () => {
+    expect(ids(ancestorsOfIssue(team, issue('d', null)))).toEqual({ chain: [], cut: false })
   })
 
-  it('stops where a parent is not in the list (deleted or not loaded)', () => {
-    expect(ancestorsOfIssue([issue('b', 'gone'), issue('c', 'b')], 'c').map(i => i.id)).toEqual(['b'])
+  it('starts from the issue itself, so one missing from the list (deleted) still has its parents', () => {
+    expect(ids(ancestorsOfIssue(team, issue('deleted', 'b')))).toEqual({ chain: ['a', 'b'], cut: false })
+  })
+
+  it('says where the chain is cut by a parent missing from the list', () => {
+    expect(ids(ancestorsOfIssue([issue('b', 'gone'), issue('c', 'b')], issue('c', 'b')))).toEqual({ chain: ['b'], cut: true })
+    expect(ids(ancestorsOfIssue([], issue('c', 'gone')))).toEqual({ chain: [], cut: true })
   })
 
   it('stops on a corrupt loop instead of spinning', () => {
-    expect(ancestorsOfIssue([issue('x', 'y'), issue('y', 'x'), issue('z', 'x')], 'z').map(i => i.id)).toEqual(['y', 'x'])
+    expect(ids(ancestorsOfIssue([issue('x', 'y'), issue('y', 'x')], issue('z', 'x')))).toEqual({ chain: ['y', 'x'], cut: false })
   })
 })
 
