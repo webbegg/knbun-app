@@ -1,7 +1,9 @@
 import { Effect, Layer } from 'effect'
 import { Db } from '#layers/core/server/db/service'
-import { EmailVerifications, Users } from '../domain/ports'
-import type { EmailVerificationRepository, UserRepository } from '../domain/ports'
+import { effectPort } from '#layers/core/server/db/port'
+import { EmailVerifications, Tokens, Users } from '../domain/ports'
+import type { EmailVerificationRepository, TokenRepository, UserRepository } from '../domain/ports'
+import { createTokenRepository } from './token-repository'
 import { createUserRepository } from './user-repository'
 import { createEmailVerificationRepository } from './email-verification-repository'
 
@@ -36,6 +38,12 @@ export const AuthPortsLive = Layer.mergeAll(
   Layer.effect(Users, Effect.map(Effect.service(Db), db => usersFrom(Effect.map(db.client, createUserRepository)))),
   Layer.effect(EmailVerifications, Effect.map(Effect.service(Db), db => emailVerificationsFrom(Effect.map(db.client, createEmailVerificationRepository))))
 )
+
+/** API tokens, over the app's database. */
+export const TokensLive = Layer.effect(Tokens, Effect.map(Effect.service(Db), db => Tokens.of(effectPort(Effect.map(db.client, createTokenRepository)))))
+
+/** Over a given repository, for the Promise facades (D11). */
+export const tokensLayer = (repository: TokenRepository) => Layer.succeed(Tokens, Tokens.of(effectPort(Effect.succeed(repository))))
 
 /** Over given repositories, for tests. */
 export const authPortsLayer = (repositories: { users: UserRepository, verifications: EmailVerificationRepository }) => Layer.mergeAll(

@@ -4,8 +4,9 @@ import type { Db } from '#layers/core/server/db/client'
 import { DomainError } from '#layers/core/shared/errors'
 import { users } from '../db/schema'
 import { createTokenRepository } from '../infrastructure/token-repository'
-import { TOKEN_PREFIX, authenticateToken, issueToken, revokeToken } from './tokens'
-import type { TokenDeps } from './tokens'
+import { TOKEN_PREFIX } from './tokens'
+import { authenticateToken, issueToken, revokeToken } from './token-facades'
+import type { TokenDeps } from './token-facades'
 
 describe('API tokens', () => {
   let db: Db
