@@ -5,7 +5,7 @@ import type { DocKind, DocRevision, UpdateDocInput } from '#layers/docs/shared/d
 import { ancestorsOf, buildDocTree } from '#layers/docs/shared/tree'
 import { savedDraft, syncDraft } from '#layers/docs/shared/draft'
 import type { Draft } from '#layers/docs/shared/draft'
-import { serialSaves } from '#layers/docs/shared/save-queue'
+import { SAVE_WAIT_MS, serialSaves } from '#layers/docs/shared/save-queue'
 
 defineOptions({ name: 'DocPage' })
 
@@ -110,14 +110,19 @@ const queueBodySave = serialSaves(async (docId, text) => {
 /** Saves the body if it changed; true when there is nothing left unsaved. */
 function saveBody(): Promise<boolean> {
   const current = doc.value
+  if (body.value.length <= DOC_BODY_MAX) {
+    toast.remove('doc-too-long')
+  }
   if (!current || body.value === current.body) {
     return Promise.resolve(true)
   }
   if (body.value.length > DOC_BODY_MAX) {
+    // It stays until the text fits: it is why the page won't save or let you leave.
     toast.add({
       id: 'doc-too-long',
+      duration: 0,
       title: 'This document is too long to save',
-      description: `Shorten it to ${DOC_BODY_MAX.toLocaleString()} characters or fewer (it has ${body.value.length.toLocaleString()}).`,
+      description: `Your text is kept here, but it isn't saved and you can't leave this page until it is ${DOC_BODY_MAX.toLocaleString()} characters or fewer.`,
       color: 'error',
       icon: 'i-lucide-circle-alert'
     })
@@ -126,9 +131,20 @@ function saveBody(): Promise<boolean> {
   return queueBodySave(current.id, body.value)
 }
 
-// Leaving (or moving to another document) waits for the text to be saved; if it can't be
-// (a conflict, an error), the page stays, with the text and the toast saying why.
-const saveBeforeLeaving = async () => (await saveBody()) ? undefined : false
+/** Saves before leaving; a save that doesn't answer in time keeps the page and says so. */
+async function saveBeforeLeaving() {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), 2 * SAVE_WAIT_MS)
+  })
+  const saved = await Promise.race([saveBody(), timedOut])
+  clearTimeout(timer)
+  if (saved === 'timeout') {
+    toast.add({ id: 'doc-save-slow', title: 'Still saving', description: 'The server hasn\'t answered yet. Your text is kept here; try again in a moment.', color: 'warning', icon: 'i-lucide-loader' })
+    return false
+  }
+  return saved ? undefined : false
+}
 onBeforeRouteLeave(saveBeforeLeaving)
 onBeforeRouteUpdate((to, from) => to.params.id === from.params.id ? undefined : saveBeforeLeaving())
 // Closing or reloading the tab with unsaved text asks first.
