@@ -42,7 +42,15 @@ export const apiTokens = sqliteTable('api_tokens', {
   prefix: text('prefix').notNull(),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().default(sql`(unixepoch() * 1000)`),
   lastUsedAt: integer('last_used_at', { mode: 'timestamp_ms' }),
-  revokedAt: integer('revoked_at', { mode: 'timestamp_ms' })
+  revokedAt: integer('revoked_at', { mode: 'timestamp_ms' }),
+  /**
+   * The agent session a session token is bound to (M2 D7). A plain id: auth depends only on
+   * core, so it doesn't reference the agents layer's table (D14); the agents layer revokes it.
+   */
+  sessionId: text('session_id'),
+  /** When a session token stops working; null for a regular token. */
+  expiresAt: integer('expires_at', { mode: 'timestamp_ms' })
 }, t => [
-  index('api_tokens_user_idx').on(t.userId)
+  index('api_tokens_user_idx').on(t.userId),
+  index('api_tokens_session_idx').on(t.sessionId)
 ])

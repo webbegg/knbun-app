@@ -56,8 +56,11 @@ export function createAgentRepository(db: Db): AgentRepository {
         db.run(sql`DELETE FROM project_members WHERE user_id = ${agentId}
           AND project_id IN (SELECT id FROM projects WHERE workspace_id = ${workspaceId})`),
         db.delete(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, agentId))),
-        // An agent belongs to exactly one workspace, so all of its tokens go.
-        db.update(apiTokens).set({ revokedAt: new Date(at) }).where(and(eq(apiTokens.userId, agentId), isNull(apiTokens.revokedAt)))
+        // An agent belongs to exactly one workspace, so all of its tokens go, session tokens too,
+        // and its open sessions end (M2 S2: the `revoke` event, so state error).
+        db.update(apiTokens).set({ revokedAt: new Date(at) }).where(and(eq(apiTokens.userId, agentId), isNull(apiTokens.revokedAt))),
+        db.run(sql`UPDATE agent_sessions SET state = 'error', summary = 'The agent was removed', completed_at = ${at}, updated_at = ${at}
+          WHERE agent_id = ${agentId} AND workspace_id = ${workspaceId} AND state NOT IN ('complete', 'error', 'stale')`)
       ])
     }
   }

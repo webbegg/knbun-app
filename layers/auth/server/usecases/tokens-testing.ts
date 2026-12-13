@@ -21,8 +21,14 @@ const run = <A, E>(deps: TokenDeps, effect: Effect.Effect<A, E, Tokens>) => runU
 export const issueToken = (deps: TokenDeps, userId: string, name: string): Promise<{ token: string, summary: TokenSummary }> =>
   run(deps, UseCases.issueToken(userId, name))
 
-export const authenticateToken = (deps: TokenDeps, token: string): Promise<string> =>
+export const authenticateToken = (deps: TokenDeps, token: string): Promise<{ userId: string, sessionId: string | null }> =>
   run(deps, UseCases.authenticateToken(token))
+
+export const issueSessionToken = (deps: TokenDeps, userId: string, sessionId: string, expiresAt: number): Promise<string> =>
+  run(deps, UseCases.issueSessionToken(userId, sessionId, expiresAt))
+
+export const revokeSessionTokens = (deps: TokenDeps, sessionId: string): Promise<void> =>
+  run(deps, UseCases.revokeSessionTokens(sessionId))
 
 export const revokeToken = (deps: TokenDeps, userId: string, tokenId: string): Promise<void> =>
   run(deps, UseCases.revokeToken(userId, tokenId))

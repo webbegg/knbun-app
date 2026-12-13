@@ -5,17 +5,17 @@ import type { TokenRepository } from '../domain/ports'
 
 export function createTokenRepository(db: Db): TokenRepository {
   return {
-    async create({ createdAt, ...token }) {
-      await db.insert(apiTokens).values({ ...token, createdAt: new Date(createdAt) })
+    async create({ createdAt, expiresAt, ...token }) {
+      await db.insert(apiTokens).values({ ...token, createdAt: new Date(createdAt), expiresAt: expiresAt === undefined ? null : new Date(expiresAt) })
     },
 
     async findActiveByHash(tokenHash) {
       const [row] = await db
-        .select({ id: apiTokens.id, userId: apiTokens.userId, lastUsedAt: apiTokens.lastUsedAt })
+        .select({ id: apiTokens.id, userId: apiTokens.userId, lastUsedAt: apiTokens.lastUsedAt, sessionId: apiTokens.sessionId, expiresAt: apiTokens.expiresAt })
         .from(apiTokens)
         .where(and(eq(apiTokens.tokenHash, tokenHash), isNull(apiTokens.revokedAt)))
         .limit(1)
-      return row && { ...row, lastUsedAt: row.lastUsedAt?.getTime() ?? null }
+      return row && { ...row, lastUsedAt: row.lastUsedAt?.getTime() ?? null, expiresAt: row.expiresAt?.getTime() ?? null }
     },
 
     async markUsed(id, at) {
@@ -36,9 +36,13 @@ export function createTokenRepository(db: Db): TokenRepository {
           lastUsedAt: apiTokens.lastUsedAt
         })
         .from(apiTokens)
-        .where(and(inArray(apiTokens.userId, [...userIds]), isNull(apiTokens.revokedAt)))
+        .where(and(inArray(apiTokens.userId, [...userIds]), isNull(apiTokens.revokedAt), isNull(apiTokens.sessionId)))
         .orderBy(asc(apiTokens.createdAt))
       return rows.map(row => ({ ...row, createdAt: row.createdAt.getTime(), lastUsedAt: row.lastUsedAt?.getTime() ?? null }))
+    },
+
+    async revokeForSession(sessionId, at) {
+      await db.update(apiTokens).set({ revokedAt: new Date(at) }).where(and(eq(apiTokens.sessionId, sessionId), isNull(apiTokens.revokedAt)))
     },
 
     async revoke(id, userId, at) {

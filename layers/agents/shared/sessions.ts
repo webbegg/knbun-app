@@ -1,0 +1,144 @@
+import { Schema } from 'effect'
+
+/**
+ * Agent sessions (M2 S2): one external agent run started from knbun. A pure state machine
+ * drives them; "stale" is read lazily from the clock (D5). Shared by the server and the SPA.
+ */
+
+export const SESSION_STATES = ['pending', 'active', 'awaitingInput', 'complete', 'error', 'stale'] as const
+export type SessionState = typeof SESSION_STATES[number]
+export const FINAL_SESSION_STATES: ReadonlySet<SessionState> = new Set(['complete', 'error', 'stale'])
+export const isFinalSessionState = (state: SessionState) => FINAL_SESSION_STATES.has(state)
+
+export const ACTIVITY_KINDS = ['thought', 'action', 'elicitation', 'response', 'error'] as const
+export type ActivityKind = typeof ACTIVITY_KINDS[number]
+export const ARTIFACT_KINDS = ['pr', 'issue', 'document', 'link'] as const
+export type ArtifactKind = typeof ARTIFACT_KINDS[number]
+export const SESSION_TOOLS = ['claude-code', 'codex'] as const
+export type SessionTool = typeof SESSION_TOOLS[number]
+export const SESSION_OUTCOMES = ['success', 'failed'] as const
+export type SessionOutcome = typeof SESSION_OUTCOMES[number]
+
+/** How long a session token works. */
+export const SESSION_TOKEN_TTL_MS = 12 * 60 * 60 * 1000
+/** A pending session with no call for this long is stale. */
+export const STALE_PENDING_MS = 60 * 60 * 1000
+/** An active or awaiting session with no call for this long is stale. */
+export const STALE_IDLE_MS = 4 * 60 * 60 * 1000
+/** `last_call_at` is written at most this often (state changes are written at once). */
+export const LAST_CALL_WRITE_EVERY_MS = 60_000
+export const ACTIVITY_BODY_MAX = 4000
+export const SUMMARY_MAX = 4000
+export const ARTIFACT_TITLE_MAX = 200
+export const ARTIFACT_URL_MAX = 2000
+export const ACTIVITIES_PER_SESSION_MAX = 500
+export const ARTIFACTS_PER_SESSION_MAX = 50
+/** Sessions per workspace whose effective state is not final. */
+export const OPEN_SESSIONS_PER_WORKSPACE_MAX = 200
+
+export type SessionEvent
+  = | { type: 'tokenUsed' }
+    | { type: 'activity', kind: ActivityKind }
+    | { type: 'complete', outcome: SessionOutcome }
+    | { type: 'revoke', reason: string }
+
+/**
+ * The state after `event`, or null when the session is final and refuses it. Only an
+ * activity takes a session out of awaitingInput; any authenticated call (`tokenUsed`)
+ * only starts a pending one.
+ */
+export function nextSessionState(state: SessionState, event: SessionEvent): SessionState | null {
+  if (isFinalSessionState(state)) {
+    return null
+  }
+  switch (event.type) {
+    case 'tokenUsed':
+      return state === 'pending' ? 'active' : state
+    case 'activity':
+      return event.kind === 'elicitation' ? 'awaitingInput' : 'active'
+    case 'complete':
+      return 'complete'
+    case 'revoke':
+      return 'error'
+  }
+}
+
+/** The state as of `now`: an open session idle too long, or past its token's expiry, is stale. */
+export function effectiveSessionState(session: { state: SessionState, lastCallAt: number, expiresAt: number }, now: number): SessionState {
+  if (isFinalSessionState(session.state)) {
+    return session.state
+  }
+  const idle = now - session.lastCallAt
+  if (now >= session.expiresAt || idle >= (session.state === 'pending' ? STALE_PENDING_MS : STALE_IDLE_MS)) {
+    return 'stale'
+  }
+  return session.state
+}
+
+const Person = Schema.Struct({ id: Schema.String, name: Schema.String })
+
+export const SessionActivity = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(ACTIVITY_KINDS),
+  body: Schema.String,
+  createdAt: Schema.Number
+})
+export type SessionActivity = typeof SessionActivity.Type
+
+export const SessionArtifact = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(ARTIFACT_KINDS),
+  url: Schema.NullOr(Schema.String),
+  /** An issue identifier, for kind `issue`. */
+  issue: Schema.NullOr(Schema.String),
+  documentId: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  createdAt: Schema.Number
+})
+export type SessionArtifact = typeof SessionArtifact.Type
+
+export const Session = Schema.Struct({
+  id: Schema.String,
+  /** The effective state (stale is read from the clock). */
+  state: Schema.Literals(SESSION_STATES),
+  targetKind: Schema.Literals(['issue', 'project']),
+  /** The issue identifier or project name when the session was opened. */
+  targetLabel: Schema.String,
+  /** The target issue's identifier today, or null once it is deleted (or for a project). */
+  issue: Schema.NullOr(Schema.String),
+  /** The project when the session was opened (snapshot), or null. */
+  projectId: Schema.NullOr(Schema.String),
+  agent: Person,
+  createdBy: Schema.NullOr(Person),
+  tool: Schema.Literals(SESSION_TOOLS),
+  summary: Schema.NullOr(Schema.String),
+  outcome: Schema.NullOr(Schema.Literals(SESSION_OUTCOMES)),
+  createdAt: Schema.Number,
+  lastCallAt: Schema.Number,
+  expiresAt: Schema.Number,
+  completedAt: Schema.NullOr(Schema.Number),
+  activityCount: Schema.Number,
+  artifactCount: Schema.Number,
+  /** The newest activity, e.g. the question an awaiting session asks. */
+  lastActivity: Schema.NullOr(SessionActivity)
+})
+export type Session = typeof Session.Type
+export const Sessions = Schema.mutable(Schema.Array(Session))
+
+export const SessionDetail = Schema.Struct({
+  ...Session.fields,
+  activities: Schema.mutable(Schema.Array(SessionActivity)),
+  artifacts: Schema.mutable(Schema.Array(SessionArtifact))
+})
+export type SessionDetail = typeof SessionDetail.Type
+
+export const CreateSessionPayload = Schema.Struct({
+  target: Schema.Union([Schema.Struct({ issue: Schema.String }), Schema.Struct({ projectId: Schema.String })]),
+  agentId: Schema.String,
+  tool: Schema.Literals(SESSION_TOOLS)
+})
+export type CreateSessionInput = typeof CreateSessionPayload.Encoded
+
+/** A new session with its token: the secret is here and nowhere else. */
+export const CreatedSession = Schema.Struct({ session: Session, token: Schema.String })
+export type CreatedSession = typeof CreatedSession.Type

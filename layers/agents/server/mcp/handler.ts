@@ -300,7 +300,7 @@ export function makeMcpHandler<E>(
       await runtime.runPromise(Effect.logError('[mcp] authentication failed', authenticated.cause))
       return jsonRpcError(500, 'Internal error')
     }
-    const userId = authenticated.value
+    const { userId } = authenticated.value
     const allowed = limit.requests.consume(userId)
     if (!allowed.ok) {
       return jsonRpcError(429, 'Too many requests', retryAfter(allowed.retryAfterMs / 1000))

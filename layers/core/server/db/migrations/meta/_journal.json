@@ -120,6 +120,13 @@
       "when": 1797185907962,
       "tag": "0016_project_repo_url",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797197704362,
+      "tag": "0017_agent_sessions",
+      "breakpoints": true
     }
   ]
 }

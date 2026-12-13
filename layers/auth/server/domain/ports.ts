@@ -67,12 +67,14 @@ export interface EmailVerificationRepository {
 export type { TokenSummary }
 
 export interface TokenRepository {
-  create(token: { id: string, userId: string, name: string, tokenHash: string, prefix: string, createdAt: number }): Promise<void>
-  /** The active (not revoked) token with this hash. */
-  findActiveByHash(tokenHash: string): Promise<{ id: string, userId: string, lastUsedAt: number | null } | undefined>
+  create(token: { id: string, userId: string, name: string, tokenHash: string, prefix: string, createdAt: number, sessionId?: string, expiresAt?: number }): Promise<void>
+  /** The active (not revoked) token with this hash, expired or not. */
+  findActiveByHash(tokenHash: string): Promise<{ id: string, userId: string, lastUsedAt: number | null, sessionId: string | null, expiresAt: number | null } | undefined>
   markUsed(id: string, at: number): Promise<void>
-  /** Active tokens of these users, oldest first. */
+  /** Active regular (not session) tokens of these users, oldest first. */
   listForUsers(userIds: readonly string[]): Promise<TokenSummary[]>
+  /** Revokes every active token bound to the session. */
+  revokeForSession(sessionId: string, at: number): Promise<void>
   /** Revokes the token if it is active and belongs to the user. Returns whether it did. */
   revoke(id: string, userId: string, at: number): Promise<boolean>
 }
