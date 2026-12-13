@@ -6,6 +6,7 @@ import { finishApi } from '#layers/core/shared/http'
 import { makeApiHandler } from './handler'
 import { respondErrors } from './errors'
 import { handleForTest } from './testing'
+import { DatabaseUnavailable } from '../db/service'
 
 const failures = {
   not_found: () => new NotFound({ message: 'No such issue' }),
@@ -23,6 +24,7 @@ class Probe extends HttpApiGroup.make('probe').add(
   HttpApiEndpoint.post('echo', '/api/probe/echo', { payload: Schema.Struct({ name: Schema.NonEmptyString, size: Schema.Number }), success: Schema.Struct({ name: Schema.String }) }),
   HttpApiEndpoint.post('secret', '/api/probe/secret', { payload: Schema.Struct({ password: Schema.String.check(Schema.isMaxLength(4)), pin: Schema.Number }), success: Schema.String }),
   HttpApiEndpoint.get('defect', '/api/probe/defect', { success: Schema.String }),
+  HttpApiEndpoint.get('database', '/api/probe/database', { success: Schema.String }),
   HttpApiEndpoint.get('escaped', '/api/probe/escaped', { success: Schema.String }),
   HttpApiEndpoint.get('lookalike', '/api/probe/lookalike', { success: Schema.String })
 ) {}
@@ -34,6 +36,7 @@ const ProbeHandlers = HttpApiBuilder.group(ProbeApi, 'probe', handlers => handle
   .handle('echo', ({ payload }) => Effect.succeed({ name: payload.name }))
   .handle('secret', () => Effect.succeed('ok'))
   .handle('defect', () => Effect.die(new Error('secret internal detail')))
+  .handle('database', () => Effect.die(new DatabaseUnavailable(2.2, new Error('secret: libsql://token@host'))))
   // A handler that forgot respondErrors and let a domain failure through as a defect.
   .handle('escaped', () => Effect.die(new NotFound({ message: 'No such team' })))
   .handle('lookalike', () => Effect.die(Object.assign(new Error('internal'), { _tag: 'NotFound' }))))
@@ -114,6 +117,23 @@ describe('API error responses', () => {
     expect(text).not.toContain('secret')
     expect(JSON.parse(text)).toEqual({ error: true, url: 'http://localhost/api/probe/defect', statusCode: 500, statusMessage: 'Server Error', message: 'Server Error' })
     expect(log).toHaveBeenCalled()
+    log.mockRestore()
+  })
+
+  it('answers an unavailable database with 503 and retry-after, leaking nothing', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await call('/api/probe/database')
+    expect(response.status).toBe(503)
+    expect(response.headers.get('retry-after')).toBe('3')
+    const text = await response.text()
+    expect(text).not.toContain('secret')
+    expect(JSON.parse(text)).toEqual({
+      error: true,
+      url: 'http://localhost/api/probe/database',
+      statusCode: 503,
+      statusMessage: 'Service Unavailable',
+      message: 'Service Unavailable'
+    })
     log.mockRestore()
   })
 
