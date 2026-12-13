@@ -1,4 +1,6 @@
 // S5: the agent calls a knbun tool served in-process through an SDK MCP server.
+// zod is the SDK's peer and no longer an app dependency: `pnpm add -D zod @modelcontextprotocol/sdk`
+// before re-running (see docs/research/agent-runtime-spike.md).
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { runAgent, summary, writeReport } from './runtime.ts'
