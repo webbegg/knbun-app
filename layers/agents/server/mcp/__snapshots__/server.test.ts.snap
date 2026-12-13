@@ -425,6 +425,32 @@ exports[`knbun MCP server > offers the issue and document tools, with their titl
   },
   {
     "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Briefing",
+    },
+    "description": "The short context pack for working on one issue or one project: the target, its parents and sub-issues or milestones, its project and repository, the guidance that applies and the titles of its documents. Bodies are left out: read them with get_doc. Pass exactly one of issue or project.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "issue": {
+          "description": "An issue identifier, e.g. "AR-12"",
+          "type": "string",
+        },
+        "project": {
+          "description": "A project name",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "get_briefing",
+    "title": "Briefing",
+  },
+  {
+    "annotations": {
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,

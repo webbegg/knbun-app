@@ -22,6 +22,7 @@ import { invalid } from './vocabulary'
 import type { Vocabulary } from './vocabulary'
 import { answer, decode, load, McpUser, optional, text, tool } from './tooling'
 import { DOCS_INSTRUCTIONS, DocsTools, DocsToolsLive, projectGuidance } from './docs-tools'
+import { briefingFor } from '../usecases/briefing'
 
 export { McpUser, ToolFailure } from './tooling'
 
@@ -149,6 +150,15 @@ export const KnbunTools = Toolkit.make(
     title: 'Project details',
     description: `One project: status, lead, members, target date, repository URL, progress (issues of your teams), health, its milestones with their progress, its latest ${PROJECT_UPDATES_SHOWN} updates (newest first), and the guidance documents that apply to it: the workspace's first, then the project's. Project guidance wins where they conflict. Read each with get_doc before working on the project.`,
     parameters: Schema.Struct({ project: text('Project name') }),
+    readOnly: true
+  }),
+  tool('get_briefing', {
+    title: 'Briefing',
+    description: 'The short context pack for working on one issue or one project: the target, its parents and sub-issues or milestones, its project and repository, the guidance that applies and the titles of its documents. Bodies are left out: read them with get_doc. Pass exactly one of issue or project.',
+    parameters: Schema.Struct({
+      issue: optional(text('An issue identifier, e.g. "AR-12"')),
+      project: optional(text('A project name'))
+    }),
     readOnly: true
   }),
   tool('post_project_update', {
@@ -439,6 +449,21 @@ export const KnbunToolsLive = KnbunTools.toLayer(Effect.gen(function* () {
         })),
         guidance
       }
+    })),
+
+    get_briefing: ({ issue, project }) => asUser(userId => Effect.gen(function* () {
+      if ((issue === undefined) === (project === undefined)) {
+        return yield* new Invalid({ message: 'Pass exactly one of issue or project' })
+      }
+      const { vocab, slug } = yield* load(userId)
+      if (issue !== undefined) {
+        return yield* briefingFor(userId, slug, { issue })
+      }
+      const projectId = vocab.project(project!)
+      if (!projectId) {
+        return yield* new Invalid({ message: 'Name a project' })
+      }
+      return yield* briefingFor(userId, slug, { projectId })
     })),
 
     post_project_update: args => asUser(userId => Effect.gen(function* () {
