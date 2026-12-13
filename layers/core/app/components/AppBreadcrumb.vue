@@ -5,7 +5,9 @@ import type { Crumb } from '#layers/core/app/utils/breadcrumb'
  * The trail from where an item lives down to it (the last crumb, the page itself). Every
  * page that shows one item uses it, so its parents, project and team stay one click away.
  */
-defineProps<{ items: Crumb[] }>()
+const props = defineProps<{ items: Crumb[] }>()
+// A crumb whose label hasn't loaded yet is left out, never shown as an empty step.
+const crumbs = computed(() => props.items.filter(crumb => crumb.label !== ''))
 </script>
 
 <template>
@@ -14,7 +16,7 @@ defineProps<{ items: Crumb[] }>()
     class="flex min-w-0 items-center gap-1.5 text-small"
   >
     <template
-      v-for="(crumb, index) in items"
+      v-for="(crumb, index) in crumbs"
       :key="index"
     >
       <UIcon
@@ -28,7 +30,7 @@ defineProps<{ items: Crumb[] }>()
         :title="crumb.label"
       ><span aria-hidden="true">…</span><span class="sr-only">{{ crumb.label }}</span></span>
       <span
-        v-else-if="index === items.length - 1"
+        v-else-if="index === crumbs.length - 1"
         class="truncate text-highlighted"
         aria-current="page"
       >{{ crumb.label }}</span>

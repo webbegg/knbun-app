@@ -141,7 +141,7 @@ registerCommands('projects:detail', () => ({
     <template #header>
       <UDashboardNavbar>
         <template #title>
-          <AppBreadcrumb :items="[{ label: 'Projects', to: `/${slug}/projects` }, { label: project?.name ?? '' }]" />
+          <AppBreadcrumb :items="[{ label: 'Projects', to: `/${slug}/projects` }, { label: project?.name ?? 'Project' }]" />
         </template>
         <template #right>
           <UButton

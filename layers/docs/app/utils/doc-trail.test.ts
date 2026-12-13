@@ -20,6 +20,17 @@ describe('docTrail', () => {
       .toEqual([{ label: 'Documents', to: '/acme/docs' }, { label: 'Handbook' }])
   })
 
+  it('starts at Projects, not Documents, while its project is still loading', () => {
+    expect(docTrail({ slug: 'acme', scopeDocs: [], doc: doc('c', 'Errors', null, 'p') }))
+      .toEqual([{ label: 'Projects', to: '/acme/projects' }, { label: 'Errors' }])
+  })
+
+  it('marks a parent missing from the list instead of hiding the cut', () => {
+    const trail = docTrail({ slug: 'acme', scopeDocs: [doc('b', 'API', 'gone')], doc: doc('c', 'Errors', 'b') })
+    expect(trail.map(c => c.label)).toEqual(['Documents', 'A missing parent document', 'API', 'Errors'])
+    expect(trail[1]).toMatchObject({ cut: true })
+  })
+
   it('shows no parents until the scope list is in', () => {
     expect(docTrail({ slug: 'acme', scopeDocs: undefined, doc: doc('c', 'Errors', 'b') }).map(c => c.label))
       .toEqual(['Documents', 'Errors'])
