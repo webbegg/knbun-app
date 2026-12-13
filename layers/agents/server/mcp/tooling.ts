@@ -11,8 +11,9 @@ import { createVocabulary } from './vocabulary'
 /**
  * The agent (or person) whose bearer token is on the current MCP request. Every tool acts
  * as them. Provided per request by `makeMcpHandler`, never captured by a session.
+ * `sessionId` is the agent session a session token is bound to (M2 S3), else null.
  */
-export class McpUser extends Context.Service<McpUser, { readonly userId: string }>()('knbun/agents/McpUser') {}
+export class McpUser extends Context.Service<McpUser, { readonly userId: string, readonly sessionId: string | null }>()('knbun/agents/McpUser') {}
 
 /** A tool's expected failure: its message is the `isError` result the model reads. */
 export class ToolFailure extends Schema.TaggedError<ToolFailure>()('ToolFailure', { message: Schema.String }) {}

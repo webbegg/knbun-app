@@ -53,8 +53,15 @@ export interface DocsChange {
   projectId: string | null
 }
 
+/** An agent session, its activities or artifacts changed. Ids only; `projectId` as opened, or null. */
+export interface SessionsChange {
+  scope: 'sessions'
+  sessionId: string
+  projectId: string | null
+}
+
 /** What browsers receive on a workspace's live-update stream. */
-export type LiveChange = IssueChange | WorkspaceChange | DocsChange
+export type LiveChange = IssueChange | WorkspaceChange | DocsChange | SessionsChange
 
 /** A change on the server's bus. `origin` is the tab that made it; it never leaves the server. */
 export type LiveEvent = LiveChange & { origin: string | null }
@@ -76,7 +83,8 @@ const LiveChangeMessage = Schema.fromJsonString(Schema.Union([
     identifier: Schema.String.check(Schema.isMinLength(3), Schema.isMaxLength(24))
   }),
   Schema.Struct({ scope: Schema.Literal('workspace'), issues: Schema.Boolean }),
-  Schema.Struct({ scope: Schema.Literal('docs'), documentId: Id, projectId: Schema.NullOr(Id) })
+  Schema.Struct({ scope: Schema.Literal('docs'), documentId: Id, projectId: Schema.NullOr(Id) }),
+  Schema.Struct({ scope: Schema.Literal('sessions'), sessionId: Id, projectId: Schema.NullOr(Id) })
 ]))
 const decodeLiveChange = Schema.decodeUnknownOption(LiveChangeMessage)
 

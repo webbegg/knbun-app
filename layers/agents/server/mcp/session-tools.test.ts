@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { createTestDb } from '#layers/core/server/db/testing'
+import type { Db } from '#layers/core/server/db/client'
+import { createEventBus } from '#layers/core/server/realtime/bus'
+import { callApi, makeTestApp } from '#layers/core/server/testing'
+import type { App } from '#layers/core/server/app'
+import type { User } from '#layers/auth/shared/session'
+import { apiTokens, users } from '#layers/auth/server/db/schema'
+import { agentSessions } from '../db/schema'
+import { connectMcp, initializeMessage, mcpRequest } from './testing'
+
+const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
+const eve: User = { id: 'eve', email: 'eve@example.com', name: 'Eve' }
+
+describe('MCP session tools (S3, S4)', () => {
+  let app: App
+  let db: Db
+  let agentId: string
+  let agentToken: string
+  let projectId: string
+  let identifier: string
+  /** Sessions changes that reached the bus. */
+  let sessionEvents: Record<string, unknown>[]
+
+  const json = async (response: Response) => response.json()
+  const api = async (method: string, path: string, body?: object, as = ana) => callApi(app, method, `/api/workspaces/acme${path}`, { as, body })
+  const open = async (target: object = { issue: identifier }) => {
+    const created = await json(await api('POST', '/sessions', { target, agentId, tool: 'claude-code' }))
+    return { session: created.session as { id: string }, token: created.token as string }
+  }
+  const detail = async (id: string) => json(await api('GET', `/sessions/${id}`))
+  /** A raw initialize with the token: 401 when it is refused, before any MCP code runs. */
+  const status = async (token: string) => (await app.mcp(mcpRequest(initializeMessage(), { authorization: `Bearer ${token}` }))).status
+
+  afterEach(() => app.dispose())
+
+  beforeEach(async () => {
+    db = await createTestDb()
+    await db.insert(users).values([ana, eve].map(u => ({ ...u, passwordHash: 'x', emailVerifiedAt: new Date() })))
+    sessionEvents = []
+    const bus = createEventBus<Record<string, unknown>>()
+    app = makeTestApp(db, {
+      bus: {
+        ...bus,
+        publish: (topic, event) => {
+          if (event.scope === 'sessions') {
+            sessionEvents.push(event)
+          }
+          bus.publish(topic, event)
+        }
+      }
+    })
+    await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } })
+    await callApi(app, 'POST', '/api/workspaces', { as: eve, body: { name: 'Evil' } })
+    const agent = await json(await api('POST', '/agents', { name: 'Claude' }))
+    agentId = agent.agent.id
+    agentToken = agent.token
+    projectId = (await json(await api('POST', '/projects', { name: 'Launch' }))).id
+    identifier = (await json(await api('POST', '/teams/ACM/issues', { title: 'Write the welcome email', projectId }))).identifier
+  })
+
+  it('runs a whole session over MCP and ends its token', async () => {
+    const { session, token } = await open()
+    const client = await connectMcp(app.mcp, token)
+
+    const context = await client.call('get_session_context')
+    expect(context.isError, context.text).toBe(false)
+    expect(context.text).toContain(`Session ${session.id}: active, opened by Ana for ${identifier}, in Claude Code.`)
+    expect(context.text).toContain(`# Briefing: ${identifier}`)
+    expect(context.text).toContain(`Session: ${session.id}`)
+    expect(context.text).toContain('complete_session')
+
+    expect((await client.call('post_session_activity', { kind: 'thought', body: 'Reading the spec' })).json()).toEqual({ recorded: 'thought', state: 'active' })
+    expect((await client.call('post_session_activity', { kind: 'elicitation', body: 'Which sender?' })).json()).toEqual({ recorded: 'elicitation', state: 'awaitingInput' })
+    const pr = await client.call('attach_artifact', { kind: 'pr', url: 'https://github.com/acme/app/pull/7', title: 'Welcome email' })
+    expect(pr.isError, pr.text).toBe(false)
+    expect((await detail(session.id)).state).toBe('awaitingInput')
+
+    await client.call('post_session_activity', { kind: 'response', body: 'Using hello@acme.test' })
+    expect((await client.call('attach_artifact', { kind: 'issue', issue: identifier })).isError).toBe(false)
+    expect((await client.call('complete_session', { summary: 'Opened the PR.' })).json()).toEqual({ completed: true, outcome: 'success' })
+
+    expect(await detail(session.id)).toMatchObject({ state: 'complete', summary: 'Opened the PR.', activityCount: 3, artifactCount: 2 })
+    expect(await status(token)).toBe(401)
+    expect(sessionEvents.length).toBeGreaterThanOrEqual(7)
+    expect(sessionEvents.every(e => e.sessionId === session.id && e.projectId === projectId && e.origin === null)).toBe(true)
+  })
+
+  it('refuses the session tools to a regular agent token', async () => {
+    const client = await connectMcp(app.mcp, agentToken)
+    for (const [name, args] of [['get_session_context', {}], ['post_session_activity', { kind: 'thought', body: 'x' }], ['complete_session', { summary: 'x' }]] as const) {
+      const result = await client.call(name, args)
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain('This tool needs a session token')
+    }
+  })
+
+  it('acts only on the token\'s own session', async () => {
+    const first = await open()
+    const second = await open({ projectId })
+    const client = await connectMcp(app.mcp, first.token)
+    await client.call('post_session_activity', { kind: 'thought', body: 'mine' })
+    expect((await detail(first.session.id)).activityCount).toBe(1)
+    expect((await detail(second.session.id)).activityCount).toBe(0)
+    expect((await detail(second.session.id)).state).toBe('pending')
+  })
+
+  it('starts a pending session on any call, a non-session tool included', async () => {
+    const { session, token } = await open()
+    const client = await connectMcp(app.mcp, token)
+    const listed = await client.call('list_issues')
+    expect(listed.isError, listed.text).toBe(false)
+    const started = await detail(session.id)
+    expect(started.state).toBe('active')
+    expect(started.lastCallAt).toBeGreaterThanOrEqual(started.createdAt)
+  })
+
+  it('refuses a stale session\'s token with 401, writing stale and revoking it', async () => {
+    const { session, token } = await open()
+    await db.update(agentSessions).set({ lastCallAt: Date.now() - 2 * 60 * 60 * 1000 }).where(eq(agentSessions.id, session.id))
+
+    expect(await status(token)).toBe(401)
+    expect((await db.select().from(agentSessions).where(eq(agentSessions.id, session.id)))[0]!.state).toBe('stale')
+    expect((await db.select().from(apiTokens).where(eq(apiTokens.sessionId, session.id)))[0]!.revokedAt).not.toBeNull()
+  })
+
+  it('refuses an artifact naming another workspace\'s issue', async () => {
+    const evil = (await json(await api('POST', '/teams/EVI/issues', { title: 'Secret' }, eve))).identifier
+    const { token } = await open()
+    const client = await connectMcp(app.mcp, token)
+    expect((await client.call('attach_artifact', { kind: 'issue', issue: evil })).isError).toBe(true)
+    expect((await client.call('attach_artifact', { kind: 'link', url: 'javascript:alert(1)' })).isError).toBe(true)
+  })
+
+  it('says when the target is in the trash, without a briefing', async () => {
+    const { token } = await open()
+    await api('DELETE', `/issues/${identifier}`)
+    const client = await connectMcp(app.mcp, token)
+    const context = await client.call('get_session_context')
+    expect(context.isError, context.text).toBe(false)
+    expect(context.text).toContain('The target is in the trash')
+    expect(context.text).not.toContain('# Briefing')
+  })
+})

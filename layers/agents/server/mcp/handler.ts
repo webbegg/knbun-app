@@ -6,6 +6,8 @@ import { RateLimiters } from '#layers/core/server/http/request-context'
 import type { RateLimiter } from '#layers/core/server/http/rate-limit'
 import type { Tokens } from '#layers/auth/server/domain/ports'
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
+import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
+import { authorizeSessionCall } from '../usecases/sessions'
 import { McpUser, mcpServerLayer } from './server'
 import type { McpToolServices } from './server'
 
@@ -235,7 +237,7 @@ export function makeMcpHandler<E>(
     if (withProtocol && protocol !== null) {
       headers['mcp-protocol-version'] = protocol
     }
-    const response = await serve(new Request('http://localhost/mcp', { method: 'DELETE', headers }), Context.make(McpUser, { userId }))
+    const response = await serve(new Request('http://localhost/mcp', { method: 'DELETE', headers }), Context.make(McpUser, { userId, sessionId: null }))
     return response.status === 204 || response.status === 404 ? null : response.status
   }
   /**
@@ -300,11 +302,27 @@ export function makeMcpHandler<E>(
       await runtime.runPromise(Effect.logError('[mcp] authentication failed', authenticated.cause))
       return jsonRpcError(500, 'Internal error')
     }
-    const { userId } = authenticated.value
+    const { userId, sessionId: agentSession } = authenticated.value
     const allowed = limit.requests.consume(userId)
     if (!allowed.ok) {
       return jsonRpcError(429, 'Too many requests', retryAfter(allowed.retryAfterMs / 1000))
     }
+    // A session token works only while its session is open; each call is recorded first (M2 S3, D14).
+    if (agentSession !== null) {
+      const authorized = await runtime.runPromiseExit(authorizeSessionCall(agentSession).pipe(Effect.provide(liveUpdatesOn(null))))
+      if (Exit.isFailure(authorized)) {
+        const error = Cause.squash(authorized.cause)
+        if (error instanceof Unauthorized) {
+          return jsonRpcError(401, error.message, { 'www-authenticate': 'Bearer realm="knbun"' })
+        }
+        if (error instanceof DatabaseUnavailable) {
+          return jsonRpcError(503, 'Service unavailable', retryAfter(error.retryAfterSeconds))
+        }
+        await runtime.runPromise(Effect.logError('[mcp] session check failed', authorized.cause))
+        return jsonRpcError(500, 'Internal error')
+      }
+    }
+    const user = Context.make(McpUser, { userId, sessionId: agentSession })
     const request = await withBodyAtMost(received, maxBodyBytes)
     if (request === null) {
       return jsonRpcError(413, 'Request body too large')
@@ -314,14 +332,14 @@ export function makeMcpHandler<E>(
       return jsonRpcError(404, 'Session not found')
     }
     if (sessionId !== null || !(await isInitialize(request))) {
-      return serve(request, Context.make(McpUser, { userId }))
+      return serve(request, user)
     }
     let opened: { sessionId: string, protocol: string | null } | null = null
     const dropped = owners.reserve(userId)
     try {
       await terminate(dropped)
       await options.beforeForward?.()
-      const response = await serve(request, Context.make(McpUser, { userId }))
+      const response = await serve(request, user)
       const id = response.headers.get(SESSION_HEADER)
       opened = id === null ? null : { sessionId: id, protocol: response.headers.get('mcp-protocol-version') }
       return response

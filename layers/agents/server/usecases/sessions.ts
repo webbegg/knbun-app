@@ -5,6 +5,7 @@ import { getIssue } from '#layers/issues/server/usecases/issues'
 import { getProject } from '#layers/projects/server/usecases/projects'
 import { getDoc } from '#layers/docs/server/usecases/docs'
 import { Workspaces } from '#layers/workspace/server/domain/ports'
+import { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import {
   ACTIVITY_BODY_MAX, ARTIFACT_TITLE_MAX, ARTIFACT_URL_MAX, effectiveSessionState, isFinalSessionState, LAST_CALL_WRITE_EVERY_MS,
   nextSessionState, SESSION_TOKEN_TTL_MS, SUMMARY_MAX
@@ -24,6 +25,11 @@ const toSession = ({ workspaceId: _w, targetIssueId: _t, teamId: _team, updatedA
   state: effectiveSessionState(record, now)
 })
 
+/** Tells every open tab of the workspace that the session changed (S6). */
+const announce = Effect.fn(function* (record: Pick<SessionRecord, 'id' | 'workspaceId' | 'projectId'>) {
+  yield* (yield* LiveUpdates).sessionsChanged(record.workspaceId, { sessionId: record.id, projectId: record.projectId })
+})
+
 /** Writes `stale` for a session the clock has made stale, and revokes its token. */
 const settleStale = Effect.fn('sessions.settleStale')(function* (record: SessionRecord, now: number) {
   if (isFinalSessionState(record.state) || effectiveSessionState(record, now) !== 'stale') {
@@ -31,6 +37,7 @@ const settleStale = Effect.fn('sessions.settleStale')(function* (record: Session
   }
   if (yield* (yield* AgentSessions).transition(record.id, record.state, { state: 'stale', at: now, completed: true })) {
     yield* revokeSessionTokens(record.id)
+    yield* announce(record)
   }
 })
 
@@ -103,7 +110,9 @@ export const createSession = Effect.fn('sessions.create')(function* (actorId: st
     return yield* new Conflict({ message: `This workspace has ${openPerWorkspace} open agent sessions; complete or revoke some first` })
   }
   const token = yield* issueSessionToken(agent.id, id, expiresAt)
-  return { session: toSession((yield* sessions.find(id))!, now), token }
+  const record = (yield* sessions.find(id))!
+  yield* announce(record)
+  return { session: toSession(record, now), token }
 })
 
 /** The sessions the actor can see, newest call first, by effective state when `state` is given. */
@@ -173,6 +182,7 @@ const applyEvent = Effect.fn(function* (sessionId: string, event: { type: 'compl
       : { state, at: now, summary: event.reason, completed: true }
     if (yield* (yield* AgentSessions).transition(sessionId, record.state, patch)) {
       yield* revokeSessionTokens(sessionId)
+      yield* announce(record)
       return
     }
   }
@@ -181,6 +191,15 @@ const applyEvent = Effect.fn(function* (sessionId: string, event: { type: 'compl
 
 // What the agent does with its session token (S3, S4). The MCP handler has authenticated the
 // token and knows the session is the token's own.
+
+/** The token's own session, as the agent sees it. */
+export const ownSession = Effect.fn('sessions.own')(function* (sessionId: string) {
+  const record = yield* (yield* AgentSessions).find(sessionId)
+  if (!record) {
+    return yield* new NotFound({ message: 'Session not found' })
+  }
+  return toSession(record, yield* Clock.currentTimeMillis)
+})
 
 /**
  * Records an authenticated call on the session: a pending one starts at once; otherwise
@@ -195,7 +214,9 @@ export const authorizeSessionCall = Effect.fn('sessions.authorize')(function* (s
   }
   const sessions = yield* AgentSessions
   if (record.state === 'pending') {
-    yield* sessions.transition(sessionId, 'pending', { state: nextSessionState('pending', { type: 'tokenUsed' })!, at: now })
+    if (yield* sessions.transition(sessionId, 'pending', { state: nextSessionState('pending', { type: 'tokenUsed' })!, at: now })) {
+      yield* announce(record)
+    }
   } else if (now - record.lastCallAt >= LAST_CALL_WRITE_EVERY_MS) {
     yield* sessions.touch(sessionId, now)
   }
@@ -221,6 +242,7 @@ export const postSessionActivity = Effect.fn('sessions.activity')(function* (ses
     const to = nextSessionState(record.state, { type: 'activity', kind: input.kind })!
     const result = yield* sessions.addActivity(sessionId, record.state, to, { id: crypto.randomUUID(), kind: input.kind, body, createdAt: now }, activitiesPerSession)
     if (result === 'added') {
+      yield* announce(record)
       return { state: to }
     }
     if (result === 'full') {
@@ -272,7 +294,11 @@ export const attachSessionArtifact = Effect.fn('sessions.artifact')(function* (
       break
   }
   const now = yield* Clock.currentTimeMillis
-  if ((yield* openRecord(sessionId, now)) === 'ended') {
+  const record = yield* openRecord(sessionId, now)
+  if (record === undefined) {
+    return yield* new NotFound({ message: 'Session not found' })
+  }
+  if (record === 'ended') {
     return yield* new Conflict({ message: ENDED })
   }
   const { artifactsPerSession } = yield* SessionLimits
@@ -283,6 +309,7 @@ export const attachSessionArtifact = Effect.fn('sessions.artifact')(function* (
   if (result === 'full') {
     return yield* new Conflict({ message: `This session has ${artifactsPerSession} artifacts, its most` })
   }
+  yield* announce(record)
   return { attached: input.kind, ...artifact, title }
 })
 

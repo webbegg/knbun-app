@@ -9,6 +9,7 @@ import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
+import { liveUpdatesFrom } from '#layers/core/server/realtime/live-updates'
 import { issues } from '#layers/issues/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
@@ -35,7 +36,13 @@ describe('agent sessions (S2, S3, S5)', () => {
   let projectId: string
   let identifier: string
 
+  let announced: { workspaceId: string, sessionId: string, projectId: string | null }[]
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
+    Effect.provide(liveUpdatesFrom({
+      revoke: () => {},
+      workspaceEvents: { publish: () => {} },
+      sessionsEvents: (workspaceId, change) => announced.push({ workspaceId, ...change })
+    })),
     Effect.provideService(Clock.Clock, clockAt(() => now)),
     Effect.provideService(SessionLimits, SessionLimits.of(limits))
   ) as Effect.Effect<A, E, never>
@@ -64,6 +71,7 @@ describe('agent sessions (S2, S3, S5)', () => {
     db = await createTestDb()
     now = Date.UTC(2026, 11, 13, 9)
     limits = { openPerWorkspace: 200, activitiesPerSession: 500, artifactsPerSession: 50 }
+    announced = []
     await db.insert(users).values([ana, mia, eve].map(u => ({ ...u, passwordHash: 'x', emailVerifiedAt: new Date() })))
     const workspaces = createWorkspaceRepository(db)
     const { workspace } = await createWorkspace({ workspaces }, 'ana', { name: 'Acme', slug: 'acme' })
@@ -146,6 +154,9 @@ describe('agent sessions (S2, S3, S5)', () => {
     expect(await failure(attachSessionArtifact(session.id, agentId, 'acme', { kind: 'link', url: 'https://x.test' }))).toBe('Conflict: This session has ended')
     expect(await failure(completeSession(session.id, { summary: 'again' }))).toBe('Conflict: This session has ended')
     expect(await failure(authenticateToken(token))).toMatch(/^Unauthorized/)
+    // Open, start, three activities, two artifacts, complete: each told every tab (S6).
+    expect(announced).toHaveLength(8)
+    expect(announced.every(a => a.sessionId === session.id && a.projectId === projectId && a.workspaceId === announced[0]!.workspaceId)).toBe(true)
   })
 
   it('stores a failed outcome on a completed session', async () => {

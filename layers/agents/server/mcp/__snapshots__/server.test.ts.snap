@@ -672,5 +672,138 @@ exports[`knbun MCP server > offers the issue and document tools, with their titl
     "name": "update_doc",
     "title": "Update a document",
   },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Session context",
+    },
+    "description": "Your session: who opened it, for what, and the briefing for its target. Call it first when you were started with a knbun session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object",
+    },
+    "name": "get_session_context",
+    "title": "Session context",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Report session activity",
+    },
+    "description": "Tells the people watching your session what you are doing: a thought, an action, a response, an error, or an elicitation when you need the person (they answer you where you run; the session shows as needing input until your next activity).",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "description": "Markdown, at most 4000 characters",
+          "type": "string",
+        },
+        "kind": {
+          "description": "One of: thought, action, elicitation, response, error",
+          "enum": [
+            "thought",
+            "action",
+            "elicitation",
+            "response",
+            "error",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "kind",
+        "body",
+      ],
+      "type": "object",
+    },
+    "name": "post_session_activity",
+    "title": "Report session activity",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Attach a session artifact",
+    },
+    "description": "Records something your session produced: a PR or link (an https URL), an issue (its identifier) or a document (its id).",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "document": {
+          "description": "For document: its id",
+          "type": "string",
+        },
+        "issue": {
+          "description": "For issue: e.g. "AR-12"",
+          "type": "string",
+        },
+        "kind": {
+          "description": "One of: pr, issue, document, link",
+          "enum": [
+            "pr",
+            "issue",
+            "document",
+            "link",
+          ],
+          "type": "string",
+        },
+        "title": {
+          "description": "A short title",
+          "type": "string",
+        },
+        "url": {
+          "description": "For pr and link: an https URL",
+          "type": "string",
+        },
+      },
+      "required": [
+        "kind",
+      ],
+      "type": "object",
+    },
+    "name": "attach_artifact",
+    "title": "Attach a session artifact",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Complete the session",
+    },
+    "description": "Ends your session with a short summary of what you did (and what is left). Your session token stops working.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "outcome": {
+          "description": "success (default) or failed",
+          "enum": [
+            "success",
+            "failed",
+          ],
+          "type": "string",
+        },
+        "summary": {
+          "description": "Markdown, at most 4000 characters",
+          "type": "string",
+        },
+      },
+      "required": [
+        "summary",
+      ],
+      "type": "object",
+    },
+    "name": "complete_session",
+    "title": "Complete the session",
+  },
 ]
 `;
