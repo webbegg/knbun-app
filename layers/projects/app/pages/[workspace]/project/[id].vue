@@ -74,6 +74,18 @@ const openIssue = (issue: Issue) => navigateTo(`/${slug.value}/issue/${issue.ide
 
 const canDelete = computed(() => shell.value !== undefined && canDeleteProjects(shell.value.role))
 const confirmingDelete = ref(false)
+// What other layers lose with it (e.g. its documents), asked when the confirmation opens.
+const deleteWarnings = ref<string[]>([])
+watch(confirmingDelete, async (open) => {
+  deleteWarnings.value = []
+  if (open && project.value) {
+    deleteWarnings.value = await projectDeleteWarnings(slug.value, project.value.id)
+  }
+})
+const deleteDescription = computed(() =>
+  ['Its issues stay, but they will no longer be in a project.', ...deleteWarnings.value, 'This can\'t be undone.'].join(' '))
+/** Sections other layers add (e.g. Documents). */
+const extraSections = projectSections()
 async function confirmDelete() {
   const current = project.value
   if (!current) {
@@ -218,6 +230,13 @@ registerCommands('projects:detail', () => ({
             :project="project"
             class="border-t border-default pt-4"
           />
+          <component
+            :is="section.component"
+            v-for="section in extraSections"
+            :key="section.id"
+            :project-id="project.id"
+            class="border-t border-default pt-4"
+          />
         </div>
 
         <div
@@ -265,7 +284,7 @@ registerCommands('projects:detail', () => ({
       <UModal
         v-model:open="confirmingDelete"
         :title="`Delete ${project?.name}?`"
-        description="Its issues stay, but they will no longer be in a project. This can't be undone."
+        :description="deleteDescription"
       >
         <template #footer>
           <div class="flex w-full justify-end gap-2">
