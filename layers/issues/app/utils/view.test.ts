@@ -3,6 +3,7 @@ import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 import {
   DEFAULT_VIEW,
+  NO_FILTERS,
   activeFilterCount,
   buildGroups,
   dropPatch,
@@ -77,6 +78,18 @@ describe('parseViewOptions', () => {
 
   it('shows the project in views saved before projects existed', () => {
     expect(parseViewOptions({ version: 2, properties: ['priority'] }).properties).toEqual(['priority', 'project'])
+  })
+
+  it('falls back field by field, filters included, and drops unknown keys', () => {
+    expect(parseViewOptions({
+      layout: 'board',
+      showCompleted: 'yes',
+      version: 99,
+      extra: true,
+      filters: { state: ['todo'], priority: [9], assignee: 'ana', label: [''], project: ['p1'] }
+    })).toEqual({ ...DEFAULT_VIEW, layout: 'board', filters: { ...NO_FILTERS, state: ['todo'], project: ['p1'] } })
+    expect(parseViewOptions({ filters: 'all' }).filters).toEqual(NO_FILTERS)
+    expect(parseViewOptions({ filters: { state: Array.from({ length: 51 }, (_, i) => `s${i}`) } }).filters.state).toEqual([])
   })
 
   it('drops unknown display properties', () => {

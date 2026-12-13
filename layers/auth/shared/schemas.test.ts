@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { Schema } from 'effect'
-import { z } from 'zod'
 import { ChangeEmailPayload, LoginPayload, SignupPayload, changeEmailFormSchema, loginFormSchema, signupFormSchema } from './schemas'
 import { VerifyEmailPayload } from './verification'
 
@@ -27,13 +26,15 @@ describe('SignupPayload', () => {
     expect(decodes(SignupPayload, { email, name: 'A', password: 'password1' })).toBe(false)
   })
 
-  // Same accepted set as the zod `z.email()` the old routes used (drop this when zod goes, T10).
+  // The accepted set of zod's `z.email()` that the old routes used, recorded from zod 4 when
+  // it was removed (T10).
   it.each([
-    'a@b.co', 'ana+tag@example.com', 'o\'brien@example.ie', 'first.last@mail.sub.example.org', 'x_y-z@ex-ample.co.uk',
-    'a@b.c', 'user@123.example', 'a@b.verylongtld', 'a"b@c.co', 'a@b..co', 'a.@b.co', 'a@b_c.co', 'a@[127.0.0.1]',
-    'a b@c.co', 'ü@example.com', 'a@exämple.com', 'a@b.co.', 'a@.b.co', 'a@b-.co', 'a!#$%&*=?^`{|}~@b.co'
-  ])('agrees with z.email() on %s', (email) => {
-    expect(decodes(LoginPayload, { email, password: 'x' })).toBe(z.email().safeParse(email).success)
+    ['a@b.co', true], ['ana+tag@example.com', true], ['o\'brien@example.ie', true], ['first.last@mail.sub.example.org', true],
+    ['x_y-z@ex-ample.co.uk', true], ['a@b.c', false], ['user@123.example', true], ['a@b.verylongtld', true], ['a"b@c.co', false],
+    ['a@b..co', false], ['a.@b.co', false], ['a@b_c.co', false], ['a@[127.0.0.1]', false], ['a b@c.co', false], ['ü@example.com', false],
+    ['a@exämple.com', false], ['a@b.co.', false], ['a@.b.co', false], ['a@b-.co', true], ['a!#$%&*=?^`{|}~@b.co', false]
+  ] as const)('accepts %s as zod did: %s', (email, accepted) => {
+    expect(decodes(LoginPayload, { email, password: 'x' })).toBe(accepted)
   })
 
   it('requires passwords of 8 to 128 characters', () => {

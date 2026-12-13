@@ -1,6 +1,6 @@
 // How a team's issues are shown: layout, grouping, ordering, filters and visible properties.
 // Pure functions over plain data so the rules are unit-tested without Vue.
-import { z } from 'zod'
+import { Option, Schema } from 'effect'
 import { compareIssues } from '#layers/issues/shared/domain'
 import type { UpdateIssueInput } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
@@ -61,29 +61,55 @@ export const DEFAULT_VIEW: ViewOptions = {
   filters: NO_FILTERS
 }
 
-const id = z.string().min(1).max(64)
-// Each field falls back on its own, so one bad value never resets the whole view.
-const viewSchema = z.object({
-  version: z.literal(VIEW_VERSION).catch(VIEW_VERSION),
-  layout: z.enum(LAYOUTS).catch(DEFAULT_VIEW.layout),
-  grouping: z.enum(GROUPINGS).catch(DEFAULT_VIEW.grouping),
-  ordering: z.enum(ORDERINGS).catch(DEFAULT_VIEW.ordering),
-  showEmptyGroups: z.boolean().catch(DEFAULT_VIEW.showEmptyGroups),
-  showCompleted: z.boolean().catch(DEFAULT_VIEW.showCompleted),
-  properties: z.array(z.enum(DISPLAY_PROPERTIES)).max(DISPLAY_PROPERTIES.length).catch(() => [...DEFAULT_VIEW.properties]),
-  filters: z.object({
-    state: z.array(id).max(50).catch(() => []),
-    priority: z.array(z.number().int().min(0).max(4)).max(5).catch(() => []),
-    assignee: z.array(id.nullable()).max(200).catch(() => []),
-    label: z.array(id.nullable()).max(200).catch(() => []),
-    project: z.array(id.nullable()).max(200).catch(() => [])
-  }).catch(() => ({ ...NO_FILTERS }))
-})
+/**
+ * Reads one stored field with `schema`, or `fallback()` when it is missing or not valid.
+ * Fields are read one by one (not as one struct) so one bad value never resets another.
+ */
+function field<T>(schema: Schema.Decoder<T>, fallback: () => T) {
+  const decode = Schema.decodeUnknownOption(schema)
+  return (value: unknown): T => Option.getOrElse(decode(value), fallback)
+}
+const id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))
+const ids = (max: number) => Schema.mutable(Schema.Array(Schema.NullOr(id)).check(Schema.isMaxLength(max)))
+const readView = {
+  layout: field(Schema.Literals(LAYOUTS), () => DEFAULT_VIEW.layout),
+  grouping: field(Schema.Literals(GROUPINGS), () => DEFAULT_VIEW.grouping),
+  ordering: field(Schema.Literals(ORDERINGS), () => DEFAULT_VIEW.ordering),
+  showEmptyGroups: field(Schema.Boolean, () => DEFAULT_VIEW.showEmptyGroups),
+  showCompleted: field(Schema.Boolean, () => DEFAULT_VIEW.showCompleted),
+  properties: field(Schema.mutable(Schema.Array(Schema.Literals(DISPLAY_PROPERTIES)).check(Schema.isMaxLength(DISPLAY_PROPERTIES.length))), () => [...DEFAULT_VIEW.properties])
+}
+const readFilters = {
+  state: field(Schema.mutable(Schema.Array(id).check(Schema.isMaxLength(50))), () => []),
+  priority: field(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 4 }))).check(Schema.isMaxLength(5))), () => []),
+  assignee: field(ids(200), () => []),
+  label: field(ids(200), () => []),
+  project: field(ids(200), () => [])
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** Reads stored options (e.g. from localStorage), keeping what's valid and defaulting the rest. */
 export function parseViewOptions(raw: unknown): ViewOptions {
-  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
-  const view = viewSchema.parse(input) as ViewOptions
+  const input = isRecord(raw) ? raw : {}
+  const filters = isRecord(input.filters) ? input.filters : {}
+  const view: ViewOptions = {
+    version: VIEW_VERSION,
+    layout: readView.layout(input.layout),
+    grouping: readView.grouping(input.grouping),
+    ordering: readView.ordering(input.ordering),
+    showEmptyGroups: readView.showEmptyGroups(input.showEmptyGroups),
+    showCompleted: readView.showCompleted(input.showCompleted),
+    properties: readView.properties(input.properties),
+    filters: {
+      state: readFilters.state(filters.state),
+      priority: readFilters.priority(filters.priority),
+      assignee: readFilters.assignee(filters.assignee),
+      label: readFilters.label(filters.label),
+      project: readFilters.project(filters.project)
+    }
+  }
   // Views saved before a property existed show it, like new views do (version 1 had none).
   const saved = typeof input.version === 'number' ? input.version : Object.keys(input).length > 0 ? 1 : VIEW_VERSION
   for (const { version, property } of ADDED_IN) {
