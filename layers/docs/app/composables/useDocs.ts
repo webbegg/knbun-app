@@ -15,10 +15,11 @@ export const docKeys = {
 const docParams = (slug: MaybeRefOrGetter<string>, docId: MaybeRefOrGetter<string>) => ({ slug: toValue(slug), docId: toValue(docId) })
 
 /** Summaries (no bodies): one project's (`projectId`), workspace-level ones (`none`), or all. */
-export function useDocsQuery(slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string | undefined>) {
+export function useDocsQuery(slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string | undefined>, enabled: MaybeRefOrGetter<boolean> = true) {
   const api = useApiClient()
   return useQuery({
     key: () => docKeys.list(toValue(slug), toValue(projectId)),
+    enabled: () => toValue(enabled),
     query: () => {
       const project = toValue(projectId)
       return api.docs.list({ params: { slug: toValue(slug) }, query: project === undefined ? {} : { projectId: project } })

@@ -14,8 +14,8 @@ const { slug, data: shell } = useCurrentWorkspace()
 const { user } = useUserSession()
 const id = computed(() => String(route.params.id ?? ''))
 const { data: doc, error, isPending, refetch } = useDocQuery(slug, id)
-// Its siblings in scope, for the breadcrumb and the sub-documents.
-const { data: scopeDocs } = useDocsQuery(slug, () => doc.value ? doc.value.projectId ?? 'none' : undefined)
+// Its siblings in scope, for the breadcrumb and the sub-documents; asked once the document says which scope.
+const { data: scopeDocs } = useDocsQuery(slug, () => doc.value ? doc.value.projectId ?? 'none' : undefined, () => doc.value !== undefined)
 const { update, remove } = useDocMutations(slug)
 const toast = useToast()
 
@@ -31,7 +31,12 @@ const isConflict = (cause: unknown) => (cause as { statusCode?: number }).status
 // The body saves itself when focus leaves, like an issue's description. It remembers the
 // version it was based on: once edited, a refetch or live update leaves it alone, and its
 // save sends that old version, so someone else's newer text is refused, not overwritten.
-const draft = ref<Draft>({ text: '', base: { body: '', version: 0 } })
+const emptyDraft = (): Draft => ({ text: '', base: { body: '', version: 0 } })
+const draft = ref<Draft>(emptyDraft())
+// The page is reused from one document to the next: never carry one's text into another.
+watch(id, () => {
+  draft.value = emptyDraft()
+})
 const body = computed({
   get: () => draft.value.text,
   set: (text) => {
@@ -88,6 +93,10 @@ function saveBody() {
     void save({ body: body.value })
   }
 }
+
+// Leaving (or moving to another document) without leaving the editor still saves the text.
+onBeforeRouteLeave(saveBody)
+onBeforeRouteUpdate(saveBody)
 
 const kinds = DOC_KINDS.map(k => ({ label: k.label, value: k.value, icon: k.icon }))
 

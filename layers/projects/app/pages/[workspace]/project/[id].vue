@@ -75,11 +75,23 @@ const openIssue = (issue: Issue) => navigateTo(`/${slug.value}/issue/${issue.ide
 const canDelete = computed(() => shell.value !== undefined && canDeleteProjects(shell.value.role))
 const confirmingDelete = ref(false)
 // What other layers lose with it (e.g. its documents), asked when the confirmation opens.
+// The delete button waits for them, so nobody confirms without reading what goes.
 const deleteWarnings = ref<string[]>([])
+const warningsLoading = ref(false)
+let warningsAsked = 0
 watch(confirmingDelete, async (open) => {
   deleteWarnings.value = []
+  const asked = ++warningsAsked
   if (open && project.value) {
-    deleteWarnings.value = await projectDeleteWarnings(slug.value, project.value.id)
+    warningsLoading.value = true
+    const said = await projectDeleteWarnings(slug.value, project.value.id)
+    // An answer for an earlier opening is dropped.
+    if (asked === warningsAsked) {
+      deleteWarnings.value = said
+      warningsLoading.value = false
+    }
+  } else {
+    warningsLoading.value = false
   }
 })
 const deleteDescription = computed(() =>
@@ -297,7 +309,7 @@ registerCommands('projects:detail', () => ({
             <UButton
               color="error"
               label="Delete project"
-              :loading="remove.isLoading.value"
+              :loading="remove.isLoading.value || warningsLoading"
               @click="confirmDelete"
             />
           </div>

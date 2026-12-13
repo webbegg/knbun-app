@@ -125,6 +125,9 @@ export function createDocumentRepository(db: Db): DocumentRepository {
 
     async update(id, version, { authorId, at, ...fields }, revision) {
       const current = and(eq(documents.id, id), eq(documents.version, version))
+      // The revision is written only if the UPDATE just before it in this batch applied:
+      // `changes()` is the row count of the connection's previous statement.
+      const updateApplied = sql`changes() = 1`
       try {
         const [updated] = await db.batch([
           db.update(documents)
@@ -133,11 +136,11 @@ export function createDocumentRepository(db: Db): DocumentRepository {
           revision.type === 'insert'
             ? db.run(sql`INSERT INTO document_revisions (id, document_id, title, body, author_id, created_at, updated_at)
                 SELECT ${revision.id}, ${id}, ${revision.title}, ${revision.body}, ${authorId}, ${at}, ${at}
-                WHERE EXISTS (SELECT 1 FROM documents WHERE id = ${id} AND version = ${version + 1})`)
+                WHERE ${updateApplied}`)
             : revision.type === 'coalesce'
               ? db.update(documentRevisions)
                   .set({ title: revision.title, body: revision.body, updatedAt: new Date(at) })
-                  .where(and(eq(documentRevisions.id, revision.id), sql`EXISTS (SELECT 1 FROM documents WHERE id = ${id} AND version = ${version + 1})`))
+                  .where(and(eq(documentRevisions.id, revision.id), updateApplied))
               : db.run(sql`SELECT 1`)
         ])
         return updated.rowsAffected > 0
