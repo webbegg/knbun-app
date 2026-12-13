@@ -7,7 +7,7 @@ A fast, keyboard-first issue tracker with a command palette, list and board view
 [![Nuxt 4](https://img.shields.io/badge/Nuxt-4-00DC82?logo=nuxt&logoColor=white)](https://nuxt.com)
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
-<!-- screenshot -->
+![knbun issue list](docs/screenshots/issues.png)
 
 ## Why
 
@@ -26,6 +26,20 @@ The UX study behind it is in [`docs/research/linear-ux-architecture.md`](docs/re
 - **Accounts**: email and password signup, email verification, change email, sealed-cookie sessions, rate-limited signup and login.
 - **Agents (MCP)**: agent members with API tokens and an MCP server at `/mcp`.
 - **Live updates**: changes show up in open tabs through server-sent events.
+
+## Screenshots
+
+![Issue detail](docs/screenshots/issue.png)
+
+An issue with its properties, Markdown description and comments.
+
+![Command menu](docs/screenshots/command-menu.png)
+
+The command menu (`⌘/Ctrl K`) lists every action with its single-key shortcut.
+
+![Project page](docs/screenshots/project.png)
+
+A project with progress, milestones and status updates.
 
 ## Tech stack
 
