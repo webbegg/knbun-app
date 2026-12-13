@@ -147,14 +147,26 @@ export function makeApiClient(options: { clientId: string, baseUrl?: string, fet
     if (response.status < 200 || response.status >= 300) {
       throw await errorFromResponse(response)
     }
-    if (response.status === 204) {
+    // As `$fetch` did: JSON when it parses, else the text, and nothing for an empty body.
+    const text = await Effect.runPromise(response.text)
+    if (response.status === 204 || text === '') {
       return undefined
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(text)
+    } catch {
+      console.warn(`[knbun] ${group}.${endpoint} answered a body that is not JSON`)
+      return text
     }
     const checked = await Effect.runPromiseExit(decoderFor(group, endpoint)(response))
     if (Exit.isFailure(checked)) {
-      console.warn(`[knbun] ${group}.${endpoint} answered a body its schema does not describe`, Cause.squash(checked.cause))
+      // Where it differs, never the values: the body may hold a secret shown once (a token).
+      const invalid = checked.cause.reasons.filter(Cause.isFailReason).map(reason => reason.error).find(Schema.isSchemaError)
+      const where = invalid === undefined ? [] : formatIssues(invalid.issue).issues.map(({ path, message }) => `${(path ?? []).join('.')}: ${message}`)
+      console.warn(`[knbun] ${group}.${endpoint} answered a body its schema does not describe`, where)
     }
-    return Effect.runPromise(response.json)
+    return body
   }
   return Object.fromEntries(Object.entries(client).map(([group, methods]) => [
     group,

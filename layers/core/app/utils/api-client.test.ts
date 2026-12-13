@@ -151,12 +151,41 @@ describe('makeApiClient', () => {
   it('returns a success body its schema does not describe, as $fetch did, and logs it', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const api = clientAnswering(() => Response.json({ not: 'labels' }))
-      expect(await api.labels.list({ params: { slug: 'acme' } })).toEqual({ not: 'labels' })
+      const api = clientAnswering(() => Response.json({ not: 'labels', secret: 'knbun_tok_shown_once' }))
+      expect(await api.labels.list({ params: { slug: 'acme' } })).toEqual({ not: 'labels', secret: 'knbun_tok_shown_once' })
       expect(warn).toHaveBeenCalledOnce()
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('knbun_tok_shown_once')
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('returns the text of a success that is not JSON, and nothing for an empty one, as $fetch did', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(await clientAnswering(() => new Response('<html>portal</html>', { status: 200 })).labels.list({ params: { slug: 'acme' } })).toBe('<html>portal</html>')
+      expect(await clientAnswering(() => new Response('', { status: 200 })).labels.list({ params: { slug: 'acme' } })).toBeUndefined()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('keeps a gateway\'s JSON error body and falls back to the status text, or a generic message', async () => {
+    const gateway = await rejection(clientAnswering(() => Response.json({ error: 'upstream' }, { status: 504, statusText: 'Gateway Timeout' })).labels.list({ params: { slug: 'acme' } }))
+    expect(gateway).toMatchObject({ statusCode: 504, statusMessage: 'Gateway Timeout', data: { error: 'upstream' } })
+    const bare = await rejection(clientAnswering(() => new Response(null, { status: 503 })).labels.list({ params: { slug: 'acme' } }))
+    expect(bare).toMatchObject({ statusCode: 503, statusMessage: 'Request failed (503)', data: undefined })
+  })
+
+  it('answers a request it cannot encode with the 400 the server would have, sending nothing', async () => {
+    const requests: Request[] = []
+    const api = clientAnswering((request) => {
+      requests.push(request)
+      return Response.json({})
+    })
+    const error = await rejection(api.labels.create({ params: { slug: 'acme' }, payload: { name: 5, color: '#eb5757' } as never }))
+    expect(error).toMatchObject({ statusCode: 400, data: { statusMessage: 'Invalid request', data: { code: 'invalid', issues: [{ path: ['name'] }] } } })
+    expect(requests).toEqual([])
   })
 
   it('keeps fields the schema leaves out, as $fetch did', async () => {
