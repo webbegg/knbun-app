@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Exit, Schema } from 'effect'
-import { buildTimeline, CommentPayload, createsParentCycle, issueChanges } from './detail'
+import { ancestorsOfIssue, buildTimeline, CommentPayload, createsParentCycle, issueChanges } from './detail'
 
 const before = { title: 'Old', description: 'd', stateId: 's1', priority: 0, assigneeId: null, parentId: null, projectId: null, milestoneId: null, labelIds: ['bug'] }
 
@@ -57,6 +57,30 @@ describe('createsParentCycle', () => {
   it('stops on a corrupt loop instead of spinning', () => {
     const loop = new Map<string, string | null>([['x', 'y'], ['y', 'x']])
     expect(createsParentCycle('z', 'x', loop)).toBe(true)
+  })
+})
+
+describe('ancestorsOfIssue', () => {
+  const issue = (id: string, parentId: string | null) => ({ id, parentId })
+  // a ← b ← c
+  const team = [issue('a', null), issue('b', 'a'), issue('c', 'b'), issue('d', null)]
+
+  it('lists the parents from the top one down, without the issue itself', () => {
+    expect(ancestorsOfIssue(team, 'c').map(i => i.id)).toEqual(['a', 'b'])
+    expect(ancestorsOfIssue(team, 'b').map(i => i.id)).toEqual(['a'])
+  })
+
+  it('is empty for a top-level or unknown issue', () => {
+    expect(ancestorsOfIssue(team, 'd')).toEqual([])
+    expect(ancestorsOfIssue(team, 'zz')).toEqual([])
+  })
+
+  it('stops where a parent is not in the list (deleted or not loaded)', () => {
+    expect(ancestorsOfIssue([issue('b', 'gone'), issue('c', 'b')], 'c').map(i => i.id)).toEqual(['b'])
+  })
+
+  it('stops on a corrupt loop instead of spinning', () => {
+    expect(ancestorsOfIssue([issue('x', 'y'), issue('y', 'x'), issue('z', 'x')], 'z').map(i => i.id)).toEqual(['y', 'x'])
   })
 })
 

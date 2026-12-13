@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { TRASH_DAYS } from '#layers/issues/shared/domain'
+import { ancestorsOfIssue } from '#layers/issues/shared/detail'
 import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 
@@ -37,6 +38,8 @@ registerCommands('issues:trash', () => ({
 const { data: teamIssues } = useTeamIssuesQuery(slug, () => props.team.key)
 const children = computed(() => (teamIssues.value ?? []).filter(i => i.parentId === props.issue.id))
 const parent = computed(() => props.issue.parentId ? teamIssues.value?.find(i => i.id === props.issue.parentId) : undefined)
+// Its parents, top one first, so the breadcrumb traces where it sits.
+const ancestors = computed(() => ancestorsOfIssue(teamIssues.value ?? [], props.issue.id))
 
 useHead({ title: () => `${props.issue.identifier} ${props.issue.title}` })
 
@@ -71,11 +74,30 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
           >
             {{ team.name }}
           </NuxtLink>
+          <template
+            v-for="ancestor in ancestors"
+            :key="ancestor.id"
+          >
+            <UIcon
+              name="i-lucide-chevron-right"
+              class="size-3 shrink-0 text-dimmed"
+            />
+            <NuxtLink
+              :to="`/${slug}/issue/${ancestor.identifier}`"
+              :title="ancestor.title"
+              class="shrink-0 text-muted hover:text-highlighted"
+            >
+              {{ ancestor.identifier }}
+            </NuxtLink>
+          </template>
           <UIcon
             name="i-lucide-chevron-right"
-            class="size-3 text-dimmed"
+            class="size-3 shrink-0 text-dimmed"
           />
-          <span class="text-highlighted">{{ issue.identifier }}</span>
+          <span
+            class="text-highlighted"
+            aria-current="page"
+          >{{ issue.identifier }}</span>
         </template>
       </UDashboardNavbar>
     </template>

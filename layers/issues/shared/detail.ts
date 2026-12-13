@@ -68,6 +68,21 @@ export function createsParentCycle(issueId: string, parentId: string | null, par
   return false
 }
 
+/**
+ * The parents of issue `id`, from the top one down (the breadcrumb). It stops at a parent
+ * missing from `issues` (deleted, not loaded) and at a corrupt loop.
+ */
+export function ancestorsOfIssue<T extends { id: string, parentId: string | null }>(issues: readonly T[], id: string): T[] {
+  const byId = new Map(issues.map(i => [i.id, i]))
+  const chain: T[] = []
+  const seen = new Set([id])
+  for (let parent = byId.get(byId.get(id)?.parentId ?? ''); parent && !seen.has(parent.id); parent = byId.get(parent.parentId ?? '')) {
+    seen.add(parent.id)
+    chain.unshift(parent)
+  }
+  return chain
+}
+
 /** Creation first, then activity and comments in time order. */
 export function buildTimeline(
   issue: { creatorId: string, createdAt: number },
