@@ -233,6 +233,24 @@ describe('Db.layer', () => {
     }
   })
 
+  it('caps the cool-down at 30 seconds', async () => {
+    let now = 0
+    const migrate = async () => {
+      throw new Error('database is locked')
+    }
+    const runtime = ManagedRuntime.make(Db.layer({ url: ':memory:', migrationsDir }, { migrate, retryAfterMs: 1000, now: () => now }))
+    try {
+      let last: unknown
+      for (let failure = 0; failure < 8; failure++) {
+        last = died(await runtime.runPromiseExit(openClient))
+        now += 60_000
+      }
+      expect(last).toMatchObject({ retryAfterSeconds: 30 })
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
   it('stops a request waiting on a slow migration, without starting another', async () => {
     let attempts = 0
     const slow = gate()
@@ -246,7 +264,13 @@ describe('Db.layer', () => {
       expect(died(await runtime.runPromiseExit(openClient))).toBeInstanceOf(DatabaseUnavailable)
       expect(died(await runtime.runPromiseExit(openClient))).toBeInstanceOf(DatabaseUnavailable)
       expect(attempts).toBe(1)
+      // Boot waits past waitMs on the same run.
+      const booted = runtime.runPromise(Effect.gen(function* () {
+        const db = yield* Db
+        return yield* db.ready
+      }))
       slow.open()
+      expect(await tables(await booted)).toEqual([{ name: 'issues' }])
       expect(await tables(await runtime.runPromise(openClient))).toEqual([{ name: 'issues' }])
       expect(attempts).toBe(1)
     } finally {

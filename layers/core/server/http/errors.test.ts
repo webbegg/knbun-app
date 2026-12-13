@@ -25,6 +25,7 @@ class Probe extends HttpApiGroup.make('probe').add(
   HttpApiEndpoint.post('secret', '/api/probe/secret', { payload: Schema.Struct({ password: Schema.String.check(Schema.isMaxLength(4)), pin: Schema.Number }), success: Schema.String }),
   HttpApiEndpoint.get('defect', '/api/probe/defect', { success: Schema.String }),
   HttpApiEndpoint.get('database', '/api/probe/database', { success: Schema.String }),
+  HttpApiEndpoint.get('databaseSoon', '/api/probe/database-soon', { success: Schema.String }),
   HttpApiEndpoint.get('escaped', '/api/probe/escaped', { success: Schema.String }),
   HttpApiEndpoint.get('lookalike', '/api/probe/lookalike', { success: Schema.String })
 ) {}
@@ -37,6 +38,7 @@ const ProbeHandlers = HttpApiBuilder.group(ProbeApi, 'probe', handlers => handle
   .handle('secret', () => Effect.succeed('ok'))
   .handle('defect', () => Effect.die(new Error('secret internal detail')))
   .handle('database', () => Effect.die(new DatabaseUnavailable(2.2, new Error('secret: libsql://token@host'))))
+  .handle('databaseSoon', () => Effect.die(new DatabaseUnavailable(0.1)))
   // A handler that forgot respondErrors and let a domain failure through as a defect.
   .handle('escaped', () => Effect.die(new NotFound({ message: 'No such team' })))
   .handle('lookalike', () => Effect.die(Object.assign(new Error('internal'), { _tag: 'NotFound' }))))
@@ -134,6 +136,13 @@ describe('API error responses', () => {
       statusMessage: 'Service Unavailable',
       message: 'Service Unavailable'
     })
+    log.mockRestore()
+  })
+
+  it('never sends a retry-after under one second', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await call('/api/probe/database-soon')
+    expect(response.headers.get('retry-after')).toBe('1')
     log.mockRestore()
   })
 

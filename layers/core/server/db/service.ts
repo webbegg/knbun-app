@@ -33,6 +33,8 @@ const WAIT_MS = 15_000
  */
 export class Db extends Context.Service<Db, {
   readonly client: Effect.Effect<Database>
+  /** For boot: waits for the attempt however long it takes, cool-down or not. */
+  readonly ready: Effect.Effect<Database>
 }>()('knbun/core/Db') {
   /**
    * The app's database. The first use opens the client and runs the migrations; requests
@@ -63,6 +65,7 @@ export class Db extends Context.Service<Db, {
       let database: ReturnType<typeof createDb> | undefined
       let ready: Promise<Database> | undefined
       let closed = false
+      // Failures in a row; it never resets, because after a success nothing tries again.
       let failures = 0
       let retryAt = 0
       yield* Effect.addFinalizer(() => Effect.promise(async () => {
@@ -92,12 +95,11 @@ export class Db extends Context.Service<Db, {
         }
         database ??= createDb(config.url, config.authToken || undefined)
         await migrate(database, config.migrationsDir)
-        failures = 0
         return database
       })().catch((error: unknown) => {
         ready = undefined
         failures++
-        retryAt = now() + Math.min(retryAfterMs * 2 ** (failures - 1), MAX_RETRY_AFTER_MS)
+        retryAt = now() + Math.min(retryAfterMs * 2 ** Math.min(failures - 1, 16), MAX_RETRY_AFTER_MS)
         throw new DatabaseUnavailable(Math.max(0, retryAt - now()) / 1000, error)
       })
       const coolingDown = Effect.suspend(() => ready === undefined && now() < retryAt
@@ -111,12 +113,12 @@ export class Db extends Context.Service<Db, {
           orElse: () => Effect.die(new DatabaseUnavailable(1))
         })
       )
-      return Db.of({ client })
+      return Db.of({ client, ready: Effect.promise(attempt) })
     }))
   }
 
   /** Over an already-migrated database, e.g. `createTestDb()`. */
   static layerReady(database: Database) {
-    return Layer.succeed(Db, Db.of({ client: Effect.succeed(database) }))
+    return Layer.succeed(Db, Db.of({ client: Effect.succeed(database), ready: Effect.succeed(database) }))
   }
 }
