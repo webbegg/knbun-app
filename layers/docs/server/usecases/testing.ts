@@ -8,17 +8,19 @@ import { workspacesLayer } from '#layers/workspace/server/infrastructure/workspa
 import { Projects } from '#layers/projects/server/domain/ports'
 import type { ProjectRepository } from '#layers/projects/server/domain/ports'
 import { withoutUndefined } from '#layers/issues/shared/domain'
-import { CreateDocPayload, UpdateDocPayload } from '../../shared/domain'
-import type { CreateDocInput, Doc, DocFilter, DocRevision, DocRevisionSummary, DocSearchResult, DocSummary, UpdateDocInput } from '../../shared/domain'
-import type { Docs, DocsLimits, DocumentRepository, DocWriteLock } from '../domain/ports'
+import { CreateDocPayload, DocCommentPayload, UpdateDocPayload } from '../../shared/domain'
+import type { CreateDocInput, Doc, DocComment, DocCommentInput, DocFilter, DocRevision, DocRevisionSummary, DocSearchResult, DocSummary, UpdateDocInput } from '../../shared/domain'
+import type { DocCommentRepository, DocCommentsPort, Docs, DocsLimits, DocumentRepository, DocWriteLock } from '../domain/ports'
 import { docsPortsLayer } from '../infrastructure/docs-layer'
 import * as UseCases from './docs'
+import * as CommentUseCases from './comments'
 
 // The docs use-cases as Promises over test repositories, with `(deps, ...args)`
 // signatures, for the use-case tests. Failures reject as the tagged error.
 
 export interface DocDeps {
   docs: DocumentRepository
+  comments: DocCommentRepository
   projects: ProjectRepository
   workspaces: WorkspaceRepository
   /** Defaults to DOCS_PER_WORKSPACE_MAX. */
@@ -27,11 +29,11 @@ export interface DocDeps {
   now?: () => number
 }
 
-type Services = Docs | DocsLimits | DocWriteLock | Projects | Workspaces
+type Services = Docs | DocCommentsPort | DocsLimits | DocWriteLock | Projects | Workspaces
 
 const run = <A, E>(deps: DocDeps, effect: Effect.Effect<A, E, Services>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
-    docsPortsLayer(deps.docs, { maxDocsPerWorkspace: deps.maxDocsPerWorkspace }),
+    docsPortsLayer(deps, { maxDocsPerWorkspace: deps.maxDocsPerWorkspace }),
     Layer.succeed(Projects, Projects.of(effectPort(Effect.succeed(deps.projects)))),
     workspacesLayer(deps.workspaces)
   )),
@@ -69,3 +71,15 @@ export const listRevisions = (deps: DocDeps, actorId: string, slug: string, id: 
 
 export const getRevision = (deps: DocDeps, actorId: string, slug: string, id: string, revisionId: string): Promise<DocRevision> =>
   run(deps, UseCases.getRevision(actorId, slug, id, revisionId))
+
+export const listDocComments = (deps: DocDeps, actorId: string, slug: string, docId: string): Promise<DocComment[]> =>
+  run(deps, CommentUseCases.listDocComments(actorId, slug, docId))
+
+export const addDocComment = (deps: DocDeps, actorId: string, slug: string, docId: string, input: DocCommentInput): Promise<DocComment> =>
+  run(deps, Effect.flatMap(decode(DocCommentPayload, input), ({ body }) => CommentUseCases.addDocComment(actorId, slug, docId, body)))
+
+export const editDocComment = (deps: DocDeps, actorId: string, slug: string, docId: string, commentId: string, input: DocCommentInput): Promise<DocComment> =>
+  run(deps, Effect.flatMap(decode(DocCommentPayload, input), ({ body }) => CommentUseCases.editDocComment(actorId, slug, docId, commentId, body)))
+
+export const deleteDocComment = (deps: DocDeps, actorId: string, slug: string, docId: string, commentId: string): Promise<void> =>
+  run(deps, CommentUseCases.deleteDocComment(actorId, slug, docId, commentId))

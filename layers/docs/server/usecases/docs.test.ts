@@ -14,6 +14,7 @@ import type { ProjectDeps } from '#layers/projects/server/usecases/testing'
 import { DOC_BODY_MAX, DOC_TITLE_MAX, REVISION_COALESCE_MS } from '../../shared/domain'
 import type { Doc } from '../../shared/domain'
 import { createDocumentRepository } from '../infrastructure/document-repository'
+import { createDocCommentRepository } from '../infrastructure/comment-repository'
 import { createDoc, deleteDoc, getDoc, getRevision, listDocs, listRevisions, searchDocs, updateDoc } from './testing'
 import type { DocDeps } from './testing'
 
@@ -30,6 +31,7 @@ describe('documents', () => {
     now = Date.UTC(2026, 11, 13, 9)
     deps = {
       docs: createDocumentRepository(db),
+      comments: createDocCommentRepository(db),
       projects: createProjectRepository(db),
       workspaces: createWorkspaceRepository(db),
       now: () => now

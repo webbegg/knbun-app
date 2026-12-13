@@ -82,6 +82,30 @@ export const DocRevisionSummaries = Schema.mutable(Schema.Array(DocRevisionSumma
 export const DocRevision = Schema.Struct({ ...DocRevisionSummary.fields, body: Schema.String })
 export type DocRevision = typeof DocRevision.Type
 
+export const DOC_COMMENT_MAX = 10_000
+
+export const DocComment = Schema.Struct({
+  id: Schema.String,
+  documentId: Schema.String,
+  author: Schema.NullOr(DocAuthor),
+  /** Markdown. */
+  body: Schema.String,
+  /** Epoch milliseconds. */
+  createdAt: Schema.Number,
+  /** Epoch milliseconds of the last edit, or null. */
+  editedAt: Schema.NullOr(Schema.Number)
+})
+export type DocComment = typeof DocComment.Type
+export const DocComments = Schema.mutable(Schema.Array(DocComment))
+
+export const DocCommentPayload = Schema.Struct({
+  body: Schema.Trim.check(
+    Schema.isMinLength(1, { message: 'Write a comment' }),
+    Schema.isMaxLength(DOC_COMMENT_MAX, { message: `Use at most ${DOC_COMMENT_MAX} characters` })
+  )
+})
+export type DocCommentInput = typeof DocCommentPayload.Encoded
+
 // Request schemas. Optional fields are `optionalKey` (absent, never undefined): JSON has no undefined.
 const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))
 const Title = Schema.Trim.check(

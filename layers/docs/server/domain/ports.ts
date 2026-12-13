@@ -1,7 +1,7 @@
 import { Context } from 'effect'
 import type { Effect } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
-import type { Doc, DocFilter, DocKind, DocRevision, DocRevisionSummary, DocSummary } from '../../shared/domain'
+import type { Doc, DocComment, DocFilter, DocKind, DocRevision, DocRevisionSummary, DocSummary } from '../../shared/domain'
 
 export interface NewDocument {
   id: string
@@ -76,8 +76,21 @@ export interface DocumentRepository {
   findRevision(documentId: string, id: string): Promise<DocRevision | undefined>
 }
 
-// The same port for Effect use-cases. A database failure is a defect.
+export interface DocCommentRepository {
+  /** Oldest first. */
+  list(documentId: string): Promise<DocComment[]>
+  find(documentId: string, id: string): Promise<DocComment | undefined>
+  /** Undefined if the document went meanwhile. */
+  create(comment: { id: string, documentId: string, authorId: string, body: string, at: number }): Promise<DocComment | undefined>
+  /** Only the author's own comment changes; undefined if there is none. */
+  edit(id: string, authorId: string, body: string, at: number): Promise<DocComment | undefined>
+  /** Only the author's own comment goes; false if there is none. */
+  delete(id: string, authorId: string): Promise<boolean>
+}
+
+// The same ports for Effect use-cases. A database failure is a defect.
 export class Docs extends Context.Service<Docs, Effectful<DocumentRepository>>()('knbun/docs/Docs') {}
+export class DocCommentsPort extends Context.Service<DocCommentsPort, Effectful<DocCommentRepository>>()('knbun/docs/DocComments') {}
 
 /** Limits a test may lower. */
 export class DocsLimits extends Context.Service<DocsLimits, { readonly maxDocsPerWorkspace: number }>()('knbun/docs/DocsLimits') {}
