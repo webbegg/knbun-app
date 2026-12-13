@@ -109,16 +109,9 @@ async function remove(person: Member) {
 <template>
   <UDashboardPanel id="team-settings">
     <template #header>
-      <UDashboardNavbar :title="team?.name ?? 'Team'">
-        <template #leading>
-          <UButton
-            :to="`/${slug}/settings/teams`"
-            icon="i-lucide-arrow-left"
-            color="neutral"
-            variant="ghost"
-            size="sm"
-            aria-label="All teams"
-          />
+      <UDashboardNavbar>
+        <template #title>
+          <AppBreadcrumb :items="[{ label: 'Teams', to: `/${slug}/settings/teams` }, { label: team?.name ?? 'Team' }]" />
         </template>
         <template #right>
           <UButton

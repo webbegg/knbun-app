@@ -2,7 +2,8 @@
 import { canDeleteProjects } from '#layers/projects/shared/projects'
 import { DOC_BODY_MAX, DOC_KINDS, DOC_TITLE_MAX } from '#layers/docs/shared/domain'
 import type { DocKind, DocRevision, UpdateDocInput } from '#layers/docs/shared/domain'
-import { ancestorsOf, buildDocTree } from '#layers/docs/shared/tree'
+import { buildDocTree } from '#layers/docs/shared/tree'
+import { docTrail } from '#layers/docs/app/utils/doc-trail'
 import { savedDraft, syncDraft } from '#layers/docs/shared/draft'
 import type { Draft } from '#layers/docs/shared/draft'
 import { SAVE_WAIT_MS, serialSaves } from '#layers/docs/shared/save-queue'
@@ -23,7 +24,10 @@ const toast = useToast()
 useHead({ title: () => doc.value?.title ?? 'Document' })
 
 const project = computed(() => doc.value?.projectId ? shell.value?.projects.find(p => p.id === doc.value?.projectId) : undefined)
-const ancestors = computed(() => doc.value ? ancestorsOf(scopeDocs.value ?? [], doc.value.id) : [])
+// Projects › its project (or Documents) › every parent › this document.
+const trail = computed(() => doc.value
+  ? docTrail({ slug: slug.value, project: project.value, scopeDocs: scopeDocs.value, doc: doc.value })
+  : [{ label: 'Documents', to: `/${slug.value}/docs` }])
 const children = computed(() => buildDocTree((scopeDocs.value ?? []).filter(d => d.parentId === id.value)))
 
 const errorOf = (cause: unknown) => (cause as { data?: { statusMessage?: string } }).data?.statusMessage
@@ -220,39 +224,7 @@ registerCommands('docs:detail', () => ({
     <template #header>
       <UDashboardNavbar>
         <template #title>
-          <nav
-            aria-label="Breadcrumb"
-            class="flex min-w-0 items-center gap-1.5 text-small"
-          >
-            <NuxtLink
-              v-if="project"
-              :to="`/${slug}/project/${project.id}`"
-              class="truncate text-muted hover:text-highlighted"
-            >{{ project.name }}</NuxtLink>
-            <NuxtLink
-              v-else
-              :to="`/${slug}/docs`"
-              class="text-muted hover:text-highlighted"
-            >Documents</NuxtLink>
-            <template
-              v-for="ancestor in ancestors"
-              :key="ancestor.id"
-            >
-              <UIcon
-                name="i-lucide-chevron-right"
-                class="size-3.5 shrink-0 text-dimmed"
-              />
-              <NuxtLink
-                :to="`/${slug}/doc/${ancestor.id}`"
-                class="truncate text-muted hover:text-highlighted"
-              >{{ ancestor.title }}</NuxtLink>
-            </template>
-            <UIcon
-              name="i-lucide-chevron-right"
-              class="size-3.5 shrink-0 text-dimmed"
-            />
-            <span class="truncate text-highlighted">{{ doc?.title }}</span>
-          </nav>
+          <AppBreadcrumb :items="trail" />
         </template>
         <template #right>
           <UButton

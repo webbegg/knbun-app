@@ -157,12 +157,7 @@ defineShortcuts(computed(() => overlayOpen.value
     <template #header>
       <UDashboardNavbar>
         <template #title>
-          <span class="text-muted">{{ team.name }}</span>
-          <UIcon
-            name="i-lucide-chevron-right"
-            class="size-3 text-dimmed"
-          />
-          <span class="text-highlighted">Issues</span>
+          <AppBreadcrumb :items="[{ label: team.name }, { label: 'Issues' }]" />
         </template>
         <template #right>
           <IssueFilterMenu

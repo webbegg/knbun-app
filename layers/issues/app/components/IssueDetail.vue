@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { TRASH_DAYS } from '#layers/issues/shared/domain'
-import { ancestorsOfIssue } from '#layers/issues/shared/detail'
+import { issueTrail } from '#layers/issues/app/utils/issue-trail'
 import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 
@@ -10,7 +10,7 @@ const props = defineProps<{
 }>()
 
 const context = provideIssueContext(computed(() => props.team))
-const { slug, update, memberById, readOnly } = context
+const { slug, update, memberById, readOnly, projectById } = context
 // A deleted issue is read-only: no command acts on it until it's restored.
 const deleted = computed(() => props.issue.deletedAt !== null)
 // So is every issue of an archived team.
@@ -38,9 +38,14 @@ registerCommands('issues:trash', () => ({
 const { data: teamIssues } = useTeamIssuesQuery(slug, () => props.team.key)
 const children = computed(() => (teamIssues.value ?? []).filter(i => i.parentId === props.issue.id))
 const parent = computed(() => props.issue.parentId ? teamIssues.value?.find(i => i.id === props.issue.parentId) : undefined)
-// Its parents, top one first, so the breadcrumb traces where it sits. Until the team list
-// is in, nothing is shown, rather than a false cut.
-const path = computed(() => teamIssues.value ? ancestorsOfIssue(teamIssues.value, props.issue) : { chain: [], cut: false })
+// Team, project and every parent, so the breadcrumb traces where it sits.
+const trail = computed(() => issueTrail({
+  slug: slug.value,
+  team: props.team,
+  project: props.issue.projectId ? projectById.value.get(props.issue.projectId) : undefined,
+  teamIssues: teamIssues.value,
+  issue: props.issue
+}))
 
 useHead({ title: () => `${props.issue.identifier} ${props.issue.title}` })
 
@@ -69,51 +74,7 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
     <template #header>
       <UDashboardNavbar>
         <template #title>
-          <nav
-            aria-label="Breadcrumb"
-            class="flex min-w-0 items-center gap-1.5"
-          >
-            <NuxtLink
-              :to="teamIssuesPath"
-              class="truncate text-muted hover:text-highlighted"
-            >
-              {{ team.name }}
-            </NuxtLink>
-            <template v-if="path.cut">
-              <UIcon
-                name="i-lucide-chevron-right"
-                class="size-3.5 shrink-0 text-dimmed"
-              />
-              <span
-                class="shrink-0 text-dimmed"
-                title="A parent issue above here was deleted"
-              ><span aria-hidden="true">…</span><span class="sr-only">A deleted parent issue</span></span>
-            </template>
-            <template
-              v-for="ancestor in path.chain"
-              :key="ancestor.id"
-            >
-              <UIcon
-                name="i-lucide-chevron-right"
-                class="size-3.5 shrink-0 text-dimmed"
-              />
-              <NuxtLink
-                :to="`/${slug}/issue/${ancestor.identifier}`"
-                :title="`${ancestor.identifier} ${ancestor.title}`"
-                class="truncate text-muted hover:text-highlighted"
-              >
-                {{ ancestor.identifier }}
-              </NuxtLink>
-            </template>
-            <UIcon
-              name="i-lucide-chevron-right"
-              class="size-3.5 shrink-0 text-dimmed"
-            />
-            <span
-              class="shrink-0 text-highlighted"
-              aria-current="page"
-            >{{ issue.identifier }}</span>
-          </nav>
+          <AppBreadcrumb :items="trail" />
         </template>
       </UDashboardNavbar>
     </template>

@@ -141,17 +141,7 @@ registerCommands('projects:detail', () => ({
     <template #header>
       <UDashboardNavbar>
         <template #title>
-          <span class="flex items-center gap-1.5 text-small">
-            <NuxtLink
-              :to="`/${slug}/projects`"
-              class="text-muted hover:text-highlighted"
-            >Projects</NuxtLink>
-            <UIcon
-              name="i-lucide-chevron-right"
-              class="size-3.5 text-dimmed"
-            />
-            <span class="truncate text-highlighted">{{ project?.name }}</span>
-          </span>
+          <AppBreadcrumb :items="[{ label: 'Projects', to: `/${slug}/projects` }, { label: project?.name ?? '' }]" />
         </template>
         <template #right>
           <UButton
