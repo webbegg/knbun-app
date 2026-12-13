@@ -103,13 +103,14 @@ server/db/schema.ts     the layer's tables
 server/domain/ports.ts  repository interfaces
 server/infrastructure/  Drizzle implementations
 server/usecases/        application logic (framework-free, unit-tested)
-server/api/             thin HTTP handlers: validate → use-case → response
+shared/api.ts           the layer's HttpApi group: endpoints, payload and success schemas
+server/http/            HttpApi handlers: decoded request → use-case → response
 app/                    pages, components, queries, command contributions
 ```
 
 Conventions:
 - Import across layers with `#layers/<name>/...`, never with `~/`, which resolves to the root project.
-- Use-cases throw `DomainError`s from `#layers/core/shared/errors`. API handlers wrap themselves in `defineApiHandler`, which maps those errors to HTTP status codes.
+- Use-cases fail with the tagged errors in `#layers/core/shared/errors` (`NotFound`, `Conflict`, …). Handlers answer them with `respondErrors`, which maps each to its HTTP status.
 - Features add to the palette and keyboard with `registerCommands()`. They never import each other's UI.
 - A new layer folder needs a dev-server restart; Nitro only registers its `server/` routes at startup.
 - A new `i-lucide-*` icon name also needs a restart: the client icon bundle is scanned at startup, so a new icon renders blank until then.

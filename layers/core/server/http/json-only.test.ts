@@ -1,33 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest'
-import { z } from 'zod'
 import { Effect, Layer, Schema } from 'effect'
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
 import { finishApi } from '#layers/core/shared/http'
-import { parseJsonBody } from './json-body'
 import { makeApiHandler } from './handler'
 import { handleForTest } from './testing'
 
-const schema = z.object({ email: z.string() })
-
-describe('parseJsonBody', () => {
-  it('parses a JSON body with the schema', () => {
-    expect(parseJsonBody('application/json; charset=utf-8', { email: 'a@b.co', extra: 1 }, schema)).toEqual({ email: 'a@b.co' })
-  })
-
-  // Browsers can send cross-site form posts without CORS preflight; JSON cannot be.
-  it.each([
-    'application/x-www-form-urlencoded',
-    'multipart/form-data; boundary=x',
-    'text/plain',
-    undefined
-  ])('rejects %s with a domain "unsupported" error', (contentType) => {
-    expect(() => parseJsonBody(contentType, { email: 'a@b.co' }, schema)).toThrow(expect.objectContaining({ code: 'unsupported_media_type' }))
-  })
-
-  it('lets schema failures surface as ZodError', () => {
-    expect(() => parseJsonBody('application/json', { email: 1 }, schema)).toThrow(z.ZodError)
-  })
-})
+// Browsers can send cross-site form posts without a CORS preflight; JSON they cannot (JsonBody).
 
 class Forms extends HttpApiGroup.make('forms').add(
   HttpApiEndpoint.post('submit', '/api/forms', { payload: Schema.Struct({ email: Schema.String }), success: Schema.Struct({ email: Schema.String }) }),

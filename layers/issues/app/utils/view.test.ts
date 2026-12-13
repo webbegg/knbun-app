@@ -3,6 +3,7 @@ import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 import {
   DEFAULT_VIEW,
+  NO_FILTERS,
   activeFilterCount,
   buildGroups,
   dropPatch,
@@ -77,6 +78,38 @@ describe('parseViewOptions', () => {
 
   it('shows the project in views saved before projects existed', () => {
     expect(parseViewOptions({ version: 2, properties: ['priority'] }).properties).toEqual(['priority', 'project'])
+  })
+
+  it('falls back field by field, filters included, and drops unknown keys', () => {
+    expect(parseViewOptions({
+      layout: 'board',
+      showCompleted: 'yes',
+      version: 99,
+      extra: true,
+      filters: { state: ['todo'], priority: [9], assignee: 'ana', label: [''], project: ['p1'] }
+    })).toEqual({ ...DEFAULT_VIEW, layout: 'board', filters: { ...NO_FILTERS, state: ['todo'], project: ['p1'] } })
+    expect(parseViewOptions({ filters: 'all' }).filters).toEqual(NO_FILTERS)
+    expect(parseViewOptions({ filters: { state: Array.from({ length: 51 }, (_, i) => `s${i}`) } }).filters.state).toEqual([])
+  })
+
+  it.each([
+    ['state', [null]],
+    ['state', ['x'.repeat(65)]],
+    ['priority', [1.5]],
+    ['priority', [0, 1, 2, 3, 4, 0]],
+    ['assignee', Array.from({ length: 201 }, (_, i) => `u${i}`)],
+    ['label', [5]],
+    ['project', ['']]
+  ])('drops a filter on %s that is not valid: %j', (field, value) => {
+    expect(parseViewOptions({ filters: { state: ['todo'], [field]: value } }).filters).toEqual({ ...NO_FILTERS, state: field === 'state' ? [] : ['todo'] })
+  })
+
+  it('drops too many display properties, and hands out arrays of its own', () => {
+    expect(parseViewOptions({ properties: [...DEFAULT_VIEW.properties, 'priority'] }).properties).toEqual(DEFAULT_VIEW.properties)
+    const view = parseViewOptions({})
+    expect(view.properties).not.toBe(DEFAULT_VIEW.properties)
+    view.filters.state.push('mutated')
+    expect(NO_FILTERS.state).toEqual([])
   })
 
   it('drops unknown display properties', () => {
