@@ -6,8 +6,9 @@ export type Effectful<T> = {
 }
 
 /**
- * The Effect face of a Promise repository (D11), got per call (e.g. once the database is
- * ready). A rejected query is a defect: the API answers 500 and logs it.
+ * The Effect face of a Promise repository (Drizzle queries are Promises), got per call
+ * (e.g. once the database is ready). A rejected query is a defect: the API answers 500 and
+ * logs it.
  */
 export function effectPort<T extends object>(repository: Effect.Effect<T>): Effectful<T> {
   return new Proxy({} as Effectful<T>, {

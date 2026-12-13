@@ -1,19 +1,19 @@
 import { Clock, Effect } from 'effect'
-import { runFacade } from '#layers/core/server/facade'
+import { runUseCase } from '#layers/core/server/use-case-testing'
 import { clockAt } from '#layers/core/server/clock'
 import type { Tokens, TokenRepository, TokenSummary } from '../domain/ports'
 import { tokensLayer } from '../infrastructure/auth-layers'
 import * as UseCases from './tokens'
 
-// Promise facades over the token use-cases, with the old `(deps, ...args)` signatures, for
-// the use-case tests. Removed in T11 (D11).
+// The token use-cases as Promises over a test repository, with `(deps, ...args)`
+// signatures, for the use-case tests. Failures reject as the tagged error.
 
 export interface TokenDeps {
   tokens: TokenRepository
   now?: () => number
 }
 
-const run = <A, E>(deps: TokenDeps, effect: Effect.Effect<A, E, Tokens>) => runFacade(effect.pipe(
+const run = <A, E>(deps: TokenDeps, effect: Effect.Effect<A, E, Tokens>) => runUseCase(effect.pipe(
   Effect.provide(tokensLayer(deps.tokens)),
   Effect.provideService(Clock.Clock, clockAt(deps.now ?? Date.now))
 ))

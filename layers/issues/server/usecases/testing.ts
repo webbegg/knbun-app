@@ -1,6 +1,6 @@
 import { Clock, Effect, Layer, Schema, SchemaIssue } from 'effect'
 import { Invalid } from '#layers/core/shared/errors'
-import { runFacade } from '#layers/core/server/facade'
+import { runUseCase } from '#layers/core/server/use-case-testing'
 import { clockAt } from '#layers/core/server/clock'
 import type { WorkspaceRepository, Workspaces } from '#layers/workspace/server/domain/ports'
 import { workspacesLayer } from '#layers/workspace/server/infrastructure/workspaces-layer'
@@ -12,8 +12,8 @@ import type { CommentRepository, Comments, IssueEventPublisher, IssueEvents, Iss
 import { issuesLayer } from '../infrastructure/issues-layers'
 import * as UseCases from './issues'
 
-// Promise facades over the Effect use-cases, with today's `(deps, ...args)` signatures,
-// for callers not yet on Effect (MCP, the projects route, tests). Removed in T11 (D11).
+// The issues use-cases as Promises over test repositories, with `(deps, ...args)`
+// signatures, for the use-case tests. Failures reject as the tagged error.
 
 export interface IssueDeps {
   workspaces: WorkspaceRepository
@@ -25,7 +25,7 @@ export interface IssueDeps {
 type Services = Workspaces | Issues | Comments | IssueEvents
 
 const run = <A, E>(deps: IssueDeps, effect: Effect.Effect<A, E, Services>) =>
-  runFacade(Effect.provide(effect, Layer.mergeAll(workspacesLayer(deps.workspaces), issuesLayer(deps))))
+  runUseCase(Effect.provide(effect, Layer.mergeAll(workspacesLayer(deps.workspaces), issuesLayer(deps))))
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 
@@ -79,7 +79,7 @@ export const listEventTopics = (deps: IssueDeps, userId: string, slug: string): 
 
 /** Empties the trash of what was deleted more than TRASH_DAYS before `now`. */
 export const purgeDeletedIssues = (issues: IssueRepository, now = Date.now()): Promise<number> =>
-  runFacade(UseCases.purgeDeletedIssues().pipe(
+  runUseCase(UseCases.purgeDeletedIssues().pipe(
     Effect.provide(issuesLayer({ issues, comments: unusedPort(), events: { publish: () => {} } })),
     Effect.provideService(Clock.Clock, clockAt(() => now))
   ))

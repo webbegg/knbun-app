@@ -14,7 +14,7 @@ export const ProjectsPortsLive = Layer.mergeAll(
   Layer.effect(ProjectUpdates, Effect.map(Effect.service(Db), db => ProjectUpdates.of(effectPort(Effect.map(db.client, createProjectUpdateRepository)))))
 )
 
-/** Over given repositories, for the Promise facades (D11). */
+/** Over given repositories, for the use-case tests (`usecases/testing.ts`). */
 export const projectsPortsLayer = (repositories: { projects: ProjectRepository, milestones: ProjectMilestoneRepository, updates: ProjectUpdateRepository }) => Layer.mergeAll(
   Layer.succeed(Projects, Projects.of(effectPort(Effect.succeed(repositories.projects)))),
   Layer.succeed(ProjectMilestones, ProjectMilestones.of(effectPort(Effect.succeed(repositories.milestones)))),

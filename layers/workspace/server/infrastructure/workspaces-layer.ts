@@ -26,6 +26,6 @@ export const WorkspacesLive = Layer.effect(Workspaces, Effect.map(
   db => workspacesFrom(Effect.map(db.client, createWorkspaceRepository))
 ))
 
-/** Over a given repository, for the Promise facades (D11). */
+/** Over a given repository, for the use-case tests (`usecases/testing.ts`). */
 export const workspacesLayer = (repository: WorkspaceRepository) =>
   Layer.succeed(Workspaces, workspacesFrom(Effect.succeed(repository)))

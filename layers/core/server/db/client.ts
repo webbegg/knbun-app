@@ -1,4 +1,5 @@
 import { createClient } from '@libsql/client'
+import type { Client } from '@libsql/client'
 import { drizzle } from 'drizzle-orm/libsql'
 import type { LibSQLDatabase } from 'drizzle-orm/libsql'
 import { migrate } from 'drizzle-orm/libsql/migrator'
@@ -10,7 +11,8 @@ import { backfillNameKeys } from './backfills'
  */
 export type Db = LibSQLDatabase
 
-export function createDb(url: string, authToken?: string): Db {
+/** A database over a new libsql client; `$client.close()` releases it. */
+export function createDb(url: string, authToken?: string): Db & { $client: Client } {
   return drizzle(createClient({ url, authToken }))
 }
 

@@ -12,6 +12,6 @@ export const MembersPortsLive = Layer.mergeAll(
   Layer.effect(Members, Effect.map(Effect.service(Db), db => Members.of(effectPort(Effect.map(db.client, createMemberRepository)))))
 )
 
-/** Over given repositories, for the Promise facades (D11). */
+/** Over given repositories, for the use-case tests (`usecases/testing.ts`). */
 export const invitesLayer = (repository: InviteRepository) => Layer.succeed(Invites, Invites.of(effectPort(Effect.succeed(repository))))
 export const membersLayer = (repository: MemberRepository) => Layer.succeed(Members, Members.of(effectPort(Effect.succeed(repository))))

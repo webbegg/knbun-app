@@ -17,7 +17,7 @@ let database: Database
 beforeAll(async () => {
   database = await createTestDb()
   app = makeApp({
-    db: { open: () => database, ready: async () => {} },
+    db: Db.layerReady(database),
     mailer: { send: async () => {} },
     bus: createEventBus(),
     rateLimiter: (_, options) => createRateLimiter(options),

@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from 'effect'
 import { Invalid } from '#layers/core/shared/errors'
 import type { WorkspaceEvents } from '#layers/core/shared/realtime'
-import { runFacade } from '#layers/core/server/facade'
+import { runUseCase } from '#layers/core/server/use-case-testing'
 import { liveUpdatesFrom } from '#layers/core/server/realtime/live-updates'
 import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import type { WorkspaceRepository, Workspaces } from '#layers/workspace/server/domain/ports'
@@ -12,8 +12,8 @@ import type { LabelRepository, Labels } from '../domain/ports'
 import { labelsLayer } from '../infrastructure/labels-layer'
 import * as UseCases from './labels'
 
-// Promise facades over the Effect use-cases, with the old `(deps, ...args)` signatures, for
-// the use-case tests. Removed in T11 (D11).
+// The labels use-cases as Promises over test repositories, with `(deps, ...args)`
+// signatures, for the use-case tests. Failures reject as the tagged error.
 
 export interface LabelDeps {
   labels: LabelRepository
@@ -24,7 +24,7 @@ export interface LabelDeps {
   maxLabels?: number
 }
 
-const run = <A, E>(deps: LabelDeps, effect: Effect.Effect<A, E, Labels | Workspaces | LiveUpdates>) => runFacade(effect.pipe(
+const run = <A, E>(deps: LabelDeps, effect: Effect.Effect<A, E, Labels | Workspaces | LiveUpdates>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
     labelsLayer(deps.labels),
     workspacesLayer(deps.workspaces),

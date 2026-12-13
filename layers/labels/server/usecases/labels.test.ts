@@ -5,11 +5,11 @@ import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/facades'
+import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/testing'
 import { issueLabels, issues } from '#layers/issues/server/db/schema'
 import { createLabelRepository } from '../infrastructure/label-repository'
-import { createLabel, deleteLabel, listLabels, updateLabel } from './facades'
-import type { LabelDeps } from './facades'
+import { createLabel, deleteLabel, listLabels, updateLabel } from './testing'
+import type { LabelDeps } from './testing'
 
 describe('labels', () => {
   let db: Db

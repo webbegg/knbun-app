@@ -4,12 +4,12 @@ import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/facades'
+import { createWorkspace, getWorkspaceShell } from '#layers/workspace/server/usecases/testing'
 import { createProjectMilestoneRepository } from '../infrastructure/project-milestone-repository'
 import { createProjectRepository } from '../infrastructure/project-repository'
 import { createProjectUpdateRepository } from '../infrastructure/project-update-repository'
-import { createMilestone, createProject, deleteMilestone, deleteProject, updateMilestone } from './facades'
-import type { ProjectDeps } from './facades'
+import { createMilestone, createProject, deleteMilestone, deleteProject, updateMilestone } from './testing'
+import type { ProjectDeps } from './testing'
 
 describe('project milestones', () => {
   let db: Db

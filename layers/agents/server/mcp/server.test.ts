@@ -9,9 +9,9 @@ import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
 import { labels, projectMembers, projectMilestones, projects, workspaceMembers, workspaces as workspaceTable } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { createWorkspace } from '#layers/workspace/server/usecases/facades'
+import { createWorkspace } from '#layers/workspace/server/usecases/testing'
 import { createAgentRepository } from '../infrastructure/agent-repository'
-import { createAgent } from '../usecases/facades'
+import { createAgent } from '../usecases/testing'
 import { connectMcp } from './testing'
 
 describe('knbun MCP server', () => {

@@ -5,12 +5,12 @@ import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { teamMembers, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { createWorkspace } from '#layers/workspace/server/usecases/facades'
+import { createWorkspace } from '#layers/workspace/server/usecases/testing'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
 import { membershipTopic } from '#layers/core/shared/realtime'
 import { createTeamRepository } from '../infrastructure/team-repository'
-import { addTeamMember, archiveTeam, createTeam, listTeams, removeTeamMember, renameTeam, unarchiveTeam } from './facades'
-import type { TeamDeps } from './facades'
+import { addTeamMember, archiveTeam, createTeam, listTeams, removeTeamMember, renameTeam, unarchiveTeam } from './testing'
+import type { TeamDeps } from './testing'
 
 describe('teams', () => {
   let db: Db

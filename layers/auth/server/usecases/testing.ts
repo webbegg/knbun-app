@@ -1,5 +1,5 @@
 import { Clock, Effect, Layer } from 'effect'
-import { runFacade } from '#layers/core/server/facade'
+import { runUseCase } from '#layers/core/server/use-case-testing'
 import { clockAt } from '#layers/core/server/clock'
 import type { Mailer } from '#layers/core/server/mail/mailer'
 import { Mail } from '#layers/core/server/mail/service'
@@ -23,10 +23,10 @@ const unused = () => Promise.reject(new Error('not provided by this test'))
 
 /**
  * Runs an auth use-case over `deps` (read at each call, so a test may swap the mailer).
- * Failures reject as `DomainError` (with `code`), as the use-cases threw before Effect.
+ * Failures reject as the tagged error (with `code`).
  */
 export function runAuth<A, E>(deps: AuthTestDeps, effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof authTestLayer>>>): Promise<A> {
-  return runFacade(Effect.provide(effect, authTestLayer(deps)).pipe(
+  return runUseCase(Effect.provide(effect, authTestLayer(deps)).pipe(
     Effect.provideService(Clock.Clock, clockAt(deps.now ?? Date.now))
   ))
 }

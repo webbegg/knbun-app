@@ -1,7 +1,8 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 //
 // The root app only composes layers. Each folder in layers/ is auto-registered:
-//   core      persistence, error contract, data cache
+//   core      the Effect app: HttpApi edge and error contract, database and migrations,
+//             event bus and live updates, mail; the SPA's typed API client
 //   ui        design tokens, theme, command palette and shortcuts
 //   auth      accounts and sessions
 //   workspace workspaces, teams, workflow states and the app shell

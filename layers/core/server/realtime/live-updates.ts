@@ -25,7 +25,7 @@ export const liveUpdatesOn = (origin: string | null) => Layer.effect(LiveUpdates
   })
 ))
 
-/** Over the Promise callbacks the old `(deps, …)` use-cases took, for the facades (D11). */
+/** Over plain callbacks, for the use-case tests (`usecases/testing.ts`). */
 export const liveUpdatesFrom = (deps: { revoke: (topic: string) => void, workspaceEvents: WorkspaceEvents }) => Layer.succeed(LiveUpdates, LiveUpdates.of({
   membershipChanged: (workspaceId, userId) => Effect.sync(() => deps.revoke(membershipTopic(workspaceId, userId))),
   workspaceChanged: (workspaceId, change) => Effect.sync(() => deps.workspaceEvents.publish(workspaceId, change))

@@ -1,6 +1,6 @@
 import { Clock, Effect, Layer, Schema } from 'effect'
 import { Invalid } from '#layers/core/shared/errors'
-import { runFacade } from '#layers/core/server/facade'
+import { runUseCase } from '#layers/core/server/use-case-testing'
 import { clockAt } from '#layers/core/server/clock'
 import { liveUpdatesFrom } from '#layers/core/server/realtime/live-updates'
 import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
@@ -15,8 +15,8 @@ import { invitesLayer, membersLayer } from '../infrastructure/members-layer'
 import * as MemberUseCases from './members'
 import * as InviteUseCases from './invites'
 
-// Promise facades over the Effect use-cases, with the old `(deps, ...args)` signatures, for
-// the use-case tests. Removed in T11 (D11).
+// The members and invites use-cases as Promises over test repositories, with
+// `(deps, ...args)` signatures, for the use-case tests. Failures reject as the tagged error.
 
 export interface MemberDeps {
   members: MemberRepository
@@ -34,7 +34,7 @@ export interface InviteDeps {
 
 const withClock = (now: (() => number) | undefined) => Effect.provideService(Clock.Clock, clockAt(now ?? Date.now))
 
-const runMembers = <A, E>(deps: MemberDeps, effect: Effect.Effect<A, E, Members | Workspaces | LiveUpdates>) => runFacade(effect.pipe(
+const runMembers = <A, E>(deps: MemberDeps, effect: Effect.Effect<A, E, Members | Workspaces | LiveUpdates>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
     membersLayer(deps.members),
     workspacesLayer(deps.workspaces),
@@ -44,7 +44,7 @@ const runMembers = <A, E>(deps: MemberDeps, effect: Effect.Effect<A, E, Members 
   withClock(deps.now)
 ))
 
-const runInvites = <A, E>(deps: InviteDeps, effect: Effect.Effect<A, E, Invites | Workspaces>) => runFacade(effect.pipe(
+const runInvites = <A, E>(deps: InviteDeps, effect: Effect.Effect<A, E, Invites | Workspaces>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(invitesLayer(deps.invites), workspacesLayer(deps.workspaces))),
   withClock(deps.now)
 ))
