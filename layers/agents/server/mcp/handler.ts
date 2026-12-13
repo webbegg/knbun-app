@@ -35,14 +35,11 @@ export type McpHandler = ((request: Request, client?: { ip?: string }) => Promis
 
 const retryAfter = (seconds: number) => ({ 'retry-after': String(Math.max(1, Math.ceil(seconds))) })
 
-/**
- * The request with its body read, or null once the body passes `max` bytes (by its
- * content-length, without reading, or while streaming it).
- */
+/** Whether the request's content-length is over `max` (a missing or garbled one is not). */
+const declaresMoreThan = (request: Request, max: number) => Number(request.headers.get('content-length') ?? 0) > max
+
+/** The request with its body read, or null once the streamed body passes `max` bytes. */
 async function withBodyAtMost(request: Request, max: number): Promise<Request | null> {
-  if (Number(request.headers.get('content-length') ?? 0) > max) {
-    return null
-  }
   const chunks: Uint8Array[] = []
   let size = 0
   const reader = request.body?.getReader()
@@ -264,43 +261,53 @@ export function makeMcpHandler<E>(
       requests: registry.get('mcp-requests', options.requestsPerUser ?? MCP_REQUESTS_PER_USER),
       authFailures: registry.get('mcp-auth-failures', options.authFailuresPerIp ?? MCP_AUTH_FAILURES_PER_IP)
     }
-  }))
+  })).catch((error: unknown) => {
+    limiters = undefined
+    throw error
+  })
+  const maxBodyBytes = options.maxBodyBytes ?? MAX_MCP_BODY_BYTES
 
   const handle = async (received: Request, client: { ip?: string } = {}): Promise<Response> => {
     // No server-initiated stream (GET) and no client-ended sessions (DELETE): see D23.
     if (received.method !== 'POST') {
       return jsonRpcError(405, 'Method not allowed', { allow: 'POST' })
     }
-    const request = await withBodyAtMost(received, options.maxBodyBytes ?? MAX_MCP_BODY_BYTES)
-    if (request === null) {
+    if (declaresMoreThan(received, maxBodyBytes)) {
       return jsonRpcError(413, 'Request body too large')
     }
-    const { requests, authFailures } = await limits()
-    // Counted before the check, so parallel guesses can't all pass; given back unless refused.
-    const ip = client.ip ?? 'unknown'
-    const guess = authFailures.consume(ip)
-    if (!guess.ok) {
-      return jsonRpcError(429, 'Too many requests', retryAfter(guess.retryAfterMs / 1000))
+    let limit: Awaited<ReturnType<typeof limits>>
+    try {
+      limit = await limits()
+    } catch (error) {
+      await runtime.runPromise(Effect.logError('[mcp] rate limiters unavailable', error)).catch(() => {})
+      return jsonRpcError(500, 'Internal error')
     }
-    const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? ''
+    // The token is checked before the body is read, so only its holder costs a read.
+    const token = /^Bearer\s+(\S+)$/i.exec(received.headers.get('authorization') ?? '')?.[1] ?? ''
     const authenticated = await runtime.runPromiseExit(authenticateToken(token))
     if (Exit.isFailure(authenticated)) {
       const error = Cause.squash(authenticated.cause)
       if (error instanceof Unauthorized) {
-        return jsonRpcError(401, error.message, { 'www-authenticate': 'Bearer realm="knbun"' })
+        // Only failures count, so a valid token always gets in, whoever shares its address.
+        const guess = limit.authFailures.consume(client.ip ?? 'unknown')
+        return guess.ok
+          ? jsonRpcError(401, error.message, { 'www-authenticate': 'Bearer realm="knbun"' })
+          : jsonRpcError(429, 'Too many requests', retryAfter(guess.retryAfterMs / 1000))
       }
-      authFailures.release(ip)
       if (error instanceof DatabaseUnavailable) {
         return jsonRpcError(503, 'Service unavailable', retryAfter(error.retryAfterSeconds))
       }
       await runtime.runPromise(Effect.logError('[mcp] authentication failed', authenticated.cause))
       return jsonRpcError(500, 'Internal error')
     }
-    authFailures.release(ip)
     const userId = authenticated.value
-    const allowed = requests.consume(userId)
+    const allowed = limit.requests.consume(userId)
     if (!allowed.ok) {
       return jsonRpcError(429, 'Too many requests', retryAfter(allowed.retryAfterMs / 1000))
+    }
+    const request = await withBodyAtMost(received, maxBodyBytes)
+    if (request === null) {
+      return jsonRpcError(413, 'Request body too large')
     }
     const sessionId = request.headers.get(SESSION_HEADER)
     if (sessionId !== null && !owners.isOwner(sessionId, userId)) {

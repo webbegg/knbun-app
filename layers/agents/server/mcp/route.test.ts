@@ -325,11 +325,50 @@ describe('limits', () => {
   it('refuses a body over the limit with 413, by its content-length before the token is checked', async () => {
     const small = limited({ maxBodyBytes: 512 })
     try {
-      const response = await small(mcpRequest(bigBody(1024)))
+      const body = JSON.stringify(bigBody(1024))
+      const response = await small(new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': String(body.length) },
+        body
+      }))
       expect(response.status).toBe(413)
       expect(await response.json()).toEqual(jsonRpcError('Request body too large'))
     } finally {
       await small.dispose()
+    }
+  })
+
+  it('reads no body for a request without a valid token (401)', async () => {
+    const small = limited({ maxBodyBytes: 512 })
+    try {
+      let pulled = 0
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled++
+          controller.enqueue(new Uint8Array(100))
+        }
+      })
+      const response = await small(new Request('http://localhost/mcp', { method: 'POST', body: stream, duplex: 'half' } as RequestInit))
+      expect(response.status).toBe(401)
+      expect(pulled).toBeLessThanOrEqual(1)
+    } finally {
+      await small.dispose()
+    }
+  })
+
+  it('accepts a body of exactly the limit, and caps a garbled content-length while streaming', async () => {
+    const message = JSON.stringify(initializeMessage())
+    const exact = limited({ maxBodyBytes: message.length })
+    try {
+      expect((await exact(mcpRequest(initializeMessage(), bearer(claude.token)))).status).toBe(200)
+      const garbled = await exact(new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'accept': 'application/json, text/event-stream', 'content-length': '-1', ...bearer(claude.token) },
+        body: `${message} `
+      }))
+      expect(garbled.status).toBe(413)
+    } finally {
+      await exact.dispose()
     }
   })
 
@@ -375,16 +414,21 @@ describe('limits', () => {
     }
   })
 
-  it('limits failed token checks per address, then refuses even a valid token from it with 429', async () => {
+  it('limits failed token checks per address with 429, never a valid token from it', async () => {
     const strict = limited({ authFailuresPerIp: { max: 2, windowMs: 60_000 } })
     try {
       const from = (ip: string, token: string) => strict(mcpRequest(initializeMessage(), bearer(token)), { ip })
+      for (let i = 0; i < 4; i++) {
+        expect((await from('203.0.113.7', claude.token)).status).toBe(200)
+      }
       expect((await from('203.0.113.7', 'knbun_guess-1')).status).toBe(401)
       expect((await from('203.0.113.7', 'knbun_guess-2')).status).toBe(401)
-      const refused = await from('203.0.113.7', claude.token)
+      const refused = await from('203.0.113.7', 'knbun_guess-3')
       expect(refused.status).toBe(429)
       expect(refused.headers.get('retry-after')).not.toBeNull()
-      expect((await from('198.51.100.1', claude.token)).status).toBe(200)
+      // The agents behind that address still get in; other addresses still get their 401.
+      expect((await from('203.0.113.7', claude.token)).status).toBe(200)
+      expect((await from('198.51.100.1', 'knbun_guess-4')).status).toBe(401)
     } finally {
       await strict.dispose()
     }
