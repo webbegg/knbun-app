@@ -38,6 +38,7 @@ export function createProjectRepository(db: Db): ProjectRepository {
       status: projects.status,
       leadId: projects.leadId,
       targetDate: projects.targetDate,
+      repoUrl: projects.repoUrl,
       description: projects.description,
       createdAt: projects.createdAt,
       completed: issueCount(teamIds, ['completed']),

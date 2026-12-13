@@ -1,10 +1,10 @@
-import { Cause, Context, Effect, Layer, Schema, SchemaIssue } from 'effect'
-import { McpProtocol, McpServer, Tool, Toolkit } from 'effect/ai'
-import { Invalid, isDomainFailure, NotFound } from '#layers/core/shared/errors'
+import { Effect, Layer, Schema } from 'effect'
+import { McpProtocol, McpServer, Toolkit } from 'effect/ai'
+import { Invalid, NotFound } from '#layers/core/shared/errors'
 import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
 import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import type { Events } from '#layers/core/server/realtime/service'
-import { compareIssues, PRIORITIES, CreateIssuePayload, UpdateIssuePayload, withoutUndefined } from '#layers/issues/shared/domain'
+import { compareIssues, PRIORITIES, CreateIssuePayload, UpdateIssuePayload } from '#layers/issues/shared/domain'
 import { CommentPayload } from '#layers/issues/shared/detail'
 import type { Issue, IssueActivity, TimelineEntry } from '#layers/issues/shared/types'
 import type { Comments, IssueEvents, Issues } from '#layers/issues/server/domain/ports'
@@ -14,24 +14,19 @@ import { getProject, listProjectUpdates, postProjectUpdate } from '#layers/proje
 import type { ProjectMilestones, Projects, ProjectUpdates } from '#layers/projects/server/domain/ports'
 import { issuesProgress, PROJECT_HEALTHS, ProjectUpdatePayload, UPDATES_PER_PROJECT_MAX } from '#layers/projects/shared/projects'
 import type { ProjectHealth } from '#layers/projects/shared/projects'
-import { getWorkspaceShell, listMyWorkspaces } from '#layers/workspace/server/usecases/workspace'
 import type { Workspaces } from '#layers/workspace/server/domain/ports'
 import { PROJECT_STATUSES } from '#layers/workspace/shared/domain'
 import type { TeamWithStates, WorkspaceShell } from '#layers/workspace/shared/types'
-import { createVocabulary, invalid } from './vocabulary'
+import type { Docs, DocsLimits, DocWriteLock } from '#layers/docs/server/domain/ports'
+import { invalid } from './vocabulary'
 import type { Vocabulary } from './vocabulary'
+import { answer, decode, load, McpUser, optional, text, tool } from './tooling'
+import { DOCS_INSTRUCTIONS, DocsTools, DocsToolsLive, projectGuidance } from './docs-tools'
 
-/**
- * The agent (or person) whose bearer token is on the current MCP request. Every tool acts
- * as them. Provided per request by `makeMcpHandler`, never captured by a session.
- */
-export class McpUser extends Context.Service<McpUser, { readonly userId: string }>()('knbun/agents/McpUser') {}
-
-/** A tool's expected failure: its message is the `isError` result the model reads. */
-export class ToolFailure extends Schema.TaggedError<ToolFailure>()('ToolFailure', { message: Schema.String }) {}
+export { McpUser, ToolFailure } from './tooling'
 
 /** What the tools read and write through: the domains' ports over the core services. */
-export type McpToolServices = Workspaces | Issues | Comments | Projects | ProjectUpdates | ProjectMilestones | Events
+export type McpToolServices = Workspaces | Issues | Comments | Projects | ProjectUpdates | ProjectMilestones | Docs | DocsLimits | DocWriteLock | Events
 
 /** How many updates get_project returns, newest first. */
 const PROJECT_UPDATES_SHOWN = 10
@@ -52,62 +47,16 @@ export const INSTRUCTIONS = `knbun is an issue tracker. You are a member of one 
 Refer to things by name: teams by key (e.g. "AR"), issues by identifier ("AR-12"), statuses by name ("In Progress") or kind ("started"), people by name or "me", labels and projects by name ("Bug", "Launch").
 A good loop: next_task to pick up work, update_issue to set it "In Progress", add_comment to report progress or questions, then set it "Done".
 For projects, get_project shows status, progress and health; post_project_update reports how one is going (on track, at risk or off track).
-Use get_workspace to see teams, statuses, members, labels and projects; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues).`
+Use get_workspace to see teams, statuses, members, labels and projects; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues).
+${DOCS_INSTRUCTIONS}`
 
 const OPEN_STATE_TYPES = new Set(['backlog', 'unstarted', 'started'])
 /** Order in which next_task looks for work: finish what's started before starting something new. */
 const NEXT_TASK_ORDER = ['started', 'unstarted', 'backlog'] as const
 
-const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
-
-/** Validates `input` as the API does; an invalid one fails listing each problem as `path: message`. */
-const decode = <S extends Schema.Decoder<unknown>>(schema: S, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(withoutUndefined(input), { errors: 'all' }).pipe(Effect.mapError(error => new Invalid({
-    message: formatIssues(error.issue).issues.map(({ path, message }) => `${(path ?? []).map(String).join('.') || 'input'}: ${message}`).join('; ')
-  })))
-
-/**
- * Runs a tool: its value as pretty-printed JSON text (a string as is). Expected failures,
- * typed or thrown by the vocabulary, become answers the model can act on; anything else is
- * logged and stays opaque.
- */
-const answer = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<string, ToolFailure, R> => effect.pipe(
-  Effect.map(value => typeof value === 'string' ? value : JSON.stringify(value, null, 2)),
-  Effect.catchCause((cause) => {
-    const error = Cause.squash(cause)
-    if (isDomainFailure(error)) {
-      return Effect.fail(new ToolFailure({ message: error.message }))
-    }
-    return Effect.logError('[mcp] tool failed', cause).pipe(Effect.andThen(Effect.fail(new ToolFailure({ message: 'Internal error' }))))
-  })
-)
-
-const text = (description: string) => Schema.String.annotate({ description })
-const optional = <S extends Schema.Top>(schema: S) => Schema.optionalKey(schema)
 const assigneeInput = Schema.NullOr(Schema.String).annotate({ description: '"me", a team member\'s name, or null / "none" for nobody' })
 const priorityInput = Schema.Union([Schema.String, Schema.Int]).annotate({ description: `One of: ${PRIORITIES.map(p => p.label).join(', ')} (or 0-4)` })
 const teamInput = text('Team key; optional when the workspace has one team')
-
-const tool = <const Name extends string, P extends Schema.Top = typeof Tool.EmptyParams>(name: Name, options: {
-  title: string
-  description: string
-  parameters?: P
-  readOnly?: boolean
-  destructive?: boolean
-  idempotent?: boolean
-}) => {
-  const made = Tool.make(name, {
-    description: options.description,
-    parameters: options.parameters ?? Tool.EmptyParams as unknown as P,
-    success: Schema.String,
-    failure: ToolFailure,
-    dependencies: [McpUser]
-  }).annotate(Tool.Title, options.title)
-  // Unset hints keep MCP's defaults (and Effect's): not read-only, destructive, not idempotent.
-  const readOnly = options.readOnly ? made.annotate(Tool.Readonly, true) : made
-  const destructive = options.destructive ? readOnly.annotate(Tool.Destructive, true) : readOnly
-  return options.idempotent ? destructive.annotate(Tool.Idempotent, true) : destructive
-}
 
 export const KnbunTools = Toolkit.make(
   tool('get_workspace', {
@@ -198,7 +147,7 @@ export const KnbunTools = Toolkit.make(
   }),
   tool('get_project', {
     title: 'Project details',
-    description: `One project: status, lead, members, target date, progress (issues of your teams), health, its milestones with their progress, and its latest ${PROJECT_UPDATES_SHOWN} updates, newest first.`,
+    description: `One project: status, lead, members, target date, repository URL, progress (issues of your teams), health, its milestones with their progress, its latest ${PROJECT_UPDATES_SHOWN} updates (newest first), and the guidance documents that apply to it: the workspace's first, then the project's. Project guidance wins where they conflict. Read each with get_doc before working on the project.`,
     parameters: Schema.Struct({ project: text('Project name') }),
     readOnly: true
   }),
@@ -214,19 +163,6 @@ export const KnbunTools = Toolkit.make(
 )
 
 type Services = McpToolServices | IssueEvents | LiveUpdates
-
-/** The caller's workspace, and the names in it. Read per call, so renames and new members show up at once. */
-const load = Effect.fn('mcp.load')(function* (userId: string) {
-  const [first, ...others] = yield* listMyWorkspaces(userId)
-  if (!first) {
-    return yield* new Invalid({ message: 'You are not a member of any workspace' })
-  }
-  if (others.length > 0) {
-    return yield* new Invalid({ message: 'This token belongs to a member of several workspaces; agents must belong to exactly one' })
-  }
-  const shell = yield* getWorkspaceShell(userId, first.slug)
-  return { shell, vocab: createVocabulary(shell, userId), slug: first.slug }
-})
 
 const teamIssues = (userId: string, slug: string, team: TeamWithStates) => Effect.map(
   listTeamIssues(userId, slug, team.key),
@@ -473,10 +409,11 @@ export const KnbunToolsLive = KnbunTools.toLayer(Effect.gen(function* () {
       if (!id) {
         return yield* new Invalid({ message: 'Name a project' })
       }
-      const [project, updates, projectIssues] = yield* Effect.all([
+      const [project, updates, projectIssues, guidance] = yield* Effect.all([
         getProject(userId, slug, id),
         listProjectUpdates(userId, slug, id),
-        listProjectIssues(userId, slug, id)
+        listProjectIssues(userId, slug, id),
+        projectGuidance(userId, slug, id)
       ], { concurrency: 'unbounded' })
       const stateType = new Map(shell.teams.flatMap(team => team.states.map(s => [s.id, s.type] as const)))
       const milestones = shell.milestones.filter(m => m.projectId === id).map((m) => {
@@ -489,6 +426,7 @@ export const KnbunToolsLive = KnbunTools.toLayer(Effect.gen(function* () {
         lead: project.leadId ? vocab.memberName(project.leadId) : null,
         members: project.memberIds.map(memberId => vocab.memberName(memberId)),
         targetDate: project.targetDate,
+        repoUrl: project.repoUrl,
         progress: `${project.progress.completed} of ${project.progress.total} issues completed`,
         health: healthLabel(project.health),
         description: project.description,
@@ -498,7 +436,8 @@ export const KnbunToolsLive = KnbunTools.toLayer(Effect.gen(function* () {
           by: u.authorId ? vocab.memberName(u.authorId) : 'a former member',
           health: healthLabel(u.health),
           body: u.body
-        }))
+        })),
+        guidance
       }
     })),
 
@@ -514,6 +453,9 @@ export const KnbunToolsLive = KnbunTools.toLayer(Effect.gen(function* () {
     }))
   }
 }))
+
+/** Every tool /mcp offers: the issue and project tools, and the document tools. */
+export const AllTools = Toolkit.merge(KnbunTools, DocsTools)
 
 /** The protocol revisions /mcp speaks (D23): every stateful one Effect has, newest first. */
 export const MCP_PROTOCOLS = [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05] as const
@@ -533,5 +475,5 @@ export const mcpServerLayer = (options: { maxSessions: number }) => McpServer.la
   protocols: MCP_PROTOCOLS,
   maxSessions: options.maxSessions,
   allowSessionTermination: true,
-  registrations: McpServer.toolkit(KnbunTools).pipe(Layer.provide(KnbunToolsLive))
+  registrations: McpServer.toolkit(AllTools).pipe(Layer.provide(Layer.mergeAll(KnbunToolsLive, DocsToolsLive)))
 })

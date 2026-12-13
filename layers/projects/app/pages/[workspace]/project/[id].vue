@@ -74,6 +74,30 @@ const openIssue = (issue: Issue) => navigateTo(`/${slug.value}/issue/${issue.ide
 
 const canDelete = computed(() => shell.value !== undefined && canDeleteProjects(shell.value.role))
 const confirmingDelete = ref(false)
+// What other layers lose with it (e.g. its documents), asked when the confirmation opens.
+// The delete button waits for them, so nobody confirms without reading what goes.
+const deleteWarnings = ref<string[]>([])
+const warningsLoading = ref(false)
+let warningsAsked = 0
+watch(confirmingDelete, async (open) => {
+  deleteWarnings.value = []
+  const asked = ++warningsAsked
+  if (open && project.value) {
+    warningsLoading.value = true
+    const said = await projectDeleteWarnings(slug.value, project.value.id)
+    // An answer for an earlier opening is dropped.
+    if (asked === warningsAsked) {
+      deleteWarnings.value = said
+      warningsLoading.value = false
+    }
+  } else {
+    warningsLoading.value = false
+  }
+})
+const deleteDescription = computed(() =>
+  ['Its issues stay, but they will no longer be in a project.', ...deleteWarnings.value, 'This can\'t be undone.'].join(' '))
+/** Sections other layers add (e.g. Documents). */
+const extraSections = projectSections()
 async function confirmDelete() {
   const current = project.value
   if (!current) {
@@ -181,6 +205,10 @@ registerCommands('projects:detail', () => ({
               @update:lead-id="save({ leadId: $event })"
               @update:target-date="save({ targetDate: $event })"
             />
+            <ProjectRepoUrl
+              :repo-url="project.repoUrl"
+              @update:repo-url="save({ repoUrl: $event })"
+            />
             <ProjectMembers
               ref="membersPicker"
               :project-id="project.id"
@@ -212,6 +240,13 @@ registerCommands('projects:detail', () => ({
           <ProjectUpdates
             ref="updatesSection"
             :project="project"
+            class="border-t border-default pt-4"
+          />
+          <component
+            :is="section.component"
+            v-for="section in extraSections"
+            :key="section.id"
+            :project-id="project.id"
             class="border-t border-default pt-4"
           />
         </div>
@@ -261,7 +296,7 @@ registerCommands('projects:detail', () => ({
       <UModal
         v-model:open="confirmingDelete"
         :title="`Delete ${project?.name}?`"
-        description="Its issues stay, but they will no longer be in a project. This can't be undone."
+        :description="deleteDescription"
       >
         <template #footer>
           <div class="flex w-full justify-end gap-2">
@@ -274,7 +309,7 @@ registerCommands('projects:detail', () => ({
             <UButton
               color="error"
               label="Delete project"
-              :loading="remove.isLoading.value"
+              :loading="remove.isLoading.value || warningsLoading"
               @click="confirmDelete"
             />
           </div>

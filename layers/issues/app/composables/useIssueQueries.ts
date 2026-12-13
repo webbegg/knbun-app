@@ -3,6 +3,7 @@ import type { CreateIssueInput, UpdateIssueInput } from '#layers/issues/shared/d
 import type { CommentInput } from '#layers/issues/shared/detail'
 import type { Issue, TimelineEntry } from '#layers/issues/shared/types'
 import { parseLiveChange } from '#layers/issues/shared/events'
+import { dispatchLiveChange, resyncLiveHandlers } from '#layers/core/app/utils/live'
 import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
 
 export const issueKeys = {
@@ -60,6 +61,10 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
       if (!event || !current) {
         return
       }
+      // Another layer's change (e.g. docs): its registered handler refreshes its own queries.
+      if (dispatchLiveChange(event, current)) {
+        return
+      }
       if (event.scope === 'workspace') {
         refresh(workspaceKeys.shell(current))
         workspaceDataKeys(current).forEach(refresh)
@@ -87,6 +92,7 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
         workspaceDataKeys(current).forEach(refresh)
         refresh(issueKeys.workspace(current))
         refresh(['issue-timeline', current])
+        resyncLiveHandlers(current)
       }
     }
   })

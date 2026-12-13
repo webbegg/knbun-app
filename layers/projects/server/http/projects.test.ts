@@ -52,6 +52,7 @@ describe('projects', () => {
       status: 'planned',
       leadId: null,
       targetDate: null,
+      repoUrl: null,
       description: '',
       progress: { completed: 0, total: 0 },
       createdAt: expect.any(Number),
@@ -122,6 +123,24 @@ describe('projects', () => {
     const taken = await callApi(app, 'PATCH', `${base}/${id}`, { as: ana, body: { name: 'other' } })
     expect(taken.status).toBe(409)
     expect(await taken.json()).toMatchObject({ statusMessage: 'There is already a project called "other"', data: { code: 'conflict' } })
+  })
+
+  it('PATCH sets, returns and clears the repo URL; a rejected URL is 400', async () => {
+    const { id } = await create()
+
+    const set = await callApi(app, 'PATCH', `${base}/${id}`, { as: mia, body: { repoUrl: 'https://github.com/webbegg/knbun-app' } })
+    expect(set.status).toBe(200)
+    expect(await set.json()).toMatchObject({ repoUrl: 'https://github.com/webbegg/knbun-app' })
+    expect(await (await callApi(app, 'GET', `${base}/${id}`, { as: ana })).json()).toMatchObject({ repoUrl: 'https://github.com/webbegg/knbun-app' })
+
+    const refused = await callApi(app, 'PATCH', `${base}/${id}`, { as: mia, body: { repoUrl: 'ssh://-oProxyCommand=x/a' } })
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toMatchObject({ data: { code: 'invalid' } })
+
+    const cleared = await callApi(app, 'PATCH', `${base}/${id}`, { as: mia, body: { repoUrl: null } })
+    expect(await cleared.json()).toMatchObject({ repoUrl: null })
+    expect((await callApi(app, 'POST', base, { as: ana, body: { name: 'With repo', repoUrl: 'https://github.com/a/b' } })).status).toBe(201)
+    expect((await (await callApi(app, 'GET', base, { as: ana })).json()).find((p: { name: string }) => p.name === 'With repo')).toMatchObject({ repoUrl: null })
   })
 
   it('keeps the description as written, up to 10,000 characters', async () => {

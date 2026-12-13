@@ -13,7 +13,7 @@ export interface NewProject {
   targetDate: string | null
 }
 
-export type ProjectPatch = Partial<Omit<NewProject, 'id'>>
+export type ProjectPatch = Partial<Omit<NewProject, 'id'> & { repoUrl: string | null }>
 
 export interface ProjectRepository {
   /** The workspace's projects by name; progress counts live issues of `teamIds` only. */

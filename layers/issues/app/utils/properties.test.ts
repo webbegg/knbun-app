@@ -27,7 +27,7 @@ describe('propertyOptions', () => {
   })
 
   it('offers "no project" then the workspace projects, set like any single property', () => {
-    const projects = [{ id: 'p1', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null }]
+    const projects = [{ id: 'p1', name: 'Launch', status: 'started' as const, leadId: null, targetDate: null, repoUrl: null }]
     expect(propertyOptions('project', team, members, [], projects).map(o => [o.value, o.label])).toEqual([[null, 'No project'], ['p1', 'Launch']])
     expect(propertyPatch('project', 'p1')).toEqual({ projectId: 'p1' })
     expect(propertyValue({ projectId: 'p1' } as Issue, 'project')).toBe('p1')

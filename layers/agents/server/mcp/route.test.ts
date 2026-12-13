@@ -119,12 +119,16 @@ describe('sessions', () => {
       id: 1,
       result: { protocolVersion: PROTOCOL_VERSION, serverInfo: { name: 'knbun', version: '1.0.0' }, instructions: expect.stringContaining('knbun is an issue tracker') }
     })
+    // The instructions name the document tools too.
+    const { instructions } = (await app.mcp(mcpRequest(initializeMessage(9), bearer(claude.token))).then(r => r.json())).result
+    expect(instructions).toContain('get_doc')
+    expect(instructions).toContain('update_doc')
 
     const session = { ...bearer(claude.token), 'mcp-session-id': sessionId!, 'mcp-protocol-version': PROTOCOL_VERSION }
     expect((await app.mcp(mcpRequest({ jsonrpc: '2.0', method: 'notifications/initialized' }, session))).status).toBe(202)
     const listed = await app.mcp(mcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session))
     expect(listed.headers.get('content-type')).toBe('application/json')
-    expect((await listed.json()).result.tools).toHaveLength(11)
+    expect((await listed.json()).result.tools).toHaveLength(16)
 
     const called = await app.mcp(mcpRequest({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_workspace', arguments: {} } }, session))
     expect(called.status).toBe(200)

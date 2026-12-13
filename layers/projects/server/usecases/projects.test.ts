@@ -54,7 +54,7 @@ describe('projects', () => {
     const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch' })
 
     const shell = await getWorkspaceShell({ workspaces: createWorkspaceRepository(db) }, 'mia', 'acme')
-    expect(shell.projects).toEqual([{ id: launch.id, name: 'Launch', status: 'planned', leadId: null, targetDate: null }])
+    expect(shell.projects).toEqual([{ id: launch.id, name: 'Launch', status: 'planned', leadId: null, targetDate: null, repoUrl: null }])
   })
 
   it('refuses a name already used in the workspace, whatever its case', async () => {
@@ -107,6 +107,17 @@ describe('projects', () => {
     expect(await updateProject(deps, 'mia', 'acme', launch.id, { leadId: null, targetDate: null }))
       .toMatchObject({ leadId: null, targetDate: null })
     await expect(updateProject(deps, 'mia', 'acme', launch.id, { leadId: 'eve' })).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  it('sets and clears the repo URL, refusing one that isn\'t a plain git URL', async () => {
+    const launch = await createProject(deps, 'ana', 'acme', { name: 'Launch' })
+    expect(launch.repoUrl).toBeNull()
+
+    expect(await updateProject(deps, 'mia', 'acme', launch.id, { repoUrl: 'git@github.com:webbegg/knbun-app.git' }))
+      .toMatchObject({ repoUrl: 'git@github.com:webbegg/knbun-app.git' })
+    expect(await getProject(deps, 'ana', 'acme', launch.id)).toMatchObject({ repoUrl: 'git@github.com:webbegg/knbun-app.git' })
+    await expect(updateProject(deps, 'mia', 'acme', launch.id, { repoUrl: 'https://user:token@github.com/a/b' })).rejects.toMatchObject({ code: 'invalid' })
+    expect(await updateProject(deps, 'mia', 'acme', launch.id, { repoUrl: null })).toMatchObject({ repoUrl: null })
   })
 
   it('counts progress over the live, not canceled issues of the viewer\'s teams', async () => {

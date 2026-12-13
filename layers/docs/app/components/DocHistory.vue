@@ -1,0 +1,112 @@
+<script setup lang="ts">
+import type { Doc, DocRevision } from '#layers/docs/shared/domain'
+
+/** The document's revisions, newest first, agent ones marked; one can be viewed and restored. */
+const open = defineModel<boolean>('open', { default: false })
+const props = defineProps<{ doc: Doc }>()
+const emit = defineEmits<{ restore: [revision: DocRevision] }>()
+
+const { slug } = useCurrentWorkspace()
+const { data: revisions, isPending } = useDocRevisionsQuery(slug, () => props.doc.id, open)
+const selectedId = ref<string | null>(null)
+watch(open, (isOpen) => {
+  if (!isOpen) {
+    selectedId.value = null
+  }
+})
+const { data: selected, isPending: selectedPending } = useDocRevisionQuery(slug, () => props.doc.id, selectedId)
+/** The newest revision is the current text: nothing to restore. */
+const isCurrent = computed(() => selectedId.value !== null && revisions.value?.[0]?.id === selectedId.value)
+</script>
+
+<template>
+  <USlideover
+    v-model:open="open"
+    title="History"
+    :description="doc.title"
+  >
+    <template #body>
+      <div
+        v-if="selectedId"
+        class="space-y-3"
+      >
+        <UButton
+          icon="i-lucide-arrow-left"
+          label="All versions"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          @click="selectedId = null"
+        />
+        <USkeleton
+          v-if="selectedPending || !selected"
+          class="h-24 w-full"
+        />
+        <template v-else>
+          <h3 class="font-semibold text-highlighted">
+            {{ selected.title }}
+          </h3>
+          <p class="text-mini text-muted">
+            {{ selected.author?.name ?? 'Former member' }} · {{ formatRelativeTime(selected.updatedAt) }}
+          </p>
+          <IssueMarkdownEditor
+            :key="selected.id"
+            :model-value="selected.body"
+            :editable="false"
+          />
+          <UButton
+            v-if="!isCurrent"
+            icon="i-lucide-history"
+            label="Restore this version"
+            @click="emit('restore', selected); open = false"
+          />
+        </template>
+      </div>
+      <div
+        v-else-if="isPending"
+        class="space-y-2"
+      >
+        <USkeleton
+          v-for="i in 3"
+          :key="i"
+          class="h-10 w-full"
+        />
+      </div>
+      <ul
+        v-else
+        class="space-y-1"
+      >
+        <li
+          v-for="(revision, index) in revisions"
+          :key="revision.id"
+        >
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-small hover:bg-elevated/60"
+            @click="selectedId = revision.id"
+          >
+            <IssueAssigneeAvatar :member="revision.author" />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-highlighted">{{ revision.author?.name ?? 'Former member' }}</span>
+              <span class="block truncate text-mini text-muted">{{ revision.title }} · {{ formatRelativeTime(revision.updatedAt) }}</span>
+            </span>
+            <UBadge
+              v-if="revision.author?.kind === 'agent'"
+              label="Agent"
+              icon="i-lucide-bot"
+              size="sm"
+              color="neutral"
+              variant="subtle"
+            />
+            <UBadge
+              v-if="index === 0"
+              label="Current"
+              size="sm"
+              variant="outline"
+            />
+          </button>
+        </li>
+      </ul>
+    </template>
+  </USlideover>
+</template>

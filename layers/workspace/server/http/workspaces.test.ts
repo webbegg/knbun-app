@@ -161,8 +161,8 @@ describe('GET /api/workspaces/:slug', () => {
     expect(shell.members).toEqual([{ id: 'ana', name: 'Ana', kind: 'human' }, { id: 'bot', name: 'Bot', kind: 'agent' }])
     expect(shell.labels).toEqual([{ id: 'l1', name: 'Bug', color: '#ff0000' }])
     expect(shell.projects).toEqual([
-      { id: 'p2', name: 'Backlog ideas', status: 'backlog', leadId: null, targetDate: null },
-      { id: 'p1', name: 'Launch', status: 'started', leadId: 'ana', targetDate: '2027-01-31' }
+      { id: 'p2', name: 'Backlog ideas', status: 'backlog', leadId: null, targetDate: null, repoUrl: null },
+      { id: 'p1', name: 'Launch', status: 'started', leadId: 'ana', targetDate: '2027-01-31', repoUrl: null }
     ])
     expect(shell.milestones).toEqual([
       { id: 'm1', projectId: 'p1', name: 'Beta', targetDate: '2027-01-15' },

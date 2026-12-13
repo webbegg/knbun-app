@@ -1,6 +1,43 @@
 import { describe, expect, it } from 'vitest'
 import { Option, Schema } from 'effect'
-import { CreateProjectPayload, isOnProject, isProjectName, issuesProgress, progressRatio } from './projects'
+import { CreateProjectPayload, isOnProject, isProjectName, issuesProgress, progressRatio, UpdateProjectPayload } from './projects'
+
+describe('repoUrl (UpdateProjectPayload)', () => {
+  const decode = (repoUrl: unknown) => Schema.decodeUnknownOption(UpdateProjectPayload)({ repoUrl })
+
+  it('accepts https, ssh and scp-style git URLs, and null to clear it', () => {
+    for (const url of [
+      'https://github.com/webbegg/knbun-app',
+      'https://github.com/webbegg/knbun-app.git',
+      'ssh://git@github.com/webbegg/knbun-app.git',
+      'ssh://github.com:2222/webbegg/knbun-app',
+      'git@github.com:webbegg/knbun-app.git'
+    ]) {
+      expect(decode(url)).toEqual(Option.some({ repoUrl: url }))
+    }
+    expect(decode(null)).toEqual(Option.some({ repoUrl: null }))
+  })
+
+  it('refuses credentials, option-like hosts and paths, other schemes, queries, spaces and long URLs', () => {
+    for (const url of [
+      'https://user:token@github.com/a/b',
+      'ssh://-oProxyCommand=x/a',
+      'git@-x:a/b',
+      'git@github.com:-a/b',
+      'http://github.com/a/b',
+      'file:///tmp/repo',
+      'https://github.com/a/b?x=1',
+      'https://github.com/a/b#main',
+      'https://github.com/a b',
+      'https://github.com/a/b\n',
+      'https://github.com/',
+      `https://github.com/${'a'.repeat(482)}`
+    ]) {
+      expect(decode(url), url).toEqual(Option.none())
+    }
+    expect(`https://github.com/${'a'.repeat(482)}`).toHaveLength(501)
+  })
+})
 
 describe('isOnProject', () => {
   it('counts its members and its lead', () => {

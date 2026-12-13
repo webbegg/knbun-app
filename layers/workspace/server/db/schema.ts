@@ -76,6 +76,8 @@ export const projects = sqliteTable('projects', {
   leadId: text('lead_id').references(() => users.id, { onDelete: 'set null' }),
   /** "YYYY-MM-DD". */
   targetDate: text('target_date'),
+  /** The git remote of the project's code (RepoUrl in projects/shared/projects.ts), or null. */
+  repoUrl: text('repo_url'),
   createdAt: createdAt(),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull().default(sql`(unixepoch() * 1000)`)
 }, t => [

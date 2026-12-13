@@ -100,7 +100,7 @@ export function createWorkspaceRepository(db: Db): WorkspaceRepository {
 
     async listProjects(workspaceId) {
       return db
-        .select({ id: projects.id, name: projects.name, status: projects.status, leadId: projects.leadId, targetDate: projects.targetDate })
+        .select({ id: projects.id, name: projects.name, status: projects.status, leadId: projects.leadId, targetDate: projects.targetDate, repoUrl: projects.repoUrl })
         .from(projects)
         .where(eq(projects.workspaceId, workspaceId))
         .orderBy(sql`lower(${projects.name})`)

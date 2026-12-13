@@ -1,3 +1,5 @@
+import { Option, Schema } from 'effect'
+
 /** Sent with every API request from a tab, so the server can tag the changes it makes. */
 export const CLIENT_ID_HEADER = 'x-knbun-client'
 
@@ -31,4 +33,54 @@ export interface WorkspaceEvents {
 
 export function isClientId(value: unknown): value is string {
   return typeof value === 'string' && CLIENT_ID.test(value)
+}
+
+/**
+ * What changed, never the data itself: subscribers refetch through the normal,
+ * authorized endpoints. `issue` means the issue's fields (and so its activity);
+ * `timeline` means only its comments.
+ */
+export interface IssueChange {
+  scope: 'issue' | 'timeline'
+  teamKey: string
+  identifier: string
+}
+
+/** A document, its revisions or its comments changed. Ids only; `projectId` null for a workspace-level one. */
+export interface DocsChange {
+  scope: 'docs'
+  documentId: string
+  projectId: string | null
+}
+
+/** What browsers receive on a workspace's live-update stream. */
+export type LiveChange = IssueChange | WorkspaceChange | DocsChange
+
+/** A change on the server's bus. `origin` is the tab that made it; it never leaves the server. */
+export type LiveEvent = LiveChange & { origin: string | null }
+
+/** An issue change on the server's bus. */
+export type IssueEvent = IssueChange & { origin: string | null }
+
+/** What one connection receives: nothing for the tab's own change, and never another tab's id. */
+export function eventForClient({ origin, ...change }: LiveEvent, clientId: string | null): LiveChange | null {
+  return origin !== null && origin === clientId ? null : change as LiveChange
+}
+
+const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))
+
+const LiveChangeMessage = Schema.fromJsonString(Schema.Union([
+  Schema.Struct({
+    scope: Schema.Literals(['issue', 'timeline']),
+    teamKey: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(10)),
+    identifier: Schema.String.check(Schema.isMinLength(3), Schema.isMaxLength(24))
+  }),
+  Schema.Struct({ scope: Schema.Literal('workspace'), issues: Schema.Boolean }),
+  Schema.Struct({ scope: Schema.Literal('docs'), documentId: Id, projectId: Schema.NullOr(Id) })
+]))
+const decodeLiveChange = Schema.decodeUnknownOption(LiveChangeMessage)
+
+/** Parses one server-sent message; anything malformed is null. */
+export function parseLiveChange(raw: string): LiveChange | null {
+  return Option.getOrNull(decodeLiveChange(raw)) as LiveChange | null
 }
