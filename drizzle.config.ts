@@ -1,7 +1,8 @@
 import { defineConfig } from 'drizzle-kit'
 
 // Each domain layer owns its tables; migrations are generated into the core layer,
-// which applies them at server start (layers/core/server/plugins/migrate.ts).
+// which applies them at server start (`Db.layer` in layers/core/server/db/service.ts,
+// triggered by layers/core/server/plugins/effect.ts).
 export default defineConfig({
   dialect: 'turso',
   schema: './layers/*/server/db/schema.ts',

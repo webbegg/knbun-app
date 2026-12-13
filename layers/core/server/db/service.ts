@@ -23,17 +23,35 @@ export class Db extends Context.Service<Db, {
    * arriving meanwhile wait for the same run. A failure is not cached (the next use retries)
    * and fails that use as a defect, a 500; building the layer itself never fails, so the
    * runtime never keeps a failed build. The parent folder of a `file:` database is created
-   * first (libsql does not). The client is closed with the layer.
+   * first (libsql does not). On shutdown, a migration in flight may finish (up to
+   * `shutdownWaitMs`) before the client is closed, and nothing opens a client after.
    */
-  static layer(config: DbConfig, options: { migrate?: (database: Database, folder: string) => Promise<void> } = {}) {
+  static layer(config: DbConfig, options: { migrate?: (database: Database, folder: string) => Promise<void>, shutdownWaitMs?: number } = {}) {
     const migrate = options.migrate ?? migrateDb
     return Layer.effect(Db, Effect.gen(function* () {
       let database: ReturnType<typeof createDb> | undefined
       let ready: Promise<Database> | undefined
-      yield* Effect.addFinalizer(() => Effect.sync(() => database?.$client.close()))
+      let closed = false
+      yield* Effect.addFinalizer(() => Effect.promise(async () => {
+        closed = true
+        if (ready !== undefined) {
+          let timer: ReturnType<typeof setTimeout> | undefined
+          await Promise.race([
+            ready.catch(() => {}),
+            new Promise((resolve) => {
+              timer = setTimeout(resolve, options.shutdownWaitMs ?? 5000)
+            })
+          ])
+          clearTimeout(timer)
+        }
+        database?.$client.close()
+      }))
       const open = () => ready ??= (async () => {
         if (config.url.startsWith('file:')) {
           await mkdir(dirname(config.url.slice('file:'.length)), { recursive: true })
+        }
+        if (closed) {
+          throw new Error('[knbun] the database is closed: the server is shutting down')
         }
         database ??= createDb(config.url, config.authToken || undefined)
         await migrate(database, config.migrationsDir)

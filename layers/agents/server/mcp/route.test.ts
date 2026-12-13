@@ -197,7 +197,7 @@ describe('sessions', () => {
   describe('with a bound of one session', () => {
     let small: McpHandler
     beforeEach(() => {
-      small = makeMcpHandler(makeAppLayer(testAppDeps(db)), { maxSessions: 1 })
+      small = makeMcpHandler(makeAppLayer(testAppDeps(db)), { maxBindings: 1 })
     })
     afterEach(() => small.dispose())
 
@@ -213,7 +213,7 @@ describe('sessions', () => {
   })
 
   it('does not count another user\'s refused attempt as a use of the session', async () => {
-    const two = makeMcpHandler(makeAppLayer(testAppDeps(db)), { maxSessions: 2 })
+    const two = makeMcpHandler(makeAppLayer(testAppDeps(db)), { maxBindings: 2 })
     try {
       const first = await connectMcp(two, claude.token)
       const second = await connectMcp(two, claude.token)
@@ -234,7 +234,7 @@ describe('sessions', () => {
 describe('per-user session cap (D23)', () => {
   let capped: McpHandler
   beforeEach(() => {
-    capped = makeMcpHandler(makeAppLayer(testAppDeps(db)), { maxSessions: 3, maxSessionsPerUser: 2 })
+    capped = makeMcpHandler(makeAppLayer(testAppDeps(db)), { maxBindings: 3, maxBindingsPerUser: 2 })
   })
   afterEach(() => capped.dispose())
 
@@ -261,8 +261,8 @@ describe('per-user session cap (D23)', () => {
     // Gemini's 1 + 7 fills McpServer's backstop of 8 exactly; settling trims 5 of Claude's.
     const burst = 7
     const gated = makeMcpHandler(makeAppLayer(testAppDeps(db)), {
-      maxSessions: 4,
-      maxSessionsPerUser: 2,
+      maxBindings: 4,
+      maxBindingsPerUser: 2,
       beforeForward: async () => {
         if (gate !== null && ++gate.waiting === burst) {
           gate.release()

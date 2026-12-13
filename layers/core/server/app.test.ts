@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { Effect } from 'effect'
-import { callApi, makeTestApp } from './testing'
+import { Effect, Queue } from 'effect'
+import { callApi, makeTestApp, testAppDeps } from './testing'
+import { Events } from './realtime/service'
+import { workspaceTopic } from '#layers/core/shared/realtime'
 import { users } from '#layers/auth/server/db/schema'
 import { createTestDb } from './db/testing'
 import type { Db as Database } from './db/client'
@@ -38,6 +40,27 @@ describe('the composed app', () => {
   it('runs Effect code for Nitro-side callers', async () => {
     const client = await app.runtime.runPromise(Effect.flatMap(Effect.service(Db), db => db.client))
     expect(client).toBe(database)
+  })
+})
+
+describe('the app\'s own event bus', () => {
+  it('is one bus for the HttpApi and for Effect code run on the runtime', async () => {
+    const ana = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
+    const db = await createTestDb()
+    await db.insert(users).values({ ...ana, passwordHash: 'x' })
+    const own = makeApp({ ...testAppDeps(db), bus: undefined })
+    try {
+      const created = await (await callApi(own, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } })).json()
+      const heard = await own.runtime.runPromise(Effect.scoped(Effect.gen(function* () {
+        const events = yield* Events
+        const queue = yield* events.listen([workspaceTopic(created.workspace.id)])
+        yield* Effect.promise(() => callApi(own, 'POST', '/api/workspaces/acme/labels', { as: ana, body: { name: 'Bug', color: '#eb5757' } }))
+        return yield* Queue.take(queue)
+      })))
+      expect(heard).toMatchObject({ scope: 'workspace' })
+    } finally {
+      await own.dispose()
+    }
   })
 })
 

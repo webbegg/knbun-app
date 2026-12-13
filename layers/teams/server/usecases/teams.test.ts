@@ -102,7 +102,7 @@ describe('teams', () => {
     it('is for owners and admins only, and checks its input', async () => {
       await expect(createTeam(deps, 'mia', 'acme', { name: 'Mine', key: 'MIN' })).rejects.toMatchObject({ code: 'forbidden' })
       await expect(createTeam(deps, 'eve', 'acme', { name: 'Evil', key: 'EV' })).rejects.toMatchObject({ code: 'not_found' })
-      await expect(createTeam(deps, 'ana', 'acme', { name: 'Bad', key: 'B4D' })).rejects.toThrow()
+      await expect(createTeam(deps, 'ana', 'acme', { name: 'Bad', key: 'B4D' })).rejects.toMatchObject({ code: 'invalid' })
     })
   })
 

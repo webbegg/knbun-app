@@ -6,11 +6,15 @@ import { authenticateToken } from '#layers/auth/server/usecases/tokens'
 import { McpUser, mcpServerLayer } from './server'
 import type { McpToolServices } from './server'
 
-/** How many MCP sessions live in memory at once (D23); the least recently used go first. */
-export const MAX_MCP_SESSIONS = 1000
+/**
+ * How many session bindings (session → owner) the handler keeps, so how many sessions live
+ * at once (D23); the least recently used go first. McpServer's own `maxSessions` is twice
+ * this, a backstop for initializes in flight.
+ */
+export const MAX_MCP_BINDINGS = 1000
 
 /** How many of those one user may hold (D23); their 17th ends their own least recently used. */
-export const MAX_MCP_SESSIONS_PER_USER = 16
+export const MAX_MCP_BINDINGS_PER_USER = 16
 
 const SESSION_HEADER = 'mcp-session-id'
 
@@ -152,7 +156,7 @@ export async function isInitialize(request: Request): Promise<boolean> {
  * D23) serves the request as the token's user: every tool acts as the user of the token on
  * that request. A session only serves the user who opened it: a session id with no recorded
  * owner, or another user's, gets 404 before reaching McpServer. Each user holds at most
- * `maxSessionsPerUser` sessions and all users `maxSessions`; a session pushed out is ended
+ * `maxBindingsPerUser` sessions and all users `maxBindings`; a session pushed out is ended
  * inside McpServer too (an internal DELETE). Before an initialize is forwarded only the
  * sender's own sessions make room; the global bound is enforced once a session has opened,
  * so a refused request never costs another user anything, and McpServer's own bound
@@ -163,21 +167,21 @@ export function makeMcpHandler<E>(
   services: Layer.Layer<McpToolServices | Tokens, E>,
   options: {
     memoMap?: Layer.MemoMap
-    maxSessions?: number
-    maxSessionsPerUser?: number
+    maxBindings?: number
+    maxBindingsPerUser?: number
     /** Test seam: awaited after an initialize is reserved, before McpServer serves it. */
     beforeForward?: () => Promise<void>
   } = {}
 ): McpHandler {
-  const maxSessions = options.maxSessions ?? MAX_MCP_SESSIONS
+  const maxBindings = options.maxBindings ?? MAX_MCP_BINDINGS
   const runtime = ManagedRuntime.make(services, { memoMap: options.memoMap })
-  const app = mcpServerLayer({ maxSessions: maxSessions * 2 }).pipe(
+  const app = mcpServerLayer({ maxSessions: maxBindings * 2 }).pipe(
     Layer.provide(services),
     Layer.provide(HttpServer.layerServices)
   )
   const { handler, dispose } = HttpRouter.toWebHandler(app, { disableLogger: true, memoMap: runtime.memoMap })
   const serve = handler as (request: Request, context: Context.Context<McpUser>) => Promise<Response>
-  const owners = sessionOwners(maxSessions, options.maxSessionsPerUser ?? MAX_MCP_SESSIONS_PER_USER)
+  const owners = sessionOwners(maxBindings, options.maxBindingsPerUser ?? MAX_MCP_BINDINGS_PER_USER)
 
   const endSession = async ({ sessionId, protocol, userId }: DroppedSession, withProtocol: boolean) => {
     const headers: Record<string, string> = { [SESSION_HEADER]: sessionId }
