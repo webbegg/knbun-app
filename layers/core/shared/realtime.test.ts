@@ -37,6 +37,7 @@ describe('parseLiveChange', () => {
   it('accepts a sessions change, in a project or in none (M2 S6)', () => {
     expect(parseLiveChange('{"scope":"sessions","sessionId":"s1","projectId":"p1"}')).toEqual({ scope: 'sessions', sessionId: 's1', projectId: 'p1' })
     expect(parseLiveChange('{"scope":"sessions","sessionId":"s1","projectId":null}')).toEqual({ scope: 'sessions', sessionId: 's1', projectId: null })
+    expect(parseLiveChange('{"scope":"ideas","ideaId":"i1"}')).toEqual({ scope: 'ideas', ideaId: 'i1' })
   })
 
   it('rejects anything else instead of throwing', () => {

@@ -18,7 +18,8 @@ export default defineConfig({
       '#layers/labels': layer('labels'),
       '#layers/projects': layer('projects'),
       '#layers/agents': layer('agents'),
-      '#layers/docs': layer('docs')
+      '#layers/docs': layer('docs'),
+      '#layers/ideas': layer('ideas')
     }
   },
   test: {

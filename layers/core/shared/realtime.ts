@@ -60,8 +60,14 @@ export interface SessionsChange {
   projectId: string | null
 }
 
+/** An idea, its references or its proposals changed (M4 S2). Ids only. */
+export interface IdeasChange {
+  scope: 'ideas'
+  ideaId: string
+}
+
 /** What browsers receive on a workspace's live-update stream. */
-export type LiveChange = IssueChange | WorkspaceChange | DocsChange | SessionsChange
+export type LiveChange = IssueChange | WorkspaceChange | DocsChange | SessionsChange | IdeasChange
 
 /** A change on the server's bus. `origin` is the tab that made it; it never leaves the server. */
 export type LiveEvent = LiveChange & { origin: string | null }
@@ -84,7 +90,8 @@ const LiveChangeMessage = Schema.fromJsonString(Schema.Union([
   }),
   Schema.Struct({ scope: Schema.Literal('workspace'), issues: Schema.Boolean }),
   Schema.Struct({ scope: Schema.Literal('docs'), documentId: Id, projectId: Schema.NullOr(Id) }),
-  Schema.Struct({ scope: Schema.Literal('sessions'), sessionId: Id, projectId: Schema.NullOr(Id) })
+  Schema.Struct({ scope: Schema.Literal('sessions'), sessionId: Id, projectId: Schema.NullOr(Id) }),
+  Schema.Struct({ scope: Schema.Literal('ideas'), ideaId: Id })
 ]))
 const decodeLiveChange = Schema.decodeUnknownOption(LiveChangeMessage)
 

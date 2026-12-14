@@ -41,6 +41,8 @@ import type { AgentPlatformOptions } from '#layers/agents/server/infrastructure/
 import { AgentSettingsHandlers } from '#layers/agents/server/http/agent-settings'
 import { DocsHandlers } from '#layers/docs/server/http/docs'
 import { DocsPortsLive } from '#layers/docs/server/infrastructure/docs-layer'
+import { IdeasHandlers } from '#layers/ideas/server/http/ideas'
+import { IdeasLive } from '#layers/ideas/server/infrastructure/ideas-layer'
 import { makeMcpHandler } from '#layers/agents/server/mcp/handler'
 import type { McpHandler } from '#layers/agents/server/mcp/handler'
 
@@ -62,7 +64,9 @@ export interface AppDeps {
 
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
-  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive, DocsPortsLive, agentPlatformLayer(deps.agent)).pipe(Layer.provideMerge(coreLayer(deps)))
+  const domains = Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive, DocsPortsLive, agentPlatformLayer(deps.agent)).pipe(Layer.provideMerge(coreLayer(deps)))
+  // Ideas sit on the other domains (D2): their ports are built over them.
+  return IdeasLive.pipe(Layer.provideMerge(domains))
 }
 
 function coreLayer(deps: AppDeps) {
@@ -119,6 +123,7 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(DocsHandlers),
     Layer.provide(SessionsHandlers),
     Layer.provide(AgentSettingsHandlers),
+    Layer.provide(IdeasHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })

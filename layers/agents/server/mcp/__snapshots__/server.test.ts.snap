@@ -805,5 +805,51 @@ exports[`knbun MCP server > offers the issue and document tools, with their titl
     "name": "complete_session",
     "title": "Complete the session",
   },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Capture an idea",
+    },
+    "description": "Stores an idea: a short note (its first line is the title) plus up to 10 links (videos, podcasts, articles, repos). URLs in the note become links too. knbun evaluates it against the active projects and proposes what to do. Not available inside a knbun session.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "note": {
+          "description": "Plain text, at most 4000 characters; the first line is the title",
+          "type": "string",
+        },
+        "references": {
+          "description": "Links the idea is about, at most 10",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "title": {
+                "description": "A short title",
+                "type": "string",
+              },
+              "url": {
+                "description": "An http or https URL",
+                "type": "string",
+              },
+            },
+            "required": [
+              "url",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+      },
+      "required": [
+        "note",
+      ],
+      "type": "object",
+    },
+    "name": "capture_idea",
+    "title": "Capture an idea",
+  },
 ]
 `;

@@ -1,5 +1,7 @@
 import { Context } from 'effect'
+import type { Effect } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
+import type { DomainFailure } from '#layers/core/shared/errors'
 import type { ActivityKind, ArtifactKind, SessionActivity, SessionArtifact, SessionKind, SessionOutcome, SessionState, SessionTargetKind, SessionTool } from '../../shared/sessions'
 import type { AgentAuth, AgentModel } from '../../shared/agent-settings'
 
@@ -211,6 +213,23 @@ export class AgentConfig extends Context.Service<AgentConfig, {
 export class McpUrlCheck extends Context.Service<McpUrlCheck, {
   readonly check: () => Promise<{ ok: true, url: string } | { ok: false, url: string, reason: string }>
 }>()('knbun/agents/McpUrlCheck') {}
+
+/** What `capture_idea` reports back about the stored idea. */
+export interface CapturedIdea {
+  id: string
+  title: string
+  state: string
+  references: readonly { url: string, kind: string }[]
+}
+
+/**
+ * The idea MCP tools' use-cases (M4 S2, D2). Defined here and provided by the ideas layer,
+ * so the agents layer never imports ideas. Each acts as `userId`, a member of `slug`.
+ */
+export class IdeaTools extends Context.Service<IdeaTools, {
+  /** Stores a note with its references, as a capture from knbun's app does. */
+  readonly capture: (userId: string, slug: string, input: { note: string, references?: readonly { url: string, title?: string }[] }) => Effect.Effect<CapturedIdea, DomainFailure>
+}>()('knbun/agents/IdeaTools') {}
 
 /** The session caps, lowered in tests. */
 export class SessionLimits extends Context.Service<SessionLimits, {
