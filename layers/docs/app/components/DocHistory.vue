@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { revisionOrigin } from '#layers/docs/app/utils/revision-origin'
 import type { Doc, DocRevision } from '#layers/docs/shared/domain'
 
 /** The document's revisions, newest first, agent ones marked; one can be viewed and restored. */
@@ -49,6 +50,17 @@ const isCurrent = computed(() => selectedId.value !== null && revisions.value?.[
           <p class="text-mini text-muted">
             {{ selected.author?.name ?? 'Former member' }} · {{ formatRelativeTime(selected.updatedAt) }}
           </p>
+          <NuxtLink
+            v-if="revisionOrigin(slug, selected.idea)"
+            :to="revisionOrigin(slug, selected.idea)!.to"
+            class="inline-flex items-center gap-1 text-mini text-muted underline hover:text-highlighted"
+          >
+            <UIcon
+              name="i-lucide-lightbulb"
+              class="size-3.5"
+            />
+            {{ revisionOrigin(slug, selected.idea)!.label }}
+          </NuxtLink>
           <IssueMarkdownEditor
             :key="selected.id"
             :model-value="selected.body"
@@ -105,6 +117,17 @@ const isCurrent = computed(() => selectedId.value !== null && revisions.value?.[
               variant="outline"
             />
           </button>
+          <NuxtLink
+            v-if="revisionOrigin(slug, revision.idea)"
+            :to="revisionOrigin(slug, revision.idea)!.to"
+            class="flex items-center gap-1 truncate px-2 pb-1 ps-9 text-mini text-muted underline hover:text-highlighted"
+          >
+            <UIcon
+              name="i-lucide-lightbulb"
+              class="size-3.5 shrink-0"
+            />
+            {{ revisionOrigin(slug, revision.idea)!.label }}
+          </NuxtLink>
         </li>
       </ul>
     </template>
