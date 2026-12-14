@@ -2,7 +2,6 @@ import { Effect } from 'effect'
 import { makeApp } from '#layers/core/server/app'
 import { DatabaseUnavailable, Db } from '#layers/core/server/db/service'
 import { liveAgentRuntime } from '#layers/agents/server/agent/live-runtime'
-import { ensureDevAccount } from '#layers/workspace/server/jobs/dev-account'
 
 // Builds the Effect app from the live Nitro values: the database and its migrations, the
 // event bus, the rate limiters and the session cookie all live in it.
@@ -36,9 +35,10 @@ export default defineNitroPlugin((nitro) => {
   })
   // The trash purge runs now (at boot, not on the first request), then hourly.
   app.startJobs()
-  // `pnpm dev` only (compiled out of production builds): a verified account to sign in with.
+  // `pnpm dev` only: a verified account to sign in with. Imported inside the guard, so
+  // production builds drop the module and its known password entirely.
   if (import.meta.dev) {
-    app.runtime.runFork(ensureDevAccount)
+    import('#layers/workspace/server/jobs/dev-account').then(({ ensureDevAccount }) => app.runtime.runFork(ensureDevAccount))
   }
   nitro.hooks.hook('close', () => app.dispose())
 })

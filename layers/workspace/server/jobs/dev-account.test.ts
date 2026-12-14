@@ -54,6 +54,18 @@ describe('the dev account', () => {
     expect(await workspacesOf(user!.id)).toMatchObject([{ slug: 'dev' }])
   })
 
+  it('is never created under NODE_ENV=production, whoever runs it', async () => {
+    const previous = process.env.NODE_ENV
+    process.env.NODE_ENV = 'production'
+    try {
+      await run()
+    } finally {
+      process.env.NODE_ENV = previous
+    }
+
+    expect(await devUser()).toBeUndefined()
+  })
+
   it('still starts when someone else has the dev workspace URL', async () => {
     const other = await createUserRepository(db).create({ id: crypto.randomUUID(), email: 'ana@example.com', name: 'Ana', passwordHash: 'x' })
     await createWorkspaceRepository(db).createWithDefaults({

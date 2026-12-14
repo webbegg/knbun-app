@@ -18,9 +18,13 @@ export const DEV_ACCOUNT = {
 /**
  * At dev startup: creates the dev account, verified, unless it exists, then gives it the
  * Dev workspace if it has no workspace. An existing account is left as it is (password
- * included). A failure is logged, and the server still starts.
+ * included). A failure is logged, and the server still starts. Under NODE_ENV=production
+ * it does nothing, whoever calls it: a second guard behind the plugin's `import.meta.dev`.
  */
 export const ensureDevAccount = Effect.gen(function* () {
+  if (process.env.NODE_ENV === 'production') {
+    return
+  }
   const users = yield* Users
   const workspaces = yield* Workspaces
   let user = yield* users.findByEmail(DEV_ACCOUNT.email)
