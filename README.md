@@ -63,7 +63,7 @@ echo "NUXT_SESSION_PASSWORD=$(openssl rand -base64 32)" > .env
 pnpm dev          # http://localhost:3000, migrations apply on first request
 ```
 
-Create an account on the signup page and follow the onboarding to make a workspace. With no email key set, dev prints each email (and its link) to the server log. Other settings are covered below under [Database](#database), [Email](#email) and [Rate limits](#rate-limits).
+`pnpm dev` creates a verified test account on startup, if it doesn't exist: sign in as `dev@knbun.local` with password `knbun-dev`, and you land in its `Dev` workspace. Production builds never create it. You can also create an account on the signup page and follow the onboarding to make a workspace. With no email key set, dev prints each email (and its link) to the server log. Other settings are covered below under [Database](#database), [Email](#email) and [Rate limits](#rate-limits).
 
 ## Scripts
 

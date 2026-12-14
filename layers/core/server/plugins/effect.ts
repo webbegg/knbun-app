@@ -35,5 +35,10 @@ export default defineNitroPlugin((nitro) => {
   })
   // The trash purge runs now (at boot, not on the first request), then hourly.
   app.startJobs()
+  // `pnpm dev` only: a verified account to sign in with. Imported inside the guard, so
+  // production builds drop the module and its known password entirely.
+  if (import.meta.dev) {
+    import('#layers/workspace/server/jobs/dev-account').then(({ ensureDevAccount }) => app.runtime.runFork(ensureDevAccount))
+  }
   nitro.hooks.hook('close', () => app.dispose())
 })
