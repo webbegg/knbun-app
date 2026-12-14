@@ -24,11 +24,20 @@ function realpathOfLongestPrefix(path: string): string {
   return join(realpathSync(existing), ...rest)
 }
 
-/** A glob's fixed start: its path segments before the first one with a glob character. */
+/** Whether a glob segment has a glob character that is not escaped (extglob `@(`, `+(`, `!(` included). */
+const hasGlob = (segment: string) => /(^|[^\\])[*?[\]{}()]/.test(segment) || /(^|[^\\])[!+@]\(/.test(segment)
+
+/**
+ * A glob's fixed start: its leading segments with no unescaped glob character, unescaped
+ * (`esc\ape-dir/**` starts at `escape-dir`). Only this part can be resolved; a wildcard
+ * that walks into a symlinked directory is not caught here, which is why checkouts have no
+ * symlinks (`core.symlinks=false`) and a session's own directory starts empty.
+ */
 function fixedStart(pattern: string): string {
   const segments = pattern.split('/')
-  const first = segments.findIndex(segment => /[*?[\]{}!]/.test(segment))
-  return (first === -1 ? segments : segments.slice(0, first)).join('/') || (pattern.startsWith('/') ? '/' : '.')
+  const first = segments.findIndex(hasGlob)
+  const literal = (first === -1 ? segments : segments.slice(0, first)).map(segment => segment.replace(/\\(.)/g, '$1'))
+  return literal.join('/') || (pattern.startsWith('/') ? '/' : '.')
 }
 
 /**
@@ -36,7 +45,7 @@ function fixedStart(pattern: string): string {
  * leading `~`, no `{` in a glob, and resolving inside `cwd` with symlinks followed (for a
  * pattern, its fixed start). An absent argument is fine (the tool defaults to `cwd`).
  */
-export function pathInside(cwd: string, value: unknown, { pattern }: { pattern: boolean }): boolean {
+export function pathInside(cwd: string, value: unknown, { pattern, base }: { pattern: boolean, base?: unknown }): boolean {
   if (value === undefined || value === null || value === '') return true
   if (typeof value !== 'string') return false
   if (value.includes('..') || value.startsWith('~')) return false
@@ -48,8 +57,10 @@ export function pathInside(cwd: string, value: unknown, { pattern }: { pattern: 
     return false
   }
   if (isAbsolute(value) && !inside(cwd, value) && !inside(root, value)) return false
+  // A pattern is read from the tool's own `path` when it has one (checked separately).
+  const from = pattern && typeof base === 'string' && base !== '' ? resolve(cwd, base) : cwd
   try {
-    return inside(root, realpathOfLongestPrefix(resolve(cwd, pattern ? fixedStart(value) : value)))
+    return inside(root, realpathOfLongestPrefix(resolve(from, pattern ? fixedStart(value) : value)))
   } catch {
     return false
   }
@@ -108,9 +119,9 @@ export function toolGuard(cwd: string) {
       case 'Read':
         return pathInside(cwd, args.file_path, { pattern: false }) ? ALLOW : deny(DENY_PATH)
       case 'Grep':
-        return pathInside(cwd, args.path, { pattern: false }) && pathInside(cwd, args.glob, { pattern: true }) ? ALLOW : deny(DENY_PATH)
+        return pathInside(cwd, args.path, { pattern: false }) && pathInside(cwd, args.glob, { pattern: true, base: args.path }) ? ALLOW : deny(DENY_PATH)
       case 'Glob':
-        return pathInside(cwd, args.path, { pattern: false }) && pathInside(cwd, args.pattern, { pattern: true }) ? ALLOW : deny(DENY_PATH)
+        return pathInside(cwd, args.path, { pattern: false }) && pathInside(cwd, args.pattern, { pattern: true, base: args.path }) ? ALLOW : deny(DENY_PATH)
       case 'WebFetch':
         return hostDenied(args.url) ? deny(DENY_HOST) : ALLOW
       default:

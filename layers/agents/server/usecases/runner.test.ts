@@ -48,6 +48,7 @@ describe('path guard', () => {
     writeFileSync(join(outside, 'secret.txt'), 'secret')
     symlinkSync(join(outside, 'secret.txt'), join(cwd, 'escape.txt'))
     symlinkSync(outside, join(cwd, 'escape-dir'))
+    symlinkSync(outside, join(cwd, 'src', 'out'))
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
@@ -88,7 +89,13 @@ describe('path guard', () => {
       ['Glob', { pattern: 'escape-dir/**' }],
       ['Glob', { pattern: 'escape-dir/secret.txt' }],
       ['Glob', { pattern: `${cwd}/escape-dir/*.txt` }],
-      ['Grep', { pattern: 'secret', glob: 'escape-dir/*' }]
+      ['Grep', { pattern: 'secret', glob: 'escape-dir/*' }],
+      // An escaped literal is resolved as the name it spells (round 2).
+      ['Glob', { pattern: 'esc\\ape-dir/**' }],
+      ['Glob', { pattern: 'escape\\-dir/secret.txt' }],
+      // A pattern is read from the tool's own path, not from cwd.
+      ['Glob', { path: 'src', pattern: 'out/**' }],
+      ['Grep', { pattern: 'secret', path: 'src', glob: 'out/*' }]
     ] as const) {
       expect((await guard(tool, input)).allow, `${tool} ${JSON.stringify(input)}`).toBe(false)
     }
@@ -644,6 +651,19 @@ describe('SessionRunner', () => {
       expect(bodies).not.toContain(KEY)
       expect(bodies).toContain('••••')
     }
+  })
+
+  it('gives back the slot and the mark, and ends the new session, when a start fails before its run begins', async () => {
+    await saveSettings({ maxConcurrent: 1 })
+    await db.run('ALTER TABLE agent_session_activities RENAME TO activities_moved')
+    expect((await failure(start()))._tag).not.toBe('RateLimited')
+    await db.run('ALTER TABLE activities_moved RENAME TO agent_session_activities')
+    const [failed] = await db.select().from(agentSessions)
+    expect(failed).toMatchObject({ state: 'error', runningSince: null, summary: 'knbun could not start this session' })
+    expect(runtime.calls).toEqual([])
+    const { session } = await startChat()
+    await settled(session.id)
+    expect(runtime.calls).toHaveLength(1)
   })
 
   it('clears the run mark even when recording the end fails, and never revokes a later run\'s token', async () => {
