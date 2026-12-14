@@ -9,6 +9,16 @@ import type { User } from '#layers/auth/shared/session'
 import { apiTokens, users } from '#layers/auth/server/db/schema'
 import { agentSessions } from '../db/schema'
 import { connectMcp, initializeMessage, mcpRequest } from './testing'
+import { SessionTools } from './session-tools'
+import { SESSION_TOOL_NAMES } from '../../shared/launch'
+
+// The launch commands pre-approve exactly these names; a session tool missing from the list
+// would prompt, and a name that isn't a session tool would run unasked.
+describe('SESSION_TOOL_NAMES', () => {
+  it('is exactly the session toolkit', () => {
+    expect([...SESSION_TOOL_NAMES].sort()).toEqual(Object.keys(SessionTools.tools).sort())
+  })
+})
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
 const eve: User = { id: 'eve', email: 'eve@example.com', name: 'Eve' }

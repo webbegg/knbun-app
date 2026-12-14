@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
-import { launchCommand, shellQuote } from './launch'
+import { launchCommand, SESSION_TOOL_NAMES, shellQuote } from './launch'
 
 const token = 'knbun_ABCdef0123456789abcdefABCDEF0123456789xyz'
 const base = { origin: 'http://localhost:3000', token, sessionId: '56de80e4-ab0b-44de-b81a-7720d3c8bb98' }
@@ -17,8 +17,14 @@ describe('launchCommand (S7)', () => {
     // --mcp-config and --allowedTools take several values: without `--` Claude Code reads the prompt as one of them.
     const [program, flag, config, allowFlag, allowed, separator, prompt, ...extra] = argsOf(command)
     expect([program, flag, allowFlag, separator]).toEqual(['claude', '--mcp-config', '--allowedTools', '--'])
-    // Only the session server's tools: reporting on its own session, nothing else.
-    expect(allowed).toBe('mcp__knbun_session')
+    // The four session tools by name: a session token also reaches every other knbun tool
+    // (issue writes, deletes), and those must still ask.
+    expect(allowed!.split(' ')).toEqual([
+      'mcp__knbun_session__get_session_context',
+      'mcp__knbun_session__post_session_activity',
+      'mcp__knbun_session__attach_artifact',
+      'mcp__knbun_session__complete_session'
+    ])
     expect(extra).toEqual([])
     // Its own server name, so it can't clash with a saved "knbun" server using a regular agent token.
     expect(JSON.parse(config!)).toEqual({ mcpServers: { knbun_session: { type: 'http', url: 'http://localhost:3000/mcp', headers: { Authorization: `Bearer ${token}` } } } })
@@ -35,13 +41,15 @@ describe('launchCommand (S7)', () => {
     expect(command.startsWith(`KNBUN_SESSION_TOKEN=${shellQuote(token)} codex `)).toBe(true)
     const [program, ...rest] = argsOf(command)
     expect(program).toBe('codex')
-    expect(rest.slice(0, 6)).toEqual([
+    expect(rest.slice(0, 4)).toEqual([
       '-c', 'mcp_servers.knbun_session.url="http://localhost:3000/mcp"',
-      '-c', 'mcp_servers.knbun_session.bearer_token_env_var="KNBUN_SESSION_TOKEN"',
-      '-c', 'mcp_servers.knbun_session.default_tools_approval_mode="approve"'
+      '-c', 'mcp_servers.knbun_session.bearer_token_env_var="KNBUN_SESSION_TOKEN"'
     ])
-    expect(rest).toHaveLength(7)
-    expect(rest[6]).toContain('get_session_context')
+    // Per tool, never the server default: other knbun tools must still ask.
+    expect(rest.slice(4, 12)).toEqual(SESSION_TOOL_NAMES.flatMap(name => ['-c', `mcp_servers.knbun_session.tools.${name}.approval_mode="approve"`]))
+    expect(rest.join(' ')).not.toContain('default_tools_approval_mode')
+    expect(rest).toHaveLength(13)
+    expect(rest[12]).toContain('get_session_context')
   })
 
   it('puts the token in the command exactly once', () => {
@@ -63,7 +71,7 @@ describe('launchCommand (S7)', () => {
       for (const tool of ['claude-code', 'codex'] as const) {
         const args = argsOf(launchCommand(tool, { ...base, origin, target: { kind: 'issue', identifier: 'ACM-12' } }))
         expect(args[0]).toBe(tool === 'codex' ? 'codex' : 'claude')
-        expect(args).toHaveLength(tool === 'codex' ? 8 : 7)
+        expect(args).toHaveLength(tool === 'codex' ? 14 : 7)
         if (tool === 'claude-code') {
           expect(JSON.parse(args[2]!).mcpServers.knbun_session.url).toBe(`${origin}/mcp`)
         } else {
