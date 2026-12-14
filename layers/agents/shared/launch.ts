@@ -25,7 +25,7 @@ export function shellQuote(text: string): string {
 
 function prompt(sessionId: string, target: LaunchTarget): string {
   const what = target.kind === 'issue' && IDENTIFIER.test(target.identifier) ? `knbun issue ${target.identifier}` : 'knbun'
-  return `You are working on ${what} in knbun session ${sessionId}. First call get_session_context on the ${SESSION_SERVER} MCP server: it is your briefing. `
+  return `You are working on ${what} in knbun session ${sessionId}. First call get_session_context with no arguments on the ${SESSION_SERVER} MCP server (your connection already names the session): it is your briefing. `
     + `Use that server for the session: report as you go with post_session_activity, attach what you make with attach_artifact, and finish with complete_session.`
 }
 

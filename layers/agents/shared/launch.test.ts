@@ -20,6 +20,8 @@ describe('launchCommand (S7)', () => {
     // Its own server name, so it can't clash with a saved "knbun" server using a regular agent token.
     expect(JSON.parse(config!)).toEqual({ mcpServers: { knbun_session: { type: 'http', url: 'http://localhost:3000/mcp', headers: { Authorization: `Bearer ${token}` } } } })
     expect(prompt).toContain('knbun_session')
+    // Codex passed the session id it read in the prompt as an argument, which the tool refuses.
+    expect(prompt).toContain('get_session_context with no arguments')
     expect(prompt).toContain('ACM-12')
     expect(prompt).toContain(base.sessionId)
     expect(prompt).toContain('get_session_context')
