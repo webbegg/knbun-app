@@ -1,6 +1,6 @@
 import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
-import type { ActivityKind, ArtifactKind, SessionActivity, SessionArtifact, SessionOutcome, SessionState, SessionTool } from '../../shared/sessions'
+import type { ActivityKind, ArtifactKind, SessionActivity, SessionArtifact, SessionKind, SessionOutcome, SessionState, SessionTool } from '../../shared/sessions'
 import type { AgentAuth, AgentModel } from '../../shared/agent-settings'
 
 export interface AgentRecord {
@@ -40,6 +40,7 @@ export interface SessionRecord {
   teamId: string | null
   projectId: string | null
   tool: SessionTool
+  kind: SessionKind
   state: SessionState
   summary: string | null
   outcome: SessionOutcome | null
@@ -48,6 +49,13 @@ export interface SessionRecord {
   lastCallAt: number
   expiresAt: number
   completedAt: number | null
+  /** Server sessions (M3): the SDK session to resume, the model, the running run and totals. */
+  sdkSessionId: string | null
+  model: AgentModel | null
+  runningSince: number | null
+  costUsd: number
+  turns: number
+  runMs: number
   activityCount: number
   artifactCount: number
   lastActivity: SessionActivity | null
@@ -64,6 +72,10 @@ export interface NewSession {
   teamId: string | null
   projectId: string | null
   tool: SessionTool
+  /** Default `external`. */
+  kind?: SessionKind
+  /** A server session's model (M3). */
+  model?: AgentModel
   createdAt: number
   expiresAt: number
 }
@@ -96,7 +108,7 @@ export interface SessionRepository {
    * still in `from` and has fewer than `max` activities. 'moved' means its state changed
    * meanwhile; 'full' that it is at the cap.
    */
-  addActivity(id: string, from: SessionState, to: SessionState, activity: { id: string, kind: ActivityKind, body: string, createdAt: number }, max: number): Promise<'added' | 'moved' | 'full'>
+  addActivity(id: string, from: SessionState, to: SessionState, activity: { id: string, kind: ActivityKind, body: string, createdAt: number, authorId?: string | null }, max: number): Promise<'added' | 'moved' | 'full'>
   /** Adds the artifact if the session is open (state not final) and under `max` artifacts. */
   addArtifact(id: string, artifact: { id: string, kind: ArtifactKind, url: string | null, issue: string | null, documentId: string | null, title: string | null, createdAt: number }, max: number): Promise<'added' | 'closed' | 'full'>
   activities(id: string): Promise<SessionActivity[]>

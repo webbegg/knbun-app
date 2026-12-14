@@ -20,8 +20,9 @@ import type { SessionRecord } from '../domain/ports'
 
 const ENDED = 'This session has ended'
 
-const toSession = ({ workspaceId: _w, targetIssueId: _t, teamId: _team, updatedAt: _u, ...record }: SessionRecord, now: number): Session => ({
+const toSession = ({ workspaceId: _w, targetIssueId: _t, teamId: _team, updatedAt: _u, sdkSessionId: _sdk, model: _m, runningSince, runMs: _r, ...record }: SessionRecord, now: number): Session => ({
   ...record,
+  running: runningSince !== null,
   state: effectiveSessionState(record, now)
 })
 

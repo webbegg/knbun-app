@@ -2,7 +2,7 @@ import { Effect, Layer, Schema } from 'effect'
 import { Toolkit } from 'effect/ai'
 import { Invalid } from '#layers/core/shared/errors'
 import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
-import { ACTIVITY_KINDS, ARTIFACT_KINDS, SESSION_OUTCOMES } from '../../shared/sessions'
+import { AGENT_ACTIVITY_KINDS, ARTIFACT_KINDS, SESSION_OUTCOMES } from '../../shared/sessions'
 import type { SessionTool } from '../../shared/sessions'
 import { briefingFor } from '../usecases/briefing'
 import type { BriefingTarget } from '../usecases/briefing'
@@ -16,7 +16,7 @@ import type { McpToolServices } from './server'
 /** The lines of the server instructions about sessions. */
 export const SESSION_INSTRUCTIONS = `If you were started with a knbun session, call get_session_context first: it is your briefing. Report as you go with post_session_activity (an elicitation asks the person, who answers you in your own tool), attach_artifact for each PR, issue or document you make, and complete_session with a short summary when you are done.`
 
-const TOOL_NAMES: Record<SessionTool, string> = { 'claude-code': 'Claude Code', 'codex': 'Codex' }
+const TOOL_NAMES: Record<SessionTool, string> = { 'claude-code': 'Claude Code', 'codex': 'Codex', 'knbun': 'knbun' }
 
 export const SessionTools = Toolkit.make(
   tool('get_session_context', {
@@ -28,7 +28,8 @@ export const SessionTools = Toolkit.make(
     title: 'Report session activity',
     description: 'Tells the people watching your session what you are doing: a thought, an action, a response, an error, or an elicitation when you need the person (they answer you where you run; the session shows as needing input until your next activity).',
     parameters: Schema.Struct({
-      kind: Schema.Literals(ACTIVITY_KINDS).annotate({ description: `One of: ${ACTIVITY_KINDS.join(', ')}` }),
+      // Never `prompt`: that is a person's message (M3 S4).
+      kind: Schema.Literals(AGENT_ACTIVITY_KINDS).annotate({ description: `One of: ${AGENT_ACTIVITY_KINDS.join(', ')}` }),
       body: text('Markdown, at most 4000 characters')
     })
   }),

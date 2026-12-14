@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { launchCommand } from '#layers/agents/shared/launch'
-import { SESSION_TOOLS } from '#layers/agents/shared/sessions'
-import type { SessionTool } from '#layers/agents/shared/sessions'
+import { EXTERNAL_SESSION_TOOLS } from '#layers/agents/shared/sessions'
+import type { ExternalSessionTool } from '#layers/agents/shared/sessions'
 
 /**
  * "Open session" (M2 S7): pick the agent and the tool, open the session, then copy the
@@ -23,7 +23,7 @@ const { open: openSession } = useSessionActions(slug)
 const lastAgentKey = computed(() => `knbun:last-agent:${slug.value}`)
 const lastToolKey = 'knbun:last-session-tool'
 const agentId = ref<string | undefined>()
-const tool = ref<SessionTool>('claude-code')
+const tool = ref<ExternalSessionTool>('claude-code')
 /** The opened session's command: shown once, then gone. */
 const opened = ref<{ sessionId: string, command: string } | null>(null)
 
@@ -44,7 +44,7 @@ function store(key: string, value: string) {
     // Not remembered this time.
   }
 }
-const toolItems = SESSION_TOOLS.map(value => ({ value, label: TOOL_NAMES[value] }))
+const toolItems = EXTERNAL_SESSION_TOOLS.map(value => ({ value, label: TOOL_NAMES[value] }))
 
 watch(open, (isOpen) => {
   if (!isOpen) {
@@ -52,7 +52,7 @@ watch(open, (isOpen) => {
     return
   }
   const savedTool = stored(lastToolKey)
-  tool.value = SESSION_TOOLS.includes(savedTool as SessionTool) ? savedTool as SessionTool : 'claude-code'
+  tool.value = EXTERNAL_SESSION_TOOLS.includes(savedTool as ExternalSessionTool) ? savedTool as ExternalSessionTool : 'claude-code'
 }, { immediate: true })
 
 // The last agent used here, else the first one.

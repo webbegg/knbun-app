@@ -3,7 +3,7 @@ import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core
 import { users } from '../../../auth/server/db/schema'
 import { issues } from '../../../issues/server/db/schema'
 import { projects, teams, workspaces } from '../../../workspace/server/db/schema'
-import { ACTIVITY_KINDS, ARTIFACT_KINDS, SESSION_OUTCOMES, SESSION_STATES, SESSION_TOOLS } from '../../shared/sessions'
+import { ACTIVITY_KINDS, ARTIFACT_KINDS, SESSION_KINDS, SESSION_OUTCOMES, SESSION_STATES, SESSION_TOOLS } from '../../shared/sessions'
 import { AGENT_AUTH, AGENT_CAPS, AGENT_MODELS } from '../../shared/agent-settings'
 
 /**
@@ -33,7 +33,18 @@ export const agentSessions = sqliteTable('agent_sessions', {
   lastCallAt: integer('last_call_at', { mode: 'number' }).notNull(),
   /** When its token stops working; past it, the session reads stale. */
   expiresAt: integer('expires_at', { mode: 'number' }).notNull(),
-  completedAt: integer('completed_at', { mode: 'number' })
+  completedAt: integer('completed_at', { mode: 'number' }),
+  /** M3: `external` (M2), or a server session's `chat` or `research`. */
+  kind: text('kind', { enum: SESSION_KINDS }).notNull().default('external'),
+  /** The Claude Agent SDK's session, which a chat's next run resumes (D9). */
+  sdkSessionId: text('sdk_session_id'),
+  model: text('model', { enum: AGENT_MODELS }),
+  /** Set while a run is going (claimed atomically); startup reconciliation ends leftovers. */
+  runningSince: integer('running_since', { mode: 'number' }),
+  /** Sums of the session's `agent_runs`, kept in step. */
+  costUsd: real('cost_usd').notNull().default(0),
+  turns: integer('turns').notNull().default(0),
+  runMs: integer('run_ms').notNull().default(0)
 }, t => [
   index('agent_sessions_workspace_idx').on(t.workspaceId, t.state),
   index('agent_sessions_agent_idx').on(t.agentId),
@@ -45,6 +56,8 @@ export const agentSessionActivities = sqliteTable('agent_session_activities', {
   sessionId: text('session_id').notNull().references(() => agentSessions.id, { onDelete: 'cascade' }),
   kind: text('kind', { enum: ACTIVITY_KINDS }).notNull(),
   body: text('body').notNull(),
+  /** The person who wrote a `prompt`, or started the run (M3); null for the agent's own. */
+  authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: integer('created_at', { mode: 'number' }).notNull()
 }, t => [
   index('agent_session_activities_session_idx').on(t.sessionId, t.createdAt)

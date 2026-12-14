@@ -11,9 +11,17 @@ import type { SessionRecord, SessionRepository } from '../domain/ports'
 
 const FINAL = sql`('complete', 'error', 'stale')`
 
+interface ActivityRow { id: string, kind: ActivityKind, body: string, createdAt: number, authorId: string | null, authorName: string | null }
+
+const toActivity = ({ authorId, authorName, ...row }: ActivityRow): SessionActivity => ({
+  ...row,
+  author: authorId ? { id: authorId, name: authorName ?? 'Former member' } : null
+})
+
 export function createSessionRepository(db: Db): SessionRepository {
   const creators = alias(users, 'creators')
   const agents = alias(users, 'agents')
+  const authors = alias(users, 'authors')
   const s = agentSessions
 
   const select = () => db
@@ -31,6 +39,7 @@ export function createSessionRepository(db: Db): SessionRepository {
       teamId: s.teamId,
       projectId: s.projectId,
       tool: s.tool,
+      kind: s.kind,
       state: s.state,
       summary: s.summary,
       outcome: s.outcome,
@@ -39,10 +48,17 @@ export function createSessionRepository(db: Db): SessionRepository {
       lastCallAt: s.lastCallAt,
       expiresAt: s.expiresAt,
       completedAt: s.completedAt,
+      sdkSessionId: s.sdkSessionId,
+      model: s.model,
+      runningSince: s.runningSince,
+      costUsd: s.costUsd,
+      turns: s.turns,
+      runMs: s.runMs,
       activityCount: sql<number>`(SELECT count(*) FROM agent_session_activities a WHERE a.session_id = ${s.id})`,
       artifactCount: sql<number>`(SELECT count(*) FROM agent_session_artifacts a WHERE a.session_id = ${s.id})`,
-      lastActivity: sql<string | null>`(SELECT json_object('id', a.id, 'kind', a.kind, 'body', a.body, 'createdAt', a.created_at)
-        FROM agent_session_activities a WHERE a.session_id = ${s.id} ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1)`
+      lastActivity: sql<string | null>`(SELECT json_object('id', a.id, 'kind', a.kind, 'body', a.body, 'createdAt', a.created_at, 'authorId', a.author_id, 'authorName', u.name)
+        FROM agent_session_activities a LEFT JOIN users u ON u.id = a.author_id
+        WHERE a.session_id = ${s.id} ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1)`
     })
     .from(s)
     .innerJoin(agents, eq(agents.id, s.agentId))
@@ -57,20 +73,22 @@ export function createSessionRepository(db: Db): SessionRepository {
     createdBy: createdById ? { id: createdById, name: createdByName ?? 'Former member' } : null,
     activityCount: Number(row.activityCount),
     artifactCount: Number(row.artifactCount),
-    lastActivity: lastActivity ? JSON.parse(lastActivity) as SessionActivity : null
+    lastActivity: lastActivity ? toActivity(JSON.parse(lastActivity) as ActivityRow) : null
   })
 
   return {
     async create(session, max, now) {
-      // Open as of `now`: not final, and neither idle past its stale window nor expired.
+      // Open as of `now`: not final, and neither idle past its stale window nor expired. A
+      // server session (tool knbun) never goes stale by the clock, so only its state counts.
       const result = await db.run(sql`INSERT INTO agent_sessions
-        (id, workspace_id, agent_id, created_by, target_kind, target_label, target_issue_id, team_id, project_id, tool, state, created_at, updated_at, last_call_at, expires_at)
+        (id, workspace_id, agent_id, created_by, target_kind, target_label, target_issue_id, team_id, project_id, tool, kind, model, state, created_at, updated_at, last_call_at, expires_at)
         SELECT ${session.id}, ${session.workspaceId}, ${session.agentId}, ${session.createdBy}, ${session.targetKind}, ${session.targetLabel},
-          ${session.targetIssueId}, ${session.teamId}, ${session.projectId}, ${session.tool}, 'pending',
+          ${session.targetIssueId}, ${session.teamId}, ${session.projectId}, ${session.tool}, ${session.kind ?? 'external'}, ${session.model ?? null}, 'pending',
           ${session.createdAt}, ${session.createdAt}, ${session.createdAt}, ${session.expiresAt}
         WHERE (SELECT count(*) FROM agent_sessions
-          WHERE workspace_id = ${session.workspaceId} AND state NOT IN ${FINAL} AND expires_at > ${now}
-            AND last_call_at > ${now} - CASE WHEN state = 'pending' THEN ${STALE_PENDING_MS} ELSE ${STALE_IDLE_MS} END) < ${max}`)
+          WHERE workspace_id = ${session.workspaceId} AND state NOT IN ${FINAL}
+            AND (tool = 'knbun' OR (expires_at > ${now}
+              AND last_call_at > ${now} - CASE WHEN state = 'pending' THEN ${STALE_PENDING_MS} ELSE ${STALE_IDLE_MS} END))) < ${max}`)
       return result.rowsAffected === 1
     },
 
@@ -111,8 +129,8 @@ export function createSessionRepository(db: Db): SessionRepository {
     async addActivity(id, from, to, activity, max) {
       // batch() is one implicit transaction; the update applies only if the insert did.
       const [inserted] = await db.batch([
-        db.run(sql`INSERT INTO agent_session_activities (id, session_id, kind, body, created_at)
-          SELECT ${activity.id}, ${id}, ${activity.kind satisfies ActivityKind}, ${activity.body}, ${activity.createdAt}
+        db.run(sql`INSERT INTO agent_session_activities (id, session_id, kind, body, author_id, created_at)
+          SELECT ${activity.id}, ${id}, ${activity.kind satisfies ActivityKind}, ${activity.body}, ${activity.authorId ?? null}, ${activity.createdAt}
           WHERE (SELECT state FROM agent_sessions WHERE id = ${id}) = ${from}
             AND (SELECT count(*) FROM agent_session_activities WHERE session_id = ${id}) < ${max}`),
         db.run(sql`UPDATE agent_sessions SET state = ${to}, last_call_at = ${activity.createdAt}, updated_at = ${activity.createdAt}
@@ -138,10 +156,13 @@ export function createSessionRepository(db: Db): SessionRepository {
     },
 
     async activities(id) {
-      return db.select({ id: agentSessionActivities.id, kind: agentSessionActivities.kind, body: agentSessionActivities.body, createdAt: agentSessionActivities.createdAt })
-        .from(agentSessionActivities)
-        .where(eq(agentSessionActivities.sessionId, id))
-        .orderBy(asc(agentSessionActivities.createdAt), asc(sql`rowid`))
+      const a = agentSessionActivities
+      const rows = await db.select({ id: a.id, kind: a.kind, body: a.body, createdAt: a.createdAt, authorId: a.authorId, authorName: authors.name })
+        .from(a)
+        .leftJoin(authors, eq(authors.id, a.authorId))
+        .where(eq(a.sessionId, id))
+        .orderBy(asc(a.createdAt), asc(sql`${a}.rowid`))
+      return rows.map(toActivity)
     },
 
     async artifacts(id) {
