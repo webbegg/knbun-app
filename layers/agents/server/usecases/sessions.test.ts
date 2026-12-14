@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Cause, Clock, Effect, Exit } from 'effect'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { clockAt } from '#layers/core/server/clock'
 import { callApi, makeTestApp } from '#layers/core/server/testing'
 import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
-import { users } from '#layers/auth/server/db/schema'
+import { apiTokens, users } from '#layers/auth/server/db/schema'
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
 import { liveUpdatesFrom } from '#layers/core/server/realtime/live-updates'
 import { issues } from '#layers/issues/server/db/schema'
@@ -17,6 +17,7 @@ import { createWorkspace } from '#layers/workspace/server/usecases/testing'
 import { STALE_IDLE_MS, STALE_PENDING_MS } from '../../shared/sessions'
 import { SessionLimits } from '../domain/ports'
 import { agentSessions } from '../db/schema'
+import { createSessionRepository } from '../infrastructure/session-repository'
 import { createAgent, removeAgent } from './agents'
 import {
   attachSessionArtifact, authorizeSessionCall, completeSession, createSession, getSession, listSessions,
@@ -61,7 +62,7 @@ describe('agent sessions (S2, S3, S5)', () => {
     expect(response.status, await response.clone().text()).toBeLessThan(300)
     return (response.status === 204 ? {} : await response.json()) as Record<string, unknown> & { id: string, identifier: string }
   }
-  const open = (target: { issue: string } | { projectId: string } = { issue: identifier }, actor = 'ana') =>
+  const open = (target: { issue: string } | { project: string } = { issue: identifier }, actor = 'ana') =>
     run(createSession(actor, 'acme', { target, agentId, tool: 'claude-code' }))
   const stored = async (id: string) => (await db.select().from(agentSessions).where(eq(agentSessions.id, id)))[0]!
 
@@ -92,14 +93,14 @@ describe('agent sessions (S2, S3, S5)', () => {
       createdAt: now, lastCallAt: now, expiresAt: now + 12 * 3_600_000, activityCount: 0, lastActivity: null
     })
     expect(await run(authenticateToken(token))).toEqual({ userId: agentId, sessionId: session.id })
-    expect((await open({ projectId })).session).toMatchObject({ targetKind: 'project', targetLabel: 'Launch', issue: null, projectId })
+    expect((await open({ project: projectId })).session).toMatchObject({ targetKind: 'project', targetLabel: 'Launch', issue: null, projectId })
   })
 
   it('lets only owners and admins open and revoke sessions', async () => {
     const { session } = await open()
-    expect(await failure(createSession('mia', 'acme', { target: { projectId }, agentId, tool: 'codex' }))).toMatch(/^Forbidden/)
+    expect(await failure(createSession('mia', 'acme', { target: { project: projectId }, agentId, tool: 'codex' }))).toMatch(/^Forbidden/)
     expect(await failure(revokeSession('mia', 'acme', session.id))).toMatch(/^Forbidden/)
-    expect(await failure(createSession('eve', 'acme', { target: { projectId }, agentId, tool: 'codex' }))).toMatch(/^NotFound/)
+    expect(await failure(createSession('eve', 'acme', { target: { project: projectId }, agentId, tool: 'codex' }))).toMatch(/^NotFound/)
   })
 
   it('refuses an agentId that is not an agent of this workspace', async () => {
@@ -107,13 +108,13 @@ describe('agent sessions (S2, S3, S5)', () => {
     const removed = (await run(createAgent('ana', 'acme', { name: 'Gone' }))).agent.id
     await run(removeAgent('ana', 'acme', removed))
     for (const bad of ['ana', 'nobody', evilAgent, removed]) {
-      expect(await failure(createSession('ana', 'acme', { target: { projectId }, agentId: bad, tool: 'claude-code' }))).toBe('NotFound: Agent not found')
+      expect(await failure(createSession('ana', 'acme', { target: { project: projectId }, agentId: bad, tool: 'claude-code' }))).toBe('NotFound: Agent not found')
     }
   })
 
   it('refuses a target in the trash, of another workspace, or that the agent can\'t see', async () => {
     const evilProject = (await (await callApi(app, 'POST', '/api/workspaces/evil/projects', { body: { name: 'X' }, as: eve })).json() as { id: string }).id
-    expect(await failure(createSession('ana', 'acme', { target: { projectId: evilProject }, agentId, tool: 'claude-code' }))).toMatch(/^NotFound/)
+    expect(await failure(createSession('ana', 'acme', { target: { project: evilProject }, agentId, tool: 'claude-code' }))).toMatch(/^NotFound/)
     expect(await failure(createSession('ana', 'acme', { target: { issue: 'EVI-1' }, agentId, tool: 'claude-code' }))).toMatch(/^NotFound/)
 
     const trashed = (await api('POST', '/teams/ACM/issues', { title: 'Old' })).identifier
@@ -159,6 +160,37 @@ describe('agent sessions (S2, S3, S5)', () => {
     expect(announced.every(a => a.sessionId === session.id && a.projectId === projectId && a.workspaceId === announced[0]!.workspaceId)).toBe(true)
   })
 
+  it('lets exactly one of two concurrent completions win (compare-and-set)', async () => {
+    const { session } = await open()
+    const results = await Promise.allSettled([
+      run(completeSession(session.id, { summary: 'first' })),
+      run(completeSession(session.id, { summary: 'second' }))
+    ])
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect((results.find(r => r.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ message: 'This session has ended' })
+    expect((await stored(session.id)).summary).toMatch(/^(first|second)$/)
+  })
+
+  it('never records an activity after a concurrent completion', async () => {
+    const { session } = await open()
+    await Promise.allSettled([
+      run(postSessionActivity(session.id, { kind: 'thought', body: 'racing' })),
+      run(completeSession(session.id, { summary: 'done' }))
+    ])
+    const detail = await run(getSession('ana', 'acme', session.id))
+    expect(detail.state).toBe('complete')
+    expect(detail.activities.every(a => a.createdAt <= detail.completedAt!)).toBe(true)
+  })
+
+  it('refuses a write from a state that has moved: transition false, addActivity moved, nothing inserted', async () => {
+    const { session } = await open()
+    const repository = createSessionRepository(db)
+    expect(await repository.transition(session.id, 'active', { state: 'complete', at: now, completed: true })).toBe(false)
+    expect(await repository.addActivity(session.id, 'active', 'active', { id: 'a1', kind: 'thought', body: 'x', createdAt: now }, 500)).toBe('moved')
+    expect(await repository.activities(session.id)).toEqual([])
+    expect((await stored(session.id)).state).toBe('pending')
+  })
+
   it('stores a failed outcome on a completed session', async () => {
     const { session } = await open()
     await run(completeSession(session.id, { summary: 'Blocked on access.', outcome: 'failed' }))
@@ -185,15 +217,18 @@ describe('agent sessions (S2, S3, S5)', () => {
     await run(attachSessionArtifact(session.id, agentId, 'acme', { kind: 'link', url: 'https://a.test' }))
     expect(await failure(attachSessionArtifact(session.id, agentId, 'acme', { kind: 'link', url: 'https://b.test' }))).toMatch(/^Conflict: This session has 1 artifacts/)
 
-    expect(await failure(createSession('ana', 'acme', { target: { projectId }, agentId, tool: 'claude-code' }))).toMatch(/^Conflict: This workspace has 1 open agent sessions/)
+    expect(await failure(createSession('ana', 'acme', { target: { project: projectId }, agentId, tool: 'claude-code' }))).toMatch(/^Conflict: This workspace has 1 open agent sessions/)
+    // The refused session's token (issued first) is revoked: only the first session's works.
+    const live = await db.select().from(apiTokens).where(and(isNotNull(apiTokens.sessionId), isNull(apiTokens.revokedAt)))
+    expect(live.map(t => t.sessionId)).toEqual([session.id])
     now += STALE_IDLE_MS
-    expect((await open({ projectId })).session.state).toBe('pending')
+    expect((await open({ project: projectId })).session.state).toBe('pending')
   })
 
   it('writes stale on list, filters by the effective state, and refuses a stale session\'s token with 401', async () => {
     const idle = await open()
     await run(authorizeSessionCall(idle.session.id))
-    const fresh = await open({ projectId })
+    const fresh = await open({ project: projectId })
     now += STALE_PENDING_MS
     // `fresh` is pending and an hour old: stale. `idle` was active an hour ago: still active.
     expect((await run(listSessions('ana', 'acme', { state: 'stale' }))).map(s => s.id)).toEqual([fresh.session.id])
@@ -236,7 +271,7 @@ describe('agent sessions (S2, S3, S5)', () => {
 
   it('keeps a session after its target is purged or its project deleted', async () => {
     const issueSession = (await open()).session
-    const projectSession = (await open({ projectId })).session
+    const projectSession = (await open({ project: projectId })).session
     await api('DELETE', `/issues/${identifier}`)
     // The trash purge's hard delete (the only issues in the database are ACM's).
     await db.delete(issues).where(eq(issues.number, Number(identifier.split('-')[1])))
@@ -256,7 +291,7 @@ describe('agent sessions (S2, S3, S5)', () => {
 
   it('shows an issue session only to members of its team, also once the issue is purged', async () => {
     const issueSession = (await open()).session
-    const projectSession = (await open({ projectId })).session
+    const projectSession = (await open({ project: projectId })).session
 
     expect((await run(listSessions('mia', 'acme', {}))).map(s => s.id)).toEqual([projectSession.id])
     expect(await failure(getSession('mia', 'acme', issueSession.id))).toMatch(/^NotFound/)

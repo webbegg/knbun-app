@@ -86,7 +86,7 @@ describe('renderBriefing (S1)', () => {
     expect(text).toContain('P rule')
     expect(text).toContain('W 18')
     expect(text).not.toContain('W 19')
-    expect(text).toContain('… 3 more guidance documents: use list_docs')
+    expect(text.slice(text.indexOf('## Guidance'), text.indexOf('## Documents'))).toContain('… 3 more: use list_docs')
     expect(text.indexOf('W 18')).toBeLessThan(text.indexOf('P rule'))
   })
 

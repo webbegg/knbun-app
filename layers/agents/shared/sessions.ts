@@ -133,7 +133,8 @@ export const SessionDetail = Schema.Struct({
 export type SessionDetail = typeof SessionDetail.Type
 
 export const CreateSessionPayload = Schema.Struct({
-  target: Schema.Union([Schema.Struct({ issue: Schema.String }), Schema.Struct({ projectId: Schema.String })]),
+  /** An issue by identifier, or a project by id. */
+  target: Schema.Union([Schema.Struct({ issue: Schema.String }), Schema.Struct({ project: Schema.String })]),
   agentId: Schema.String,
   tool: Schema.Literals(SESSION_TOOLS)
 })

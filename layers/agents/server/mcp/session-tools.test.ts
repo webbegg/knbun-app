@@ -98,7 +98,7 @@ describe('MCP session tools (S3, S4)', () => {
 
   it('acts only on the token\'s own session', async () => {
     const first = await open()
-    const second = await open({ projectId })
+    const second = await open({ project: projectId })
     const client = await connectMcp(app.mcp, first.token)
     await client.call('post_session_activity', { kind: 'thought', body: 'mine' })
     expect((await detail(first.session.id)).activityCount).toBe(1)

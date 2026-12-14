@@ -185,7 +185,7 @@ function guidanceBlock(guidance: GuidanceRef[], cap: number): string | null {
     '## Guidance',
     'Read each with get_doc before you start. Project guidance wins where it conflicts with the workspace\'s.',
     untrusted('guidance titles', shown.map(g => `- ${oneLine(g.title, TITLE_MAX)} (id: ${g.id}, ${g.origin})`).join('\n')),
-    ...more(guidance.length - shown.length, 'more guidance documents: use list_docs')
+    ...more(guidance.length - shown.length, 'more: use list_docs')
   ].join('\n')
 }
 

@@ -82,7 +82,8 @@ export function createSessionRepository(db: Db): SessionRepository {
     async listInWorkspace(workspaceId, { projectId }) {
       const rows = await select()
         .where(projectId === undefined ? eq(s.workspaceId, workspaceId) : and(eq(s.workspaceId, workspaceId), eq(s.projectId, projectId)))
-        .orderBy(desc(s.lastCallAt), desc(s.createdAt))
+        // updated_at moves with every activity and state change, not with plain calls.
+        .orderBy(desc(s.updatedAt), desc(s.createdAt))
       return rows.map(toRecord)
     },
 

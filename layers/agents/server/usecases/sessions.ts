@@ -41,6 +41,14 @@ const settleStale = Effect.fn('sessions.settleStale')(function* (record: Session
   }
 })
 
+/**
+ * `settleStale` for a read: the answer already shows the effective state, so a failed write
+ * is logged and left for the next read rather than failing the read.
+ */
+const settleQuietly = (record: SessionRecord, now: number) => settleStale(record, now).pipe(
+  Effect.catchCause(cause => Effect.logWarning('[sessions] could not write a stale session', cause))
+)
+
 const requireMembership = Effect.fn(function* (actorId: string, slug: string) {
   const membership = yield* (yield* Workspaces).findMembership(slug, actorId)
   if (!membership) {
@@ -83,7 +91,7 @@ export const createSession = Effect.fn('sessions.create')(function* (actorId: st
       Effect.fail(new Conflict({ message: `${agent.name} is not in team ${issue.identifier.split('-')[0]}; add it to the team first` }))))
     target = { kind: 'issue', label: issue.identifier, issueId: issue.id, teamId: issue.teamId, projectId: issue.projectId }
   } else {
-    const project = yield* getProject(actorId, slug, input.target.projectId)
+    const project = yield* getProject(actorId, slug, input.target.project)
     target = { kind: 'project', label: project.name, issueId: null, teamId: null, projectId: project.id }
   }
 
@@ -92,6 +100,9 @@ export const createSession = Effect.fn('sessions.create')(function* (actorId: st
   const expiresAt = now + SESSION_TOKEN_TTL_MS
   const sessions = yield* AgentSessions
   const { openPerWorkspace } = yield* SessionLimits
+  // The token first: one whose session row never lands is refused anyway (D14), while a
+  // session without a token would hold a cap slot until it went stale.
+  const token = yield* issueSessionToken(agent.id, id, expiresAt)
   const created = yield* sessions.create({
     id,
     workspaceId: workspace.id,
@@ -107,21 +118,21 @@ export const createSession = Effect.fn('sessions.create')(function* (actorId: st
     expiresAt
   }, openPerWorkspace, now)
   if (!created) {
+    yield* revokeSessionTokens(id)
     return yield* new Conflict({ message: `This workspace has ${openPerWorkspace} open agent sessions; complete or revoke some first` })
   }
-  const token = yield* issueSessionToken(agent.id, id, expiresAt)
   const record = (yield* sessions.find(id))!
   yield* announce(record)
   return { session: toSession(record, now), token }
 })
 
-/** The sessions the actor can see, newest call first, by effective state when `state` is given. */
+/** The sessions the actor can see, latest activity first, by effective state when `state` is given. */
 export const listSessions = Effect.fn('sessions.list')(function* (actorId: string, slug: string, filter: { projectId?: string, state?: SessionState }) {
   const { workspace } = yield* requireMembership(actorId, slug)
   const canSee = yield* visibility(actorId, workspace.id)
   const now = yield* Clock.currentTimeMillis
   const records = (yield* (yield* AgentSessions).listInWorkspace(workspace.id, { projectId: filter.projectId })).filter(canSee)
-  yield* Effect.forEach(records, record => settleStale(record, now), { discard: true })
+  yield* Effect.forEach(records, record => settleQuietly(record, now), { discard: true })
   return records.map(record => toSession(record, now)).filter(session => !filter.state || session.state === filter.state)
 })
 
@@ -138,7 +149,7 @@ const requireVisible = Effect.fn(function* (actorId: string, slug: string, id: s
 export const getSession = Effect.fn('sessions.get')(function* (actorId: string, slug: string, id: string) {
   const { record } = yield* requireVisible(actorId, slug, id)
   const now = yield* Clock.currentTimeMillis
-  yield* settleStale(record, now)
+  yield* settleQuietly(record, now)
   const sessions = yield* AgentSessions
   const [activities, artifacts] = yield* Effect.all([sessions.activities(id), sessions.artifacts(id)], { concurrency: 'unbounded' })
   return { ...toSession(record, now), activities, artifacts } satisfies SessionDetail

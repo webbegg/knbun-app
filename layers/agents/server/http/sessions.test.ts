@@ -86,15 +86,15 @@ describe('sessions API (S5)', () => {
     expect((await callApi(app, 'GET', base)).status).toBe(401)
     expect((await callApi(app, 'GET', base, { as: bob })).status).toBe(404)
     expect((await callApi(app, 'GET', `${base}/${session.id}`, { as: bob })).status).toBe(404)
-    expect((await open({ projectId }, mia)).status).toBe(403)
+    expect((await open({ project: projectId }, mia)).status).toBe(403)
     expect((await callApi(app, 'POST', `${base}/${session.id}/revoke`, { as: mia })).status).toBe(403)
   })
 
   it('refuses an agent that isn\'t one of the workspace\'s, a target elsewhere, and a team the agent isn\'t in', async () => {
     for (const bad of ['ana', 'nobody']) {
-      expect((await callApi(app, 'POST', base, { as: ana, body: { target: { projectId }, agentId: bad, tool: 'codex' } })).status).toBe(404)
+      expect((await callApi(app, 'POST', base, { as: ana, body: { target: { project: projectId }, agentId: bad, tool: 'codex' } })).status).toBe(404)
     }
-    expect((await open({ projectId: 'elsewhere' })).status).toBe(404)
+    expect((await open({ project: 'elsewhere' })).status).toBe(404)
     expect((await open({ issue: 'ZZZ-1' })).status).toBe(404)
 
     await callApi(app, 'POST', '/api/workspaces/acme/teams', { as: ana, body: { name: 'Design', key: 'DES' } })
@@ -106,7 +106,7 @@ describe('sessions API (S5)', () => {
 
   it('shows an issue session only to its team; a project session to every member', async () => {
     const issueSession = (await json(await open())).session
-    const projectSession = (await json(await open({ projectId }))).session
+    const projectSession = (await json(await open({ project: projectId }))).session
 
     expect((await json(await callApi(app, 'GET', base, { as: mia }))).map((s: { id: string }) => s.id)).toEqual([projectSession.id])
     expect((await callApi(app, 'GET', `${base}/${issueSession.id}`, { as: mia })).status).toBe(404)

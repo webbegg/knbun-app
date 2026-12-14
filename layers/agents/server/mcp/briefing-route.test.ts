@@ -53,6 +53,17 @@ describe('GET /agent/briefing (S8)', () => {
     expect((await get('?issue=ZZZ-9', bearer(agentToken))).status).toBe(404)
   })
 
+  it('limits failed token checks per address, like /mcp', async () => {
+    const statuses: number[] = []
+    for (let i = 0; i < 31; i++) {
+      statuses.push((await get(`?issue=${identifier}`, bearer(`knbun_wrong${i}`))).status)
+    }
+    expect(statuses.slice(0, 30).every(s => s === 401)).toBe(true)
+    expect(statuses[30]).toBe(429)
+    // A valid token from the same address still gets in.
+    expect((await get(`?issue=${identifier}`, bearer(agentToken))).status).toBe(200)
+  })
+
   it('names the session tools for a session token, and refuses an ended or stale session with 401', async () => {
     const opened = await json(await api('POST', '/sessions', { target: { issue: identifier }, agentId, tool: 'claude-code' }))
     const ok = await get(`?issue=${identifier}`, bearer(opened.token))
