@@ -6,7 +6,8 @@ import type { ExternalSessionTool } from '#layers/agents/shared/sessions'
 /**
  * "Open session" (M2 S7): pick the agent and the tool, open the session, then copy the
  * command that starts the tool already connected and briefed. The command holds the
- * session's secret, shown only here.
+ * session's secret, shown only here. The third tool, "knbun (runs here)" (M3 S8), asks for
+ * the first message instead and opens the session in the Workbench.
  */
 const props = defineProps<{
   target: { issue: string } | { project: string }
@@ -23,7 +24,8 @@ const { open: openSession } = useSessionActions(slug)
 const lastAgentKey = computed(() => `knbun:last-agent:${slug.value}`)
 const lastToolKey = 'knbun:last-session-tool'
 const agentId = ref<string | undefined>()
-const tool = ref<ExternalSessionTool>('claude-code')
+type ToolChoice = ExternalSessionTool | 'knbun'
+const tool = ref<ToolChoice>('claude-code')
 /** The opened session's command: shown once, then gone. */
 const opened = ref<{ sessionId: string, command: string } | null>(null)
 
@@ -44,7 +46,10 @@ function store(key: string, value: string) {
     // Not remembered this time.
   }
 }
-const toolItems = EXTERNAL_SESSION_TOOLS.map(value => ({ value, label: TOOL_NAMES[value] }))
+const toolItems: { value: ToolChoice, label: string }[] = [
+  ...EXTERNAL_SESSION_TOOLS.map(value => ({ value, label: TOOL_NAMES[value] })),
+  { value: 'knbun', label: 'knbun (runs here)' }
+]
 
 watch(open, (isOpen) => {
   if (!isOpen) {
@@ -52,7 +57,7 @@ watch(open, (isOpen) => {
     return
   }
   const savedTool = stored(lastToolKey)
-  tool.value = EXTERNAL_SESSION_TOOLS.includes(savedTool as ExternalSessionTool) ? savedTool as ExternalSessionTool : 'claude-code'
+  tool.value = toolItems.some(t => t.value === savedTool) ? savedTool as ToolChoice : 'claude-code'
 }, { immediate: true })
 
 // The last agent used here, else the first one.
@@ -66,10 +71,17 @@ watch([agents, open], () => {
   }
 }, { immediate: true })
 
+/** A session knbun runs: follow it in the Workbench's drawer. */
+async function started(sessionId: string) {
+  store(lastToolKey, 'knbun')
+  open.value = false
+  await navigateTo(`/${slug.value}/workbench?session=${sessionId}`)
+}
+
 async function submit() {
   const chosenAgent = agentId.value
   const chosenTool = tool.value
-  if (!chosenAgent) {
+  if (!chosenAgent || chosenTool === 'knbun') {
     return
   }
   try {
@@ -109,7 +121,11 @@ async function copy() {
   <UModal
     v-model:open="open"
     :title="opened ? 'Start the session' : `Open an agent session for ${label}`"
-    :description="opened ? 'Run this in a terminal, in the repository. The agent reads its briefing first and reports here.' : 'An agent member works on it in Claude Code or Codex, with its own rights and name.'"
+    :description="opened
+      ? 'Run this in a terminal, in the repository. The agent reads its briefing first and reports here.'
+      : tool === 'knbun'
+        ? 'knbun runs Claude itself, on this server, as the built-in agent: it reads the code and the work, and can write documents.'
+        : 'An agent member works on it in Claude Code or Codex, with its own rights and name.'"
     :dismissible="!opened"
   >
     <template #body>
@@ -177,19 +193,10 @@ async function copy() {
         </div>
       </div>
 
-      <form
+      <div
         v-else
         class="space-y-4"
-        @submit.prevent="submit"
       >
-        <UFormField label="Agent">
-          <USelect
-            v-model="agentId"
-            :items="agents.map(a => ({ value: a.id, label: a.name }))"
-            class="w-full"
-            aria-label="Agent"
-          />
-        </UFormField>
         <UFormField label="Tool">
           <USelect
             v-model="tool"
@@ -198,16 +205,36 @@ async function copy() {
             aria-label="Tool"
           />
         </UFormField>
-        <div class="flex justify-end">
-          <UButton
-            type="submit"
-            label="Open session"
-            icon="i-lucide-terminal"
-            :disabled="!agentId"
-            :loading="openSession.isLoading.value"
-          />
-        </div>
-      </form>
+        <ServerSessionForm
+          v-if="tool === 'knbun'"
+          :target="target"
+          allow-research
+          @started="started"
+        />
+        <form
+          v-else
+          class="space-y-4"
+          @submit.prevent="submit"
+        >
+          <UFormField label="Agent">
+            <USelect
+              v-model="agentId"
+              :items="agents.map(a => ({ value: a.id, label: a.name }))"
+              class="w-full"
+              aria-label="Agent"
+            />
+          </UFormField>
+          <div class="flex justify-end">
+            <UButton
+              type="submit"
+              label="Open session"
+              icon="i-lucide-terminal"
+              :disabled="!agentId"
+              :loading="openSession.isLoading.value"
+            />
+          </div>
+        </form>
+      </div>
     </template>
   </UModal>
 </template>

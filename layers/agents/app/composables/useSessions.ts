@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import type { CreatedSession, CreateSessionInput } from '#layers/agents/shared/sessions'
+import type { CreatedServerSession, CreatedSession, CreateServerSessionInput, CreateSessionInput } from '#layers/agents/shared/sessions'
 
 export const sessionKeys = {
   /** Everything sessions; live `sessions` changes and workspace changes refresh it. */
@@ -32,7 +32,10 @@ export function useSessionQuery(slug: MaybeRefOrGetter<string>, id: MaybeRefOrGe
   })
 }
 
-/** Opening and revoking sessions (owners and admins). Both refresh every session query. */
+/**
+ * Opening and revoking sessions (owners and admins), and knbun's own sessions: starting one,
+ * a chat's next message, stopping a run and ending a chat (M3). Each refreshes every session query.
+ */
 export function useSessionActions(slug: MaybeRefOrGetter<string>) {
   const api = useApiClient()
   const queryCache = useQueryCache()
@@ -47,5 +50,23 @@ export function useSessionActions(slug: MaybeRefOrGetter<string>) {
     mutation: (sessionId: string) => api.sessions.revoke({ params: { slug: toValue(slug), sessionId } }),
     onSettled: refresh
   })
-  return { open, revoke }
+  const session = (sessionId: string) => ({ slug: toValue(slug), sessionId })
+  // A server session answers without a token.
+  const start = useMutation({
+    mutation: async (input: CreateServerSessionInput) => await api.sessions.create({ params: { slug: toValue(slug) }, payload: input }) as CreatedServerSession,
+    onSettled: refresh
+  })
+  const message = useMutation({
+    mutation: ({ sessionId, body }: { sessionId: string, body: string }) => api.sessions.message({ params: session(sessionId), payload: { body } }),
+    onSettled: refresh
+  })
+  const stop = useMutation({
+    mutation: (sessionId: string) => api.sessions.stop({ params: session(sessionId) }),
+    onSettled: refresh
+  })
+  const complete = useMutation({
+    mutation: (sessionId: string) => api.sessions.complete({ params: session(sessionId) }),
+    onSettled: refresh
+  })
+  return { open, revoke, start, message, stop, complete }
 }

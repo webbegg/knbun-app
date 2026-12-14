@@ -33,7 +33,10 @@ async function askRevoke(asking: boolean) {
   ;(asking ? cancelButton : revokeButton).value?.$el.focus()
 }
 const state = computed(() => session.value ? SESSION_STATE_DISPLAY[session.value.state] : null)
-const question = computed(() => session.value?.state === 'awaitingInput' ? session.value.lastActivity : null)
+/** A session knbun runs shows a conversation instead of an activity log (M3 S8). */
+const isServer = computed(() => session.value?.tool === 'knbun')
+const canManage = computed(() => shell.value !== undefined && shell.value.role !== 'member')
+const question = computed(() => !isServer.value && session.value?.state === 'awaitingInput' ? session.value.lastActivity : null)
 const projectName = computed(() => shell.value?.projects.find(p => p.id === session.value?.projectId)?.name)
 
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -122,8 +125,9 @@ async function revokeSession() {
           :description="question.body"
         />
 
+        <!-- A running chat's summary is its last answer, already in the conversation. -->
         <section
-          v-if="session.summary"
+          v-if="session.summary && (!isServer || isFinalSessionState(session.state))"
           aria-label="Summary"
         >
           <h3 class="pb-1 text-small font-medium text-highlighted">
@@ -163,7 +167,16 @@ async function revokeSession() {
           </ul>
         </section>
 
-        <section aria-label="Activity">
+        <SessionConversation
+          v-if="isServer"
+          :session="session"
+          :can-manage="canManage"
+        />
+
+        <section
+          v-else
+          aria-label="Activity"
+        >
           <h3 class="pb-1 text-small font-medium text-highlighted">
             Activity
           </h3>
@@ -222,7 +235,9 @@ async function revokeSession() {
             id="revoke-question"
             class="text-small"
           >
-            Revoke this session? Its token stops working at once and the agent is cut off. This can't be undone.
+            {{ isServer
+              ? 'Revoke this session? A running answer stops at once and the session ends. This can\'t be undone.'
+              : 'Revoke this session? Its token stops working at once and the agent is cut off. This can\'t be undone.' }}
           </p>
           <div class="flex justify-end gap-2">
             <UButton

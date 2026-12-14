@@ -23,6 +23,14 @@ const trail = computed(() => [
   { label: 'Workbench', to: `/${slug.value}/workbench` },
   ...selectedId.value ? [{ label: selected.value?.targetLabel ?? 'Session' }] : []
 ])
+
+/** "+ New chat" (M3 S8): a chat with knbun's own agent about a project, for owners and admins. */
+const canStart = computed(() => shell.value !== undefined && shell.value.role !== 'member')
+const newChatOpen = ref(false)
+function chatStarted(sessionId: string) {
+  newChatOpen.value = false
+  selectedId.value = sessionId
+}
 </script>
 
 <template>
@@ -32,13 +40,22 @@ const trail = computed(() => [
         <template #title>
           <AppBreadcrumb :items="trail" />
         </template>
+        <template #right>
+          <UButton
+            v-if="canStart"
+            icon="i-lucide-plus"
+            label="New chat"
+            size="sm"
+            @click="newChatOpen = true"
+          />
+        </template>
       </UDashboardNavbar>
     </template>
 
     <template #body>
       <div class="mx-auto w-full max-w-3xl space-y-8 py-8">
         <p class="text-small text-muted">
-          Agent sessions opened from issues and projects, as they happen. An agent asking for something waits for you in its own tool; it shows up here first.
+          Agent sessions opened from issues and projects, and chats with knbun's own agent, as they happen. Sessions waiting for you show up first.
         </p>
 
         <div
@@ -56,7 +73,7 @@ const trail = computed(() => [
           v-else-if="!sessions?.length"
           class="rounded-md border border-dashed border-default px-4 py-10 text-center text-muted"
         >
-          No agent sessions yet. Open one from an issue or a project.
+          No agent sessions yet. Open one from an issue or a project, or start a chat.
         </p>
 
         <template v-else>
@@ -107,6 +124,16 @@ const trail = computed(() => [
       </div>
 
       <SessionDrawer v-model:session-id="selectedId" />
+
+      <UModal
+        v-model:open="newChatOpen"
+        title="New chat"
+        description="Chat with knbun's built-in agent about a project: it reads the code and the work, and answers here."
+      >
+        <template #body>
+          <ServerSessionForm @started="chatStarted" />
+        </template>
+      </UModal>
     </template>
   </UDashboardPanel>
 </template>

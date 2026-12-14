@@ -6,6 +6,10 @@ const props = defineProps<{ session: Session }>()
 const { slug } = useCurrentWorkspace()
 const state = computed(() => SESSION_STATE_DISPLAY[props.session.state])
 const when = computed(() => formatRelativeTime(props.session.lastActivity?.createdAt ?? props.session.createdAt))
+/** "Claude in Codex", or for a session knbun runs, "knbun chat" / "knbun research" (M3). */
+const where = computed(() => props.session.tool === 'knbun'
+  ? `knbun ${props.session.kind}${props.session.running ? ' · working…' : ''}`
+  : `${props.session.agent.name} in ${TOOL_NAMES[props.session.tool]}`)
 </script>
 
 <template>
@@ -23,7 +27,7 @@ const when = computed(() => formatRelativeTime(props.session.lastActivity?.creat
     />
     <span class="min-w-0 flex-1 truncate">
       <span class="text-highlighted">{{ session.targetLabel }}</span>
-      <span class="text-muted"> · {{ session.agent.name }} in {{ TOOL_NAMES[session.tool] }}</span>
+      <span class="text-muted"> · {{ where }}</span>
       <span
         v-if="session.state === 'awaitingInput' && session.lastActivity"
         class="text-muted"
