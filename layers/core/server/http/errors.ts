@@ -48,16 +48,18 @@ export const errorResponse = (error: { statusCode: number, statusMessage: string
 
 const MAIL_UNAVAILABLE = 'We couldn\'t send the email. Try again in a minute.'
 
-/** The response for a domain failure: today's status, message and `data.code`. */
+const withReason = (data: Record<string, unknown>, reason: string | undefined) => reason === undefined ? data : { ...data, reason }
+
+/** The response for a domain failure: today's status, message and `data.code` (and `data.reason`, when set). */
 export function domainErrorResponse(error: DomainFailure) {
   switch (error._tag) {
     case 'NotFound': return errorResponse({ statusCode: 404, statusMessage: error.message, data: { code: error.code } })
-    case 'Conflict': return errorResponse({ statusCode: 409, statusMessage: error.message, data: { code: error.code } })
+    case 'Conflict': return errorResponse({ statusCode: 409, statusMessage: error.message, data: withReason({ code: error.code }, error.reason) })
     case 'Forbidden': return errorResponse({ statusCode: 403, statusMessage: error.message, data: { code: error.code } })
     case 'Unauthorized': return errorResponse({ statusCode: 401, statusMessage: error.message, data: { code: error.code } })
     case 'Invalid': return errorResponse({ statusCode: 400, statusMessage: error.message, data: { code: error.code } })
     case 'UnsupportedMediaType': return errorResponse({ statusCode: 415, statusMessage: error.message, data: { code: error.code } })
-    case 'RateLimited': return errorResponse({ statusCode: 429, statusMessage: error.message, data: { code: error.code }, headers: { 'retry-after': String(error.retryAfterSeconds) } })
+    case 'RateLimited': return errorResponse({ statusCode: 429, statusMessage: error.message, data: withReason({ code: error.code }, error.reason), headers: { 'retry-after': String(error.retryAfterSeconds) } })
     // The provider failed, not the person: no code, as today.
     case 'MailUnavailable': return errorResponse({ statusCode: 503, statusMessage: MAIL_UNAVAILABLE })
   }

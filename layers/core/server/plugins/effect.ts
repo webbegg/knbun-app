@@ -14,7 +14,8 @@ export default defineNitroPlugin((nitro) => {
     rateLimiter: useRateLimiter,
     trustProxy: Boolean(useRuntimeConfig().trustProxy),
     appUrl: useAppUrl,
-    session
+    session,
+    agent: { secret: String(useRuntimeConfig().agent?.secret ?? '') }
   })
   setEffectApp(app)
   // Migrate at boot, not on the first request, waiting however long it takes. A failure is

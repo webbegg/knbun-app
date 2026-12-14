@@ -35,7 +35,9 @@ import { ProjectsHandlers } from '#layers/projects/server/http/projects'
 import { ProjectsPortsLive } from '#layers/projects/server/infrastructure/projects-layer'
 import { AgentsHandlers } from '#layers/agents/server/http/agents'
 import { SessionsHandlers } from '#layers/agents/server/http/sessions'
-import { AgentsLive } from '#layers/agents/server/infrastructure/agents-layer'
+import { agentPlatformLayer, AgentsLive } from '#layers/agents/server/infrastructure/agents-layer'
+import type { AgentPlatformOptions } from '#layers/agents/server/infrastructure/agents-layer'
+import { AgentSettingsHandlers } from '#layers/agents/server/http/agent-settings'
 import { DocsHandlers } from '#layers/docs/server/http/docs'
 import { DocsPortsLive } from '#layers/docs/server/infrastructure/docs-layer'
 import { makeMcpHandler } from '#layers/agents/server/mcp/handler'
@@ -53,11 +55,13 @@ export interface AppDeps {
   /** The origin email links point at, for a request (see `AppUrl`). */
   appUrl: (event: H3Event) => string
   session: SessionSettings
+  /** knbun's own agent: `NUXT_AGENT_SECRET` and the runtime (a scripted fake in tests). */
+  agent?: AgentPlatformOptions
 }
 
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
-  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive, DocsPortsLive).pipe(Layer.provideMerge(coreLayer(deps)))
+  return Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive, DocsPortsLive, agentPlatformLayer(deps.agent)).pipe(Layer.provideMerge(coreLayer(deps)))
 }
 
 function coreLayer(deps: AppDeps) {
@@ -110,6 +114,7 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(AgentsHandlers),
     Layer.provide(DocsHandlers),
     Layer.provide(SessionsHandlers),
+    Layer.provide(AgentSettingsHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })

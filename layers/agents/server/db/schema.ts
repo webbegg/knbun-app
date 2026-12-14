@@ -1,9 +1,10 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 // Relative imports on purpose: drizzle-kit loads schema files without Nuxt aliases.
 import { users } from '../../../auth/server/db/schema'
 import { issues } from '../../../issues/server/db/schema'
 import { projects, teams, workspaces } from '../../../workspace/server/db/schema'
 import { ACTIVITY_KINDS, ARTIFACT_KINDS, SESSION_OUTCOMES, SESSION_STATES, SESSION_TOOLS } from '../../shared/sessions'
+import { AGENT_AUTH, AGENT_CAPS, AGENT_MODELS } from '../../shared/agent-settings'
 
 /**
  * One external agent run started from knbun (M2 S2, D4). Its target survives deletion as
@@ -47,6 +48,46 @@ export const agentSessionActivities = sqliteTable('agent_session_activities', {
   createdAt: integer('created_at', { mode: 'number' }).notNull()
 }, t => [
   index('agent_session_activities_session_idx').on(t.sessionId, t.createdAt)
+])
+
+/**
+ * How a workspace runs knbun's own agent (M3 S3). The API key is stored only encrypted
+ * (`agent/secret-box.ts`); `api_key_hint` is its last 4 characters.
+ */
+export const agentSettings = sqliteTable('agent_settings', {
+  workspaceId: text('workspace_id').primaryKey().references(() => workspaces.id, { onDelete: 'cascade' }),
+  auth: text('auth', { enum: AGENT_AUTH }).notNull().default('subscription'),
+  apiKeyCiphertext: text('api_key_ciphertext'),
+  apiKeyHint: text('api_key_hint'),
+  model: text('model', { enum: AGENT_MODELS }).notNull().default('sonnet'),
+  /** The agent member server sessions act as (D7). */
+  agentId: text('agent_id').references(() => users.id, { onDelete: 'set null' }),
+  maxTurns: integer('max_turns').notNull().default(AGENT_CAPS.maxTurns.default),
+  maxBudgetUsd: real('max_budget_usd').notNull().default(AGENT_CAPS.maxBudgetUsd.default),
+  timeoutMinutes: integer('timeout_minutes').notNull().default(AGENT_CAPS.timeoutMinutes.default),
+  dailyBudgetUsd: real('daily_budget_usd').notNull().default(AGENT_CAPS.dailyBudgetUsd.default),
+  maxConcurrent: integer('max_concurrent').notNull().default(AGENT_CAPS.maxConcurrent.default),
+  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+  updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' })
+})
+
+/**
+ * One run of knbun's own agent (M3 S4): a session's run, or a settings test (no session).
+ * The daily budget sums `cost_usd` by the UTC day of `started_at`.
+ */
+export const agentRuns = sqliteTable('agent_runs', {
+  id: text('id').primaryKey(),
+  sessionId: text('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  startedAt: integer('started_at', { mode: 'number' }).notNull(),
+  endedAt: integer('ended_at', { mode: 'number' }),
+  endReason: text('end_reason'),
+  costUsd: real('cost_usd').notNull().default(0),
+  turns: integer('turns').notNull().default(0),
+  durationMs: integer('duration_ms').notNull().default(0)
+}, t => [
+  index('agent_runs_workspace_idx').on(t.workspaceId, t.startedAt),
+  index('agent_runs_session_idx').on(t.sessionId)
 ])
 
 export const agentSessionArtifacts = sqliteTable('agent_session_artifacts', {

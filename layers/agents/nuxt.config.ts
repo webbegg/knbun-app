@@ -6,7 +6,10 @@ export default defineNuxtConfig({
     agent: {
       // Where knbun's own agent keeps project checkouts (NUXT_AGENT_REPOS_DIR); empty means
       // ~/.cache/knbun/repos, and a leading ~ is expanded (`resolveReposDir`).
-      reposDir: ''
+      reposDir: '',
+      // Encrypts stored Anthropic API keys (NUXT_AGENT_SECRET, at least 32 characters). Without
+      // it only this computer's Claude login works. Changing it makes stored keys unusable.
+      secret: ''
     }
   }
 })

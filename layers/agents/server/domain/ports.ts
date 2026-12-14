@@ -1,6 +1,7 @@
 import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { ActivityKind, ArtifactKind, SessionActivity, SessionArtifact, SessionOutcome, SessionState, SessionTool } from '../../shared/sessions'
+import type { AgentAuth, AgentModel } from '../../shared/agent-settings'
 
 export interface AgentRecord {
   id: string
@@ -104,6 +105,59 @@ export interface SessionRepository {
 
 /** Sessions for Effect use-cases. A database failure is a defect. */
 export class AgentSessions extends Context.Service<AgentSessions, Effectful<SessionRepository>>()('knbun/agents/AgentSessions') {}
+
+/** A workspace's stored agent settings (M3 S3). */
+export interface AgentSettingsRecord {
+  workspaceId: string
+  auth: AgentAuth
+  apiKeyCiphertext: string | null
+  apiKeyHint: string | null
+  model: AgentModel
+  agentId: string | null
+  maxTurns: number
+  maxBudgetUsd: number
+  timeoutMinutes: number
+  dailyBudgetUsd: number
+  maxConcurrent: number
+  updatedAt: number
+  updatedBy: string | null
+}
+
+export interface AgentSettingsRepository {
+  find(workspaceId: string): Promise<AgentSettingsRecord | undefined>
+  /** Inserts or replaces the workspace's settings. */
+  save(record: AgentSettingsRecord): Promise<void>
+  /** Forgets the stored key and goes back to `subscription` (no row: nothing to do). */
+  clearApiKey(workspaceId: string, at: number, by: string): Promise<void>
+}
+
+export class AgentSettingsStore extends Context.Service<AgentSettingsStore, Effectful<AgentSettingsRepository>>()('knbun/agents/AgentSettingsStore') {}
+
+/** One recorded run of knbun's own agent; `sessionId` is null for a settings test. */
+export interface AgentRunRecord {
+  id: string
+  sessionId: string | null
+  workspaceId: string
+  startedAt: number
+  endedAt: number | null
+  endReason: string | null
+  costUsd: number
+  turns: number
+  durationMs: number
+}
+
+export interface AgentRunRepository {
+  record(run: AgentRunRecord): Promise<void>
+  /** The workspace's recorded cost of runs started at or after `since` (D8's daily sum). */
+  costSince(workspaceId: string, since: number): Promise<number>
+}
+
+export class AgentRuns extends Context.Service<AgentRuns, Effectful<AgentRunRepository>>()('knbun/agents/AgentRuns') {}
+
+/** The process's agent configuration: `NUXT_AGENT_SECRET` (empty when unset). */
+export class AgentConfig extends Context.Service<AgentConfig, {
+  readonly secret: string
+}>()('knbun/agents/AgentConfig') {}
 
 /** The session caps, lowered in tests. */
 export class SessionLimits extends Context.Service<SessionLimits, {

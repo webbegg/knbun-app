@@ -4,6 +4,7 @@ import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { Agents, CreateAgentPayload, CreatedAgent, CreatedToken, CreateTokenPayload } from './agents'
 import { CreatedSession, CreateSessionPayload, SESSION_STATES, SessionDetail, Sessions } from './sessions'
+import { AgentSettings, AgentTestResult, UpdateAgentSettingsPayload } from './agent-settings'
 
 const base = '/api/workspaces/:slug/agents'
 const workspace = { slug: Schema.String }
@@ -22,6 +23,21 @@ export class AgentsApi extends HttpApiGroup.make('agents').add(
   HttpApiEndpoint.delete('remove', `${base}/:agentId`, { params: agent, success: HttpApiSchema.NoContent }),
   HttpApiEndpoint.post('createToken', `${base}/:agentId/tokens`, { params: agent, payload: CreateTokenPayload, success: CreatedToken.pipe(HttpApiSchema.status(201)) }),
   HttpApiEndpoint.delete('revokeToken', `${base}/:agentId/tokens/:tokenId`, { params: token, success: HttpApiSchema.NoContent })
+).middleware(JsonBody).middleware(Authentication) {}
+
+const settingsBase = '/api/workspaces/:slug/agent-settings'
+
+/**
+ * How the workspace runs knbun's own agent (M3 S3). Owners and admins read; only owners
+ * save, remove the key or run a test (others get 403, non-members 404). The API key is
+ * write-only: no response carries it or its ciphertext.
+ */
+export class AgentSettingsApi extends HttpApiGroup.make('agentSettings').add(
+  HttpApiEndpoint.get('get', settingsBase, { params: workspace, success: AgentSettings }),
+  HttpApiEndpoint.put('update', settingsBase, { params: workspace, payload: UpdateAgentSettingsPayload, success: AgentSettings }),
+  /** Forgets the key and goes back to this computer's Claude login. */
+  HttpApiEndpoint.delete('deleteApiKey', `${settingsBase}/api-key`, { params: workspace, success: HttpApiSchema.NoContent }),
+  HttpApiEndpoint.post('test', `${settingsBase}/test`, { params: workspace, success: AgentTestResult })
 ).middleware(JsonBody).middleware(Authentication) {}
 
 const sessionsBase = '/api/workspaces/:slug/sessions'
