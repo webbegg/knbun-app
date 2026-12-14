@@ -8,15 +8,22 @@ const VOCABULARY_FILE = fileURLToPath(new URL('../../../.agents/skills/knbun-des
 
 const HEX = /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])/gi
 
+// A CSS declaration still open before the hex (`border: 1px solid `), with a lowercase property name.
+const OPEN_DECLARATION = /(?:^|[;{\s])[a-z-]+\s*:[^;:]*$/
+// Inside a CSS function's arguments (`linear-gradient(`, `rgb(0 0 0, `).
+const OPEN_FUNCTION = /[a-z-]\([^()]*$/
+
 /**
- * True when the text holds a hex colour: the whole string, or a hex right after `[ ( , : = " '`,
- * or after a space in CSS-like text (`border: 1px solid #fff`). Prose such as "Issue #123" is not a colour.
+ * True when the text holds a hex colour: the whole string, a hex right after `[ , : = " '`, or one
+ * inside a CSS declaration or function (`border: 1px solid #fff`, `linear-gradient(#fff, #000)`).
+ * Prose such as "Issue #123", "Note: see #123" or "Closes (#123)" is not a colour.
  */
 export function hasHexColour(text) {
   for (const match of text.matchAll(HEX)) {
     const before = text.slice(0, match.index)
     const previous = before.at(-1)
-    if (previous === undefined || '[(,:="\''.includes(previous) || (/\s/.test(previous) && /[:(]/.test(before))) {
+    if (previous === undefined || '[,:="\''.includes(previous) || OPEN_FUNCTION.test(before)
+      || (/\s/.test(previous) && OPEN_DECLARATION.test(before))) {
       return true
     }
   }

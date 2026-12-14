@@ -34,7 +34,10 @@ describe('knbun-design/no-raw-design-values', { timeout: 30_000 }, () => {
     expect(await reported(VUE, vue('  <div class="bg-canvas text-muted" />'))).toEqual([])
     expect(await reported(TS, 'export const a = [\'#main-content\', \'Issue #12\', \'#settings\']\n')).toEqual([])
     expect(await reported(TS, 'export const a = { label: \'Commit #cafe\', title: \'Issue #123\', text: \'Fixed #bad\' }\n')).toEqual([])
+    expect(await reported(TS, 'export const a = { label: \'Note: see #123\', title: \'Status: Fixed #bad\', text: \'Closes (#cafe)\' }\n')).toEqual([])
     expect(await reported(TS, 'export const c = \'border: 1px solid #fff\'\n')).toEqual([TOKEN])
+    expect(await reported(TS, 'export const c = \'linear-gradient(#fff, #000)\'\n')).toEqual([TOKEN])
+    expect(await reported(TS, 'export const c = \'color: red; background: #000\'\n')).toEqual([TOKEN])
   })
 
   it('reports motion off the tokens', async () => {
