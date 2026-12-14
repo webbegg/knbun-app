@@ -1,6 +1,6 @@
 import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
-import type { ActivityKind, ArtifactKind, SessionActivity, SessionArtifact, SessionKind, SessionOutcome, SessionState, SessionTool } from '../../shared/sessions'
+import type { ActivityKind, ArtifactKind, SessionActivity, SessionArtifact, SessionKind, SessionOutcome, SessionState, SessionTargetKind, SessionTool } from '../../shared/sessions'
 import type { AgentAuth, AgentModel } from '../../shared/agent-settings'
 
 export interface AgentRecord {
@@ -32,9 +32,11 @@ export interface SessionRecord {
   workspaceId: string
   agent: { id: string, name: string }
   createdBy: { id: string, name: string } | null
-  targetKind: 'issue' | 'project'
+  targetKind: SessionTargetKind
   targetLabel: string
   targetIssueId: string | null
+  /** The idea an evaluation session works on (M4); null otherwise. */
+  targetIdeaId: string | null
   /** The target issue's identifier today, or null once it is purged. */
   issue: string | null
   teamId: string | null
@@ -67,10 +69,13 @@ export interface NewSession {
   id: string
   workspaceId: string
   agentId: string
-  createdBy: string
-  targetKind: 'issue' | 'project'
+  /** Null for an evaluation the retry job started (M4 S4). */
+  createdBy: string | null
+  targetKind: SessionTargetKind
   targetLabel: string
   targetIssueId: string | null
+  /** The idea an evaluation session works on (M4); null otherwise. */
+  targetIdeaId?: string | null
   teamId: string | null
   projectId: string | null
   tool: SessionTool

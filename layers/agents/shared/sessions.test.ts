@@ -63,7 +63,9 @@ describe('nextSessionState: server-session runs (M3 S4)', () => {
     { type: 'runEnded', kind: 'chat', outcome: 'success' },
     { type: 'runEnded', kind: 'chat', outcome: 'failed' },
     { type: 'runEnded', kind: 'research', outcome: 'success' },
-    { type: 'runEnded', kind: 'research', outcome: 'failed' }
+    { type: 'runEnded', kind: 'research', outcome: 'failed' },
+    { type: 'runEnded', kind: 'evaluation', outcome: 'success' },
+    { type: 'runEnded', kind: 'evaluation', outcome: 'failed' }
   ]
   const runLabel = (e: SessionEvent) => e.type === 'runEnded' ? `runEnded(${e.kind}, ${e.outcome})` : e.type
 
@@ -78,7 +80,8 @@ describe('nextSessionState: server-session runs (M3 S4)', () => {
   }
   function ended(state: SessionState, e: SessionEvent): SessionState {
     if (e.type !== 'runEnded') throw new Error('unexpected')
-    if (e.kind === 'chat') return state
+    // A chat and an idea's evaluation (M4 S4) stay open across runs; research ends with its run.
+    if (e.kind === 'chat' || e.kind === 'evaluation') return state
     return e.outcome === 'success' ? 'complete' : 'error'
   }
 
