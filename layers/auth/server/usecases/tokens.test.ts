@@ -5,7 +5,7 @@ import { NotFound } from '#layers/core/shared/errors'
 import { users } from '../db/schema'
 import { createTokenRepository } from '../infrastructure/token-repository'
 import { TOKEN_PREFIX } from './tokens'
-import { authenticateToken, issueToken, revokeToken } from './tokens-testing'
+import { authenticateToken, issueSessionToken, issueToken, revokeSessionTokens, revokeToken } from './tokens-testing'
 import type { TokenDeps } from './tokens-testing'
 
 describe('API tokens', () => {
@@ -32,7 +32,7 @@ describe('API tokens', () => {
   it('authenticates a valid token as its user and records when it was used', async () => {
     const { token } = await issueToken(deps, 'bot', 'ci')
 
-    expect(await authenticateToken(deps, token)).toBe('bot')
+    expect(await authenticateToken(deps, token)).toEqual({ userId: 'bot', sessionId: null })
     expect((await deps.tokens.listForUsers(['bot']))[0]?.lastUsedAt).toBe(clock)
   })
 
@@ -50,6 +50,33 @@ describe('API tokens', () => {
     const { token, summary } = await issueToken(deps, 'bot', 'ci')
 
     await expect(revokeToken(deps, 'someone-else', summary.id)).rejects.toBeInstanceOf(NotFound)
-    expect(await authenticateToken(deps, token)).toBe('bot')
+    expect((await authenticateToken(deps, token)).userId).toBe('bot')
+  })
+
+  describe('session tokens (M2 S3)', () => {
+    it('authenticate as their user with their session until they expire, then with the same 401', async () => {
+      const token = await issueSessionToken(deps, 'bot', 'sess-1', clock + 1000)
+
+      expect(await authenticateToken(deps, token)).toEqual({ userId: 'bot', sessionId: 'sess-1' })
+      clock += 1000
+      await expect(authenticateToken(deps, token)).rejects.toMatchObject({ code: 'unauthorized', message: 'Invalid or revoked token' })
+    })
+
+    it('are revoked by session, leaving other tokens alone', async () => {
+      const session = await issueSessionToken(deps, 'bot', 'sess-1', clock + 60_000)
+      const other = await issueSessionToken(deps, 'bot', 'sess-2', clock + 60_000)
+
+      await revokeSessionTokens(deps, 'sess-1')
+
+      await expect(authenticateToken(deps, session)).rejects.toMatchObject({ code: 'unauthorized' })
+      expect((await authenticateToken(deps, other)).sessionId).toBe('sess-2')
+    })
+
+    it('are not listed with the user\'s tokens', async () => {
+      await issueToken(deps, 'bot', 'ci')
+      await issueSessionToken(deps, 'bot', 'sess-1', clock + 60_000)
+
+      expect((await deps.tokens.listForUsers(['bot'])).map(t => t.name)).toEqual(['ci'])
+    })
   })
 })

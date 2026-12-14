@@ -1,5 +1,6 @@
 import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
+import type { ActivityKind, ArtifactKind, SessionActivity, SessionArtifact, SessionOutcome, SessionState, SessionTool } from '../../shared/sessions'
 
 export interface AgentRecord {
   id: string
@@ -15,10 +16,98 @@ export interface AgentRepository {
   isInWorkspace(workspaceId: string, agentId: string): Promise<boolean>
   /**
    * Removes the agent from the workspace and its teams, unassigns its issues (recorded as
-   * done by `actorId`) and revokes its tokens. The account stays, for history.
+   * done by `actorId`), revokes its tokens and ends its open sessions (state error). The
+   * account stays, for history.
    */
   remove(workspaceId: string, agentId: string, actorId: string, at: number): Promise<void>
 }
 
 /** The same port for Effect use-cases. A database failure is a defect. */
 export class Agents extends Context.Service<Agents, Effectful<AgentRepository>>()('knbun/agents/Agents') {}
+
+/** A stored session with the names and counts the API shows (state as stored, not effective). */
+export interface SessionRecord {
+  id: string
+  workspaceId: string
+  agent: { id: string, name: string }
+  createdBy: { id: string, name: string } | null
+  targetKind: 'issue' | 'project'
+  targetLabel: string
+  targetIssueId: string | null
+  /** The target issue's identifier today, or null once it is purged. */
+  issue: string | null
+  teamId: string | null
+  projectId: string | null
+  tool: SessionTool
+  state: SessionState
+  summary: string | null
+  outcome: SessionOutcome | null
+  createdAt: number
+  updatedAt: number
+  lastCallAt: number
+  expiresAt: number
+  completedAt: number | null
+  activityCount: number
+  artifactCount: number
+  lastActivity: SessionActivity | null
+}
+
+export interface NewSession {
+  id: string
+  workspaceId: string
+  agentId: string
+  createdBy: string
+  targetKind: 'issue' | 'project'
+  targetLabel: string
+  targetIssueId: string | null
+  teamId: string | null
+  projectId: string | null
+  tool: SessionTool
+  createdAt: number
+  expiresAt: number
+}
+
+/** What a state change writes besides the state. */
+export interface SessionPatch {
+  state: SessionState
+  at: number
+  summary?: string
+  outcome?: SessionOutcome
+  /** Set for a final state. */
+  completed?: boolean
+}
+
+export interface SessionRepository {
+  /**
+   * Inserts the session unless the workspace already has `max` open sessions as of `now`
+   * (not final, and not idle or expired past the stale windows), in one guarded statement.
+   */
+  create(session: NewSession, max: number, now: number): Promise<boolean>
+  find(id: string): Promise<SessionRecord | undefined>
+  /** The workspace's sessions, newest activity first (or when opened, without one), optionally of one project. */
+  listInWorkspace(workspaceId: string, filter: { projectId?: string }): Promise<SessionRecord[]>
+  /** Applies `patch` only if the session is still in state `from`. Returns whether it did. */
+  transition(id: string, from: SessionState, patch: SessionPatch): Promise<boolean>
+  /** Records a call on an open session: `last_call_at = at`. */
+  touch(id: string, at: number): Promise<void>
+  /**
+   * Adds the activity and moves the session from `from` to `to`, together, only if it is
+   * still in `from` and has fewer than `max` activities. 'moved' means its state changed
+   * meanwhile; 'full' that it is at the cap.
+   */
+  addActivity(id: string, from: SessionState, to: SessionState, activity: { id: string, kind: ActivityKind, body: string, createdAt: number }, max: number): Promise<'added' | 'moved' | 'full'>
+  /** Adds the artifact if the session is open (state not final) and under `max` artifacts. */
+  addArtifact(id: string, artifact: { id: string, kind: ArtifactKind, url: string | null, issue: string | null, documentId: string | null, title: string | null, createdAt: number }, max: number): Promise<'added' | 'closed' | 'full'>
+  activities(id: string): Promise<SessionActivity[]>
+  artifacts(id: string): Promise<SessionArtifact[]>
+}
+
+/** Sessions for Effect use-cases. A database failure is a defect. */
+export class AgentSessions extends Context.Service<AgentSessions, Effectful<SessionRepository>>()('knbun/agents/AgentSessions') {}
+
+/** The session caps, lowered in tests. */
+export class SessionLimits extends Context.Service<SessionLimits, {
+  readonly openPerWorkspace: number
+  readonly activitiesPerSession: number
+  readonly artifactsPerSession: number
+}>()('knbun/agents/SessionLimits') {}

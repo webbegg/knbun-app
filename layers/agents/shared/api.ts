@@ -3,6 +3,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { Agents, CreateAgentPayload, CreatedAgent, CreatedToken, CreateTokenPayload } from './agents'
+import { CreatedSession, CreateSessionPayload, SESSION_STATES, SessionDetail, Sessions } from './sessions'
 
 const base = '/api/workspaces/:slug/agents'
 const workspace = { slug: Schema.String }
@@ -21,4 +22,24 @@ export class AgentsApi extends HttpApiGroup.make('agents').add(
   HttpApiEndpoint.delete('remove', `${base}/:agentId`, { params: agent, success: HttpApiSchema.NoContent }),
   HttpApiEndpoint.post('createToken', `${base}/:agentId/tokens`, { params: agent, payload: CreateTokenPayload, success: CreatedToken.pipe(HttpApiSchema.status(201)) }),
   HttpApiEndpoint.delete('revokeToken', `${base}/:agentId/tokens/:tokenId`, { params: token, success: HttpApiSchema.NoContent })
+).middleware(JsonBody).middleware(Authentication) {}
+
+const sessionsBase = '/api/workspaces/:slug/sessions'
+const session = { ...workspace, sessionId: Schema.String }
+
+/**
+ * Agent sessions (M2 S5). Members list and read the sessions whose target they can see;
+ * owners and admins open and revoke them (others get 403, non-members 404). A session's
+ * token is only in the response that opens it. Every write announces a `sessions` change.
+ */
+export class SessionsApi extends HttpApiGroup.make('sessions').add(
+  HttpApiEndpoint.get('list', sessionsBase, {
+    params: workspace,
+    query: { projectId: Schema.optionalKey(Schema.String), state: Schema.optionalKey(Schema.Literals(SESSION_STATES)) },
+    success: Sessions
+  }),
+  HttpApiEndpoint.post('create', sessionsBase, { params: workspace, payload: CreateSessionPayload, success: CreatedSession.pipe(HttpApiSchema.status(201)) }),
+  HttpApiEndpoint.get('get', `${sessionsBase}/:sessionId`, { params: session, success: SessionDetail }),
+  /** Ends it as `error` ("Revoked by …") and revokes its token. */
+  HttpApiEndpoint.post('revoke', `${sessionsBase}/:sessionId/revoke`, { params: session, success: HttpApiSchema.NoContent })
 ).middleware(JsonBody).middleware(Authentication) {}

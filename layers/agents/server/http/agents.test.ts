@@ -30,7 +30,7 @@ afterEach(() => app.dispose())
 const base = '/api/workspaces/acme/agents'
 const tokenSummary = (userId: string, name: string) =>
   ({ id: expect.any(String), userId, name, prefix: expect.stringMatching(/^knbun_.{6}$/), createdAt: expect.any(Number), lastUsedAt: null })
-const authenticates = (token: string) => authenticateToken({ tokens: createTokenRepository(db) }, token)
+const authenticates = async (token: string) => (await authenticateToken({ tokens: createTokenRepository(db) }, token)).userId
 
 describe('agents', () => {
   it('POST creates an agent (201) with its first token, whose secret works and is shown only here', async () => {

@@ -3,7 +3,7 @@ import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 import { createTokenRepository } from '#layers/auth/server/infrastructure/token-repository'
-import { authenticateToken } from '#layers/auth/server/usecases/tokens-testing'
+import { authenticateToken, issueSessionToken } from '#layers/auth/server/usecases/tokens-testing'
 import { eq } from 'drizzle-orm'
 import { projectMembers, projects, teams, workflowStates, workspaceMembers } from '#layers/workspace/server/db/schema'
 import { issueActivity, issues } from '#layers/issues/server/db/schema'
@@ -37,7 +37,7 @@ describe('agents', () => {
     const { agent, token } = await createAgent(deps, 'ana', 'acme', { name: '  Claude  ' })
 
     expect(agent).toEqual({ id: expect.any(String), name: 'Claude', createdAt: expect.any(Number), tokens: [expect.objectContaining({ name: 'Default', userId: agent.id })] })
-    expect(await authenticateToken(deps.tokens, token)).toBe(agent.id)
+    expect(await authenticateToken(deps.tokens, token)).toEqual({ userId: agent.id, sessionId: null })
     const membership = await deps.workspaces.findMembership('acme', agent.id)
     expect(membership?.role).toBe('member')
     expect(await workspaces.listTeamsWithStates(workspaceId, agent.id)).toHaveLength(1)
@@ -80,7 +80,14 @@ describe('agents', () => {
     await revokeAgentToken(deps, 'ana', 'acme', agent.id, agent.tokens[0]!.id)
 
     await expect(authenticateToken(deps.tokens, token)).rejects.toMatchObject({ code: 'unauthorized' })
-    expect(await authenticateToken(deps.tokens, second.token)).toBe(agent.id)
+    expect((await authenticateToken(deps.tokens, second.token)).userId).toBe(agent.id)
+  })
+
+  it('lists an agent\'s regular tokens, never its session tokens (M2 D7)', async () => {
+    const { agent } = await createAgent(deps, 'ana', 'acme', { name: 'Claude' })
+    await issueSessionToken(deps.tokens, agent.id, 'sess-1', Date.now() + 60_000)
+
+    expect((await listAgents(deps, 'ana', 'acme'))[0]!.tokens.map(t => t.name)).toEqual(['Default'])
   })
 
   it('only touches agents of this workspace', async () => {

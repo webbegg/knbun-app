@@ -22,11 +22,16 @@ import { invalid } from './vocabulary'
 import type { Vocabulary } from './vocabulary'
 import { answer, decode, load, McpUser, optional, text, tool } from './tooling'
 import { DOCS_INSTRUCTIONS, DocsTools, DocsToolsLive, projectGuidance } from './docs-tools'
+import { briefingFor } from '../usecases/briefing'
+import type { Agents, AgentSessions, SessionLimits } from '../domain/ports'
+import type { Tokens } from '#layers/auth/server/domain/ports'
+import { SESSION_INSTRUCTIONS, SessionTools, SessionToolsLive } from './session-tools'
 
 export { McpUser, ToolFailure } from './tooling'
 
 /** What the tools read and write through: the domains' ports over the core services. */
 export type McpToolServices = Workspaces | Issues | Comments | Projects | ProjectUpdates | ProjectMilestones | Docs | DocsLimits | DocWriteLock | Events
+  | Agents | AgentSessions | SessionLimits | Tokens
 
 /** How many updates get_project returns, newest first. */
 const PROJECT_UPDATES_SHOWN = 10
@@ -47,8 +52,9 @@ export const INSTRUCTIONS = `knbun is an issue tracker. You are a member of one 
 Refer to things by name: teams by key (e.g. "AR"), issues by identifier ("AR-12"), statuses by name ("In Progress") or kind ("started"), people by name or "me", labels and projects by name ("Bug", "Launch").
 A good loop: next_task to pick up work, update_issue to set it "In Progress", add_comment to report progress or questions, then set it "Done".
 For projects, get_project shows status, progress and health; post_project_update reports how one is going (on track, at risk or off track).
-Use get_workspace to see teams, statuses, members, labels and projects; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues).
-${DOCS_INSTRUCTIONS}`
+Use get_workspace to see teams, statuses, members, labels and projects; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues). get_briefing gives the short context pack for one issue or project.
+${DOCS_INSTRUCTIONS}
+${SESSION_INSTRUCTIONS}`
 
 const OPEN_STATE_TYPES = new Set(['backlog', 'unstarted', 'started'])
 /** Order in which next_task looks for work: finish what's started before starting something new. */
@@ -149,6 +155,15 @@ export const KnbunTools = Toolkit.make(
     title: 'Project details',
     description: `One project: status, lead, members, target date, repository URL, progress (issues of your teams), health, its milestones with their progress, its latest ${PROJECT_UPDATES_SHOWN} updates (newest first), and the guidance documents that apply to it: the workspace's first, then the project's. Project guidance wins where they conflict. Read each with get_doc before working on the project.`,
     parameters: Schema.Struct({ project: text('Project name') }),
+    readOnly: true
+  }),
+  tool('get_briefing', {
+    title: 'Briefing',
+    description: 'The short context pack for working on one issue or one project: the target, its parents and sub-issues or milestones, its project and repository, the guidance that applies and the titles of its documents. Bodies are left out: read them with get_doc. Pass exactly one of issue or project.',
+    parameters: Schema.Struct({
+      issue: optional(text('An issue identifier, e.g. "AR-12"')),
+      project: optional(text('A project name'))
+    }),
     readOnly: true
   }),
   tool('post_project_update', {
@@ -441,6 +456,21 @@ export const KnbunToolsLive = KnbunTools.toLayer(Effect.gen(function* () {
       }
     })),
 
+    get_briefing: ({ issue, project }) => asUser(userId => Effect.gen(function* () {
+      if ((issue === undefined) === (project === undefined)) {
+        return yield* new Invalid({ message: 'Pass exactly one of issue or project' })
+      }
+      const { vocab, slug } = yield* load(userId)
+      if (issue !== undefined) {
+        return yield* briefingFor(userId, slug, { issue })
+      }
+      const projectId = vocab.project(project!)
+      if (!projectId) {
+        return yield* new Invalid({ message: 'Name a project' })
+      }
+      return yield* briefingFor(userId, slug, { projectId })
+    })),
+
     post_project_update: args => asUser(userId => Effect.gen(function* () {
       const { vocab, slug } = yield* load(userId)
       const id = vocab.project(args.project)
@@ -454,8 +484,8 @@ export const KnbunToolsLive = KnbunTools.toLayer(Effect.gen(function* () {
   }
 }))
 
-/** Every tool /mcp offers: the issue and project tools, and the document tools. */
-export const AllTools = Toolkit.merge(KnbunTools, DocsTools)
+/** Every tool /mcp offers: the issue and project tools, the document tools and the session tools. */
+export const AllTools = Toolkit.merge(KnbunTools, DocsTools, SessionTools)
 
 /** The protocol revisions /mcp speaks (D23): every stateful one Effect has, newest first. */
 export const MCP_PROTOCOLS = [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05] as const
@@ -475,5 +505,5 @@ export const mcpServerLayer = (options: { maxSessions: number }) => McpServer.la
   protocols: MCP_PROTOCOLS,
   maxSessions: options.maxSessions,
   allowSessionTermination: true,
-  registrations: McpServer.toolkit(AllTools).pipe(Layer.provide(Layer.mergeAll(KnbunToolsLive, DocsToolsLive)))
+  registrations: McpServer.toolkit(AllTools).pipe(Layer.provide(Layer.mergeAll(KnbunToolsLive, DocsToolsLive, SessionToolsLive)))
 })

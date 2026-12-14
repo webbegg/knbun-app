@@ -216,3 +216,31 @@ Suggest the team, project, labels, priority and duplicates, each with expandable
 - **Backlog creep** in Ideas. Archive automatically.
 - **Vendor churn.** Vibe Kanban shut down, Crystal was deprecated, Superset was renamed. Depend on MCP and ACP, not on any one tool.
 - **Treating the demo as shipped.** Signals and Autopilot are not GA. Don't plan around behaviour Linear hasn't documented.
+
+## M2 launch commands
+
+Checked 2026-12-13 for M2's "Open session" (feature plan `m2-briefings`, S7, D9, D10). The question: can each tool start one run with knbun's MCP server and a bearer token, without writing to the user's config?
+
+| Tool | Per-run MCP config | Verdict |
+| --- | --- | --- |
+| Claude Code | Yes: `--mcp-config` with inline JSON | Ship |
+| Codex | Yes: `-c` dotted-key overrides, with the token read from an environment variable | Ship |
+| Conductor | No: the deep link takes a prompt, a repo path and a branch only | Drop (D10) |
+| t3code | No: `t3code://` links only open an existing thread | Drop (D10) |
+
+- **Claude Code.**
+  - `--mcp-config` "Load[s] MCP servers from JSON files or strings (space-separated)" ([CLI reference](https://code.claude.com/docs/en/cli-reference)). It adds to the user's own servers; `--strict-mcp-config` would replace them, so we don't pass it.
+  - An HTTP entry is `{ "type": "http", "url": …, "headers": { "Authorization": "Bearer …" } }`. "A JSON entry that has a `url` but no `type` is a configuration error" ([MCP docs](https://code.claude.com/docs/en/mcp)).
+  - The docs describe `${VAR}` expansion for `.mcp.json`, not for inline strings. The launch command therefore puts the token in the header directly.
+  - Command shape: `claude --mcp-config '{"mcpServers":{"knbun":{"type":"http","url":"<origin>/mcp","headers":{"Authorization":"Bearer <token>"}}}}' '<prompt>'`.
+- **Codex.**
+  - `-c`/`--config` overrides any key for a single run: "Keys can use dot notation to set nested values (for example, `mcp_servers.context7.enabled=false`)", and values are TOML ([Advanced config](https://developers.openai.com/codex/config-advanced)). CLI overrides take top precedence ([Config basics](https://developers.openai.com/codex/config-basic)).
+  - Streamable HTTP servers take `mcp_servers.<id>.url` and `mcp_servers.<id>.bearer_token_env_var` ("Environment variable sourcing the bearer token for an MCP HTTP server") ([Config reference](https://developers.openai.com/codex/config-reference)). A literal `bearer_token` is no longer supported for streamable HTTP ([openai/codex#5011](https://github.com/openai/codex/issues/5011)).
+  - Command shape: `KNBUN_SESSION_TOKEN='<token>' codex -c 'mcp_servers.knbun.url="<origin>/mcp"' -c 'mcp_servers.knbun.bearer_token_env_var="KNBUN_SESSION_TOKEN"' '<prompt>'`.
+  - The docs show dot notation inside `mcp_servers` only with `enabled`. Setting `url` the same way follows the documented rule but is unconfirmed until M2's manual run.
+- **Conductor.**
+  - `conductor://prompt=<prompt>&path=<repo path>&branch=<branch name>` opens the new-workspace composer with the prompt filled in ([Deep links](https://www.conductor.build/docs/reference/deep-links), as indexed by [Conductor's llms.txt](https://www.conductor.build/llms.txt)). Other links cover Linear issues and plans.
+  - No parameter takes MCP servers, headers or environment variables. A deep link could carry the prompt but not the session token, so under D10 it is dropped. The copied Claude Code command still works in a Conductor terminal.
+- **t3code.**
+  - `t3code://threads/<env>/<threadId>` navigates to an existing thread. Even that was unreliable on the desktop app until late 2026 ([pingdotgg/t3code#4996](https://github.com/pingdotgg/t3code/issues/4996), [#9745](https://github.com/pingdotgg/t3code/issues/9745), [#7180](https://github.com/pingdotgg/t3code/pull/7180)).
+  - No link starts a new thread with a prompt or MCP config. Dropped under D10.

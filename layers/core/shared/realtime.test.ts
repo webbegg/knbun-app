@@ -34,8 +34,14 @@ describe('parseLiveChange', () => {
     expect(parseLiveChange('{"scope":"docs","documentId":"d1","projectId":"p1"}')).toEqual({ scope: 'docs', documentId: 'd1', projectId: 'p1' })
   })
 
+  it('accepts a sessions change, in a project or in none (M2 S6)', () => {
+    expect(parseLiveChange('{"scope":"sessions","sessionId":"s1","projectId":"p1"}')).toEqual({ scope: 'sessions', sessionId: 's1', projectId: 'p1' })
+    expect(parseLiveChange('{"scope":"sessions","sessionId":"s1","projectId":null}')).toEqual({ scope: 'sessions', sessionId: 's1', projectId: null })
+  })
+
   it('rejects anything else instead of throwing', () => {
     for (const raw of ['', 'nope', '[]', 'null', '{"scope":"drop","teamKey":"AR","identifier":"AR-1"}', '{"scope":"issue"}', '{"scope":"workspace"}',
+      '{"scope":"sessions","sessionId":"s1"}', '{"scope":"sessions","sessionId":"","projectId":null}',
       '{"scope":"docs","documentId":"d1"}', '{"scope":"docs","documentId":"","projectId":null}', '{"scope":"unknown","documentId":"d1","projectId":null}']) {
       expect(parseLiveChange(raw)).toBeNull()
     }

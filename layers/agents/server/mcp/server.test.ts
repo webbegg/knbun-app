@@ -67,14 +67,16 @@ describe('knbun MCP server', () => {
     const tools = await client.listTools()
 
     expect(tools.map(t => t.name).sort()).toEqual([
-      'add_comment', 'create_doc', 'create_issue', 'delete_issue', 'get_doc', 'get_issue', 'get_project', 'get_workspace', 'list_docs', 'list_issues',
-      'next_task', 'post_project_update', 'restore_issue', 'search_docs', 'update_doc', 'update_issue'
+      'add_comment', 'attach_artifact', 'complete_session', 'create_doc', 'create_issue', 'delete_issue', 'get_briefing', 'get_doc', 'get_issue', 'get_project',
+      'get_session_context', 'get_workspace', 'list_docs', 'list_issues', 'next_task', 'post_project_update', 'post_session_activity', 'restore_issue', 'search_docs',
+      'update_doc', 'update_issue'
     ])
     const hints = Object.fromEntries(tools.map(t => [t.name, t.annotations]))
     expect(hints.get_workspace).toMatchObject({ title: 'Workspace overview', readOnlyHint: true, destructiveHint: false })
     expect(hints.delete_issue).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true })
     expect(hints.update_issue).toMatchObject({ readOnlyHint: false, idempotentHint: true })
     expect(hints.create_issue).toMatchObject({ readOnlyHint: false, idempotentHint: false })
+    expect(hints.get_briefing).toMatchObject({ title: 'Briefing', readOnlyHint: true })
     // The whole contract agents read (descriptions, argument schemas, hints). Checked against the
     // MCP SDK's tools/list on main when it moved: the same but for explicit default hints and
     // `anyOf` instead of `type: [string, null]` for nullable arguments.

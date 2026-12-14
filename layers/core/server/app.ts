@@ -34,6 +34,7 @@ import { LabelsLive } from '#layers/labels/server/infrastructure/labels-layer'
 import { ProjectsHandlers } from '#layers/projects/server/http/projects'
 import { ProjectsPortsLive } from '#layers/projects/server/infrastructure/projects-layer'
 import { AgentsHandlers } from '#layers/agents/server/http/agents'
+import { SessionsHandlers } from '#layers/agents/server/http/sessions'
 import { AgentsLive } from '#layers/agents/server/infrastructure/agents-layer'
 import { DocsHandlers } from '#layers/docs/server/http/docs'
 import { DocsPortsLive } from '#layers/docs/server/infrastructure/docs-layer'
@@ -108,6 +109,7 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(ProjectsHandlers),
     Layer.provide(AgentsHandlers),
     Layer.provide(DocsHandlers),
+    Layer.provide(SessionsHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })
