@@ -130,8 +130,8 @@ export interface SessionRepository {
   appendRunActivity(id: string, activity: NewActivity, max: number): Promise<'added' | 'full' | 'final'>
   /** Adds the runner's own end or error activity, whatever the state and the cap. */
   forceActivity(id: string, activity: NewActivity): Promise<void>
-  /** Sessions with a run marked going, e.g. left over by a crash. */
-  listRunning(): Promise<SessionRecord[]>
+  /** Sessions with a run marked going since before `before`, e.g. left over by a crash. */
+  listRunning(before: number): Promise<SessionRecord[]>
   /** The session's last `limit` prompts and responses, oldest first. */
   conversation(id: string, limit: number): Promise<SessionActivity[]>
 }

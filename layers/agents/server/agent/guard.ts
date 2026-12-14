@@ -24,10 +24,17 @@ function realpathOfLongestPrefix(path: string): string {
   return join(realpathSync(existing), ...rest)
 }
 
+/** A glob's fixed start: its path segments before the first one with a glob character. */
+function fixedStart(pattern: string): string {
+  const segments = pattern.split('/')
+  const first = segments.findIndex(segment => /[*?[\]{}!]/.test(segment))
+  return (first === -1 ? segments : segments.slice(0, first)).join('/') || (pattern.startsWith('/') ? '/' : '.')
+}
+
 /**
  * Whether a path argument stays inside `cwd`: relative or absolute-inside, no `..`, no
- * leading `~`, no `{` in a glob, and (for a path, not a pattern) resolving inside `cwd` with
- * symlinks followed. An absent argument is fine (the tool defaults to `cwd`).
+ * leading `~`, no `{` in a glob, and resolving inside `cwd` with symlinks followed (for a
+ * pattern, its fixed start). An absent argument is fine (the tool defaults to `cwd`).
  */
 export function pathInside(cwd: string, value: unknown, { pattern }: { pattern: boolean }): boolean {
   if (value === undefined || value === null || value === '') return true
@@ -41,9 +48,8 @@ export function pathInside(cwd: string, value: unknown, { pattern }: { pattern: 
     return false
   }
   if (isAbsolute(value) && !inside(cwd, value) && !inside(root, value)) return false
-  if (pattern) return true
   try {
-    return inside(root, realpathOfLongestPrefix(resolve(cwd, value)))
+    return inside(root, realpathOfLongestPrefix(resolve(cwd, pattern ? fixedStart(value) : value)))
   } catch {
     return false
   }

@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Cause, Clock, Duration, Effect, Stream } from 'effect'
+import { Cause, Clock, Duration, Effect, Exit, Stream } from 'effect'
 import { Conflict, RateLimited } from '#layers/core/shared/errors'
 import { issueSessionToken, revokeSessionTokens } from '#layers/auth/server/usecases/tokens'
 import { getProject } from '#layers/projects/server/usecases/projects'
@@ -22,7 +22,7 @@ import { toolGuard } from '../agent/guard'
 import { RepoCheckouts } from '../repos/checkouts'
 import { briefingFor } from './briefing'
 import type { BriefingTarget } from './briefing'
-import { resolveApiKey } from './agent-settings'
+import { redact, resolveApiKey } from './agent-settings'
 import { announce, memberName, removeSessionDir, requireManager, requireVisible, resolveTarget, toSession } from './sessions'
 
 // knbun's own agent (M3 S5, S6): server sessions, each run one SDK `query` behind the
@@ -342,24 +342,37 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<string>) => Effe
 
   yield* recordEnd(ctx, consumed, startedAt)
 }).pipe(
-  // Whatever happens (an app shutdown interrupts the fiber), the slot and the run token go.
+  // If recording the end failed, the run token goes and the session is no longer marked
+  // running (while it is still marked, no later run can have started). An app shutdown leaves
+  // the mark for startup reconciliation, which records why the run ended.
+  Effect.onExit(exit => Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)
+    ? Effect.void
+    : Effect.gen(function* () {
+        yield* Effect.logError(`[runner] could not record the end of a run in session ${ctx.record.id}`, exit.cause)
+        yield* revokeSessionTokens(ctx.record.id)
+        yield* (yield* AgentSessions).finishRun(ctx.record.id, { at: yield* Clock.currentTimeMillis, costUsd: 0, turns: 0, runMs: 0 })
+      }).pipe(Effect.ignore)),
   Effect.ensuring(Effect.sync(ctx.prepared.release)),
-  Effect.ensuring(revokeSessionTokens(ctx.record.id).pipe(Effect.ignore)),
   Effect.provide(liveUpdatesOn(null))
 )
 
-/** Writes a run's end: its run row and totals, why it ended, and the state `runEnded` gives (S5 (5), (6)). */
+/**
+ * Writes a run's end: its run row and totals, why it ended, and the state `runEnded` gives
+ * (S5 (5), (6)). The run token is revoked and the run mark cleared last, so a message can't
+ * start the next run (with its own token) before this one has finished writing.
+ */
 const recordEnd = Effect.fn('runner.recordEnd')(function* (ctx: RunContext, consumed: Consumed, startedAt: number) {
   const sessions = yield* AgentSessions
   const id = ctx.record.id
   const endedAt = yield* Clock.currentTimeMillis
-  const { error, success, endReason } = describeEnding(consumed.ending, ctx.prepared.settings)
+  const described = describeEnding(consumed.ending, ctx.prepared.settings)
+  const { success, endReason } = described
+  const error = redact(described.error, ctx.prepared.apiKey)
   const result = consumed.ending.type === 'done' ? consumed.ending.result : undefined
   const costUsd = result === undefined ? 0 : Math.max(0, result.costUsd - consumed.costBefore)
   const turns = result?.turns ?? 0
   const durationMs = result?.durationMs || endedAt - startedAt
-  yield* (yield* AgentRuns).record({ id: crypto.randomUUID(), sessionId: id, workspaceId: ctx.record.workspaceId, startedAt, endedAt, endReason, costUsd, turns, durationMs })
-  yield* sessions.finishRun(id, { at: endedAt, costUsd, turns, runMs: durationMs, ...result === undefined ? {} : { sdkCostUsd: result.costUsd } })
+  yield* (yield* AgentRuns).record({ id: crypto.randomUUID(), sessionId: id, workspaceId: ctx.record.workspaceId, startedAt, endedAt, endReason: redact(endReason, ctx.prepared.apiKey)!, costUsd, turns, durationMs })
   if (error !== null) {
     yield* sessions.forceActivity(id, { id: crypto.randomUUID(), kind: 'error', body: error, createdAt: endedAt })
   }
@@ -383,7 +396,9 @@ const recordEnd = Effect.fn('runner.recordEnd')(function* (ctx: RunContext, cons
       yield* removeSessionDir(id)
     }
   }
-  yield* announce(ctx.record)
+  yield* revokeSessionTokens(id)
+  yield* sessions.finishRun(id, { at: endedAt, costUsd, turns, runMs: durationMs, ...result === undefined ? {} : { sdkCostUsd: result.costUsd } })
+  yield* announce(ctx.record).pipe(Effect.ignore)
 })
 
 type RunServices = ReturnType<ReturnType<typeof executeRun>> extends Effect.Effect<unknown, unknown, infer R> ? R : never
@@ -395,6 +410,25 @@ const startRun = Effect.fn('runner.start')(function* (ctx: RunContext) {
 })
 
 /**
+ * What a start that failed before handing its run over gives back: the slot, the session's
+ * run mark, and (for a session made by this start) the session itself, ended as error.
+ */
+const undoStart = (prepared: Prepared, handOff: { claimed: string | null, created: string | null, done: boolean }) =>
+  handOff.done
+    ? Effect.void
+    : Effect.gen(function* () {
+        prepared.release()
+        const sessions = yield* AgentSessions
+        const now = yield* Clock.currentTimeMillis
+        if (handOff.claimed !== null) {
+          yield* sessions.finishRun(handOff.claimed, { at: now, costUsd: 0, turns: 0, runMs: 0 })
+        }
+        if (handOff.created !== null) {
+          yield* sessions.transition(handOff.created, 'pending', { state: 'error', at: now, summary: 'knbun could not start this session', outcome: 'failed', completed: true })
+        }
+      }).pipe(Effect.ignore)
+
+/**
  * Opens a server session (S6): limits and configuration first (nothing written when
  * refused), then the session (acting as the settings' agent member), the first prompt as a
  * `prompt` activity by the creator, and its first run.
@@ -402,6 +436,7 @@ const startRun = Effect.fn('runner.start')(function* (ctx: RunContext) {
 export const createServerSession = Effect.fn('runner.createSession')(function* (actorId: string, slug: string, input: Omit<CreateServerSessionInput, 'tool'> & { prompt: string }) {
   const workspace = yield* requireManager(actorId, slug)
   const prepared = yield* prepareRun(workspace.id)
+  const handOff = { claimed: null as string | null, created: null as string | null, done: false }
   return yield* Effect.gen(function* () {
     const target = yield* resolveTarget(actorId, slug, prepared.agent, input.target)
     const now = yield* Clock.currentTimeMillis
@@ -427,13 +462,15 @@ export const createServerSession = Effect.fn('runner.createSession')(function* (
     if (!created) {
       return yield* new Conflict({ message: `This workspace has ${openPerWorkspace} open agent sessions; complete or revoke some first` })
     }
-    yield* sessions.claimRun(id, now)
+    handOff.created = id
+    if (yield* sessions.claimRun(id, now)) handOff.claimed = id
     yield* sessions.forceActivity(id, { id: crypto.randomUUID(), kind: 'prompt', body: input.prompt, authorId: actorId, createdAt: now })
     const record = (yield* sessions.find(id))!
     yield* startRun({ record, slug, kind: input.kind, prompt: input.prompt, prepared })
-    yield* announce(record)
+    handOff.done = true
+    yield* announce(record).pipe(Effect.ignore)
     return { session: toSession(record, now) }
-  }).pipe(Effect.onError(() => Effect.sync(prepared.release)))
+  }).pipe(Effect.onError(() => undoStart(prepared, handOff)))
 })
 
 /** The actor's server session, if they may act on it (owners and admins), with its workspace. */
@@ -467,23 +504,25 @@ export const sendMessage = Effect.fn('runner.message')(function* (actorId: strin
     return yield* sessionFull(activitiesPerSession)
   }
   const prepared = yield* prepareRun(workspace.id)
+  const handOff = { claimed: null as string | null, created: null, done: false }
   return yield* Effect.gen(function* () {
     const sessions = yield* AgentSessions
     const now = yield* Clock.currentTimeMillis
     if (!(yield* sessions.claimRun(sessionId, now))) {
       return yield* sessionBusy()
     }
+    handOff.claimed = sessionId
     const to = nextSessionState(record.state, { type: 'activity', kind: 'prompt' })!
     const added = yield* sessions.addActivity(sessionId, record.state, to, { id: crypto.randomUUID(), kind: 'prompt', body, authorId: actorId, createdAt: now }, activitiesPerSession)
     if (added !== 'added') {
-      yield* sessions.finishRun(sessionId, { at: now, costUsd: 0, turns: 0, runMs: 0 })
       return yield* added === 'full' ? sessionFull(activitiesPerSession) : new Conflict({ message: 'This session changed meanwhile; try again' })
     }
     const fresh = (yield* sessions.find(sessionId))!
     yield* startRun({ record: fresh, slug, kind: 'chat', prompt: body, prepared })
-    yield* announce(fresh)
+    handOff.done = true
+    yield* announce(fresh).pipe(Effect.ignore)
     return toSession(fresh, now)
-  }).pipe(Effect.onError(() => Effect.sync(prepared.release)))
+  }).pipe(Effect.onError(() => undoStart(prepared, handOff)))
 })
 
 /** Stops the running run (S6); a chat stays open. 409 when nothing runs. */
@@ -524,15 +563,16 @@ export const completeChat = Effect.fn('runner.complete')(function* (actorId: str
 })
 
 /**
- * At startup (S5): every session with a run marked going lost it to a restart. Each gets
- * an error activity, its run cleared, its tokens revoked (an orphaned child can't keep
- * calling /mcp), and research ends as `error`.
+ * At startup (S5): every session with a run marked going since before this process booted
+ * (`bootedAt`) lost it to a restart. Each gets an error activity, its run cleared, its tokens
+ * revoked (an orphaned child can't keep calling /mcp), and research ends as `error`. Runs
+ * this process started meanwhile are left alone.
  */
-export const reconcileRuns = Effect.fn('runner.reconcile')(function* () {
+export const reconcileRuns = Effect.fn('runner.reconcile')(function* (bootedAt: number) {
   const sessions = yield* AgentSessions
   const live = yield* LiveUpdates
   const now = yield* Clock.currentTimeMillis
-  for (const record of yield* sessions.listRunning()) {
+  for (const record of yield* sessions.listRunning(bootedAt)) {
     yield* sessions.forceActivity(record.id, { id: crypto.randomUUID(), kind: 'error', body: RUN_ENDS.restarted, createdAt: now })
     yield* sessions.finishRun(record.id, { at: now, costUsd: 0, turns: 0, runMs: 0 })
     yield* revokeSessionTokens(record.id)

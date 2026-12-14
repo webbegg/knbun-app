@@ -102,6 +102,8 @@ export interface App {
  * memo map so each service is built once.
  */
 export function makeApp(deps: AppDeps): App {
+  // Agent runs marked going before this are a previous process's (reconcileAgentRuns).
+  const bootedAt = Date.now()
   const services = makeAppLayer(deps)
   const runtime = ManagedRuntime.make(services)
   const handle = makeApiHandler(HttpApiBuilder.layer(Api).pipe(
@@ -127,7 +129,7 @@ export function makeApp(deps: AppDeps): App {
     runtime,
     handle,
     mcp,
-    startJobs: (jobs = [purgeTrash, reconcileAgentRuns]) => {
+    startJobs: (jobs = [purgeTrash, reconcileAgentRuns(bootedAt)]) => {
       if (started) {
         return
       }

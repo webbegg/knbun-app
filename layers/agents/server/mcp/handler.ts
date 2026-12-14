@@ -188,18 +188,21 @@ export async function outOfScopeCall(request: Request): Promise<Response | null>
   } catch {
     return null
   }
-  const outside = (message: unknown) => {
-    const call = message as { method?: unknown, params?: { name?: unknown } } | null
-    return call !== null && typeof call === 'object' && call.method === 'tools/call' && !SERVER_TOOLS.has(String(call.params?.name))
+  const toolName = (message: unknown) => {
+    const params = (message as { params?: unknown }).params
+    const name = typeof params === 'object' && params !== null ? (params as { name?: unknown }).name : undefined
+    return typeof name === 'string' ? name : null
   }
+  const outside = (message: unknown) => typeof message === 'object' && message !== null
+    && (message as { method?: unknown }).method === 'tools/call' && !SERVER_TOOLS.has(toolName(message) ?? '')
   if (Array.isArray(body)) {
     return body.some(outside) ? jsonRpcError(403, 'A tool in this batch is not available to knbun\'s own agent') : null
   }
   if (!outside(body)) {
     return null
   }
-  const { id, params } = body as { id?: unknown, params: { name?: unknown } }
-  const text = `The tool ${String(params.name)} is not available to knbun's own agent. It may read, report on its session, attach artifacts and create documents.`
+  const id = (body as { id?: unknown }).id
+  const text = `The tool ${toolName(body) ?? '(unnamed)'} is not available to knbun's own agent. It may read, report on its session, attach artifacts and create documents.`
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, result: { content: [{ type: 'text', text }], isError: true } }), {
     status: 200,
     headers: { 'content-type': 'application/json' }

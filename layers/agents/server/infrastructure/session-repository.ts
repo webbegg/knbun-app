@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
@@ -208,8 +208,8 @@ export function createSessionRepository(db: Db): SessionRepository {
       await db.insert(agentSessionActivities).values({ ...activity, authorId: activity.authorId ?? null, sessionId: id })
     },
 
-    async listRunning() {
-      return (await select().where(isNotNull(s.runningSince))).map(toRecord)
+    async listRunning(before) {
+      return (await select().where(and(isNotNull(s.runningSince), lt(s.runningSince, before)))).map(toRecord)
     },
 
     async conversation(id, limit) {

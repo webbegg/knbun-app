@@ -180,8 +180,8 @@ function summarise(messages: readonly RuntimeMessage[], apiKey: string | undefin
   }
 }
 
-/** Never let the key itself into a response, whatever a runtime error says. */
-const redact = (text: string | null, apiKey: string | undefined) =>
+/** Never let the key itself into a response or an activity, whatever a runtime error says. */
+export const redact = (text: string | null, apiKey: string | undefined) =>
   text === null || apiKey === undefined || apiKey === '' ? text : text.split(apiKey).join('••••')
 
 /**

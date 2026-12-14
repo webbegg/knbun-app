@@ -155,6 +155,21 @@ describe('MCP session tools (S3, S4)', () => {
     }
   })
 
+  it('refuses a batch holding an out-of-scope call, and answers a call without params, running nothing (M3 S5)', async () => {
+    const { token } = await serverSession()
+    const client = await connectMcp(app.mcp, token)
+    const headers = { 'authorization': `Bearer ${token}`, 'mcp-session-id': client.sessionId, 'mcp-protocol-version': '2025-06-18' }
+    const batch = await app.mcp(mcpRequest([
+      { jsonrpc: '2.0', id: 90, method: 'tools/call', params: { name: 'get_workspace', arguments: {} } },
+      { jsonrpc: '2.0', id: 91, method: 'tools/call', params: { name: 'update_issue', arguments: { identifier, title: 'Hijacked' } } }
+    ], headers))
+    expect(batch.status).toBe(403)
+    const bare = await app.mcp(mcpRequest({ jsonrpc: '2.0', id: 92, method: 'tools/call' }, headers))
+    expect(bare.status).toBe(200)
+    expect((await bare.json()).result.isError).toBe(true)
+    expect((await json(await api('GET', `/issues/${identifier}`))).title).toBe('Write the welcome email')
+  })
+
   it('keeps a server session\'s state when its agent posts anything but an elicitation (M3 S5)', async () => {
     const { id, token } = await serverSession()
     const client = await connectMcp(app.mcp, token)

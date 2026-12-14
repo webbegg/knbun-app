@@ -83,7 +83,12 @@ describe('path guard', () => {
       ['Grep', { pattern: 'secret', glob: `${outside}/*` }],
       ['Glob', { pattern: '{..,x}/**' }],
       ['Glob', { pattern: `${outside}/**` }],
-      ['Glob', { pattern: '*', path: '..' }]
+      ['Glob', { pattern: '*', path: '..' }],
+      // A pattern whose fixed start goes through a symlink inside cwd that points out (review B1).
+      ['Glob', { pattern: 'escape-dir/**' }],
+      ['Glob', { pattern: 'escape-dir/secret.txt' }],
+      ['Glob', { pattern: `${cwd}/escape-dir/*.txt` }],
+      ['Grep', { pattern: 'secret', glob: 'escape-dir/*' }]
     ] as const) {
       expect((await guard(tool, input)).allow, `${tool} ${JSON.stringify(input)}`).toBe(false)
     }
@@ -629,6 +634,43 @@ describe('SessionRunner', () => {
     expect((await failure(completeChat('mia', 'acme', session.id)))._tag).toBe('Forbidden')
   })
 
+  it('never shows the API key in a run\'s error activity', async () => {
+    await saveSettings({ auth: 'apiKey', apiKeyCiphertext: seal(SECRET, workspaceId, KEY), apiKeyHint: '0000' })
+    build((_, index) => index === 0 ? { fail: `401 invalid x-api-key ${KEY}` } : [resultMessage({ subtype: 'error_during_execution', result: undefined, errors: [`bad key ${KEY}`] })])
+    for (let i = 0; i < 2; i++) {
+      const { session } = await startChat()
+      await settled(session.id)
+      const bodies = (await activities(session.id)).map(a => a.body).join('\n')
+      expect(bodies).not.toContain(KEY)
+      expect(bodies).toContain('••••')
+    }
+  })
+
+  it('clears the run mark even when recording the end fails, and never revokes a later run\'s token', async () => {
+    build((_, index) => index === 0 ? [resultMessage()] : { messages: [], hang: true })
+    const { session } = await startChat()
+    await settled(session.id)
+    await run(sendMessage('ana', 'acme', session.id, 'Again'))
+    await until(() => runtime.calls.length === 2)
+    // Recording the run fails (its table is gone): the session must not stay "running".
+    await db.run('ALTER TABLE agent_runs RENAME TO agent_runs_moved')
+    await run(stopRun('ana', 'acme', session.id))
+    await db.run('ALTER TABLE agent_runs_moved RENAME TO agent_runs')
+    expect((await stored(session.id)).runningSince).toBeNull()
+    expect(await db.select().from(apiTokens).where(and(eq(apiTokens.sessionId, session.id), isNull(apiTokens.revokedAt)))).toEqual([])
+  })
+
+  it('leaves at startup a run this process started after it booted', async () => {
+    const bootedAt = Date.now()
+    build({ messages: [], hang: true })
+    const { session } = await startChat()
+    await until(() => runtime.calls.length === 1)
+    await run(reconcileRuns(bootedAt - 1))
+    expect((await stored(session.id)).runningSince).not.toBeNull()
+    expect((await activities(session.id)).map(a => a.body)).not.toContain(RUN_ENDS.restarted)
+    await run(stopRun('ana', 'acme', session.id))
+  })
+
   it('ends at startup every run a restart cut off: an activity, the run cleared, tokens revoked, research as error', async () => {
     build({ messages: [], hang: true })
     const chat = await startChat()
@@ -639,7 +681,7 @@ describe('SessionRunner', () => {
     build([resultMessage()])
     const lingering = await app.runtime.runPromise(issueSessionToken(agentId, chat.session.id, Date.now() + 60_000))
     expect(lingering).toMatch(/^knbun_/)
-    await run(reconcileRuns())
+    await run(reconcileRuns(Date.now() + 1))
     for (const id of [chat.session.id, research.session.id]) {
       expect((await activities(id)).at(-1)).toMatchObject({ kind: 'error', body: RUN_ENDS.restarted })
       expect((await stored(id)).runningSince).toBeNull()
