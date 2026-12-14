@@ -1,0 +1,71 @@
+import { execFileSync } from 'node:child_process'
+import { describe, expect, it } from 'vitest'
+import { launchCommand, shellQuote } from './launch'
+
+const token = 'knbun_ABCdef0123456789abcdefABCDEF0123456789xyz'
+const base = { origin: 'http://localhost:3000', token, sessionId: '56de80e4-ab0b-44de-b81a-7720d3c8bb98' }
+
+/** The arguments a POSIX shell would pass for `command`, read back with printf. */
+function argsOf(command: string): string[] {
+  const out = execFileSync('sh', ['-c', `set -- ${command.replace(/^[A-Z_]+=\S+ /, '')}; for a in "$@"; do printf '%s\\0' "$a"; done`], { encoding: 'utf8' })
+  return out.split('\0').slice(0, -1)
+}
+
+describe('launchCommand (S7)', () => {
+  it('starts Claude Code with a one-run MCP config and a fixed prompt after --', () => {
+    const command = launchCommand('claude-code', { ...base, target: { kind: 'issue', identifier: 'ACM-12' } })
+    // --mcp-config takes several values: without `--` Claude Code reads the prompt as a config.
+    const [program, flag, config, separator, prompt] = argsOf(command)
+    expect([program, flag, separator]).toEqual(['claude', '--mcp-config', '--'])
+    expect(JSON.parse(config!)).toEqual({ mcpServers: { knbun: { type: 'http', url: 'http://localhost:3000/mcp', headers: { Authorization: `Bearer ${token}` } } } })
+    expect(prompt).toContain('ACM-12')
+    expect(prompt).toContain(base.sessionId)
+    expect(prompt).toContain('get_session_context')
+  })
+
+  it('starts Codex with -c overrides and the token in an environment variable', () => {
+    const command = launchCommand('codex', { ...base, target: { kind: 'issue', identifier: 'ACM-12' } })
+    expect(command.startsWith(`KNBUN_SESSION_TOKEN=${shellQuote(token)} codex `)).toBe(true)
+    const [program, ...rest] = argsOf(command)
+    expect(program).toBe('codex')
+    expect(rest.slice(0, 4)).toEqual(['-c', 'mcp_servers.knbun.url="http://localhost:3000/mcp"', '-c', 'mcp_servers.knbun.bearer_token_env_var="KNBUN_SESSION_TOKEN"'])
+    expect(rest[4]).toContain('get_session_context')
+  })
+
+  it('puts the token in the command exactly once', () => {
+    for (const tool of ['claude-code', 'codex'] as const) {
+      expect(launchCommand(tool, { ...base, target: { kind: 'project' } }).split(token)).toHaveLength(2)
+    }
+  })
+
+  it('names only the session for a project, never its name, and drops an identifier that isn\'t one', () => {
+    const project = argsOf(launchCommand('claude-code', { ...base, target: { kind: 'project' } }))[4]!
+    expect(project).toContain(base.sessionId)
+    expect(project).not.toMatch(/issue [A-Z]/)
+    const odd = argsOf(launchCommand('claude-code', { ...base, target: { kind: 'issue', identifier: 'ACM-1; rm -rf ~' } }))[4]!
+    expect(odd).not.toContain('rm -rf')
+  })
+
+  it('cannot be broken out of by quotes, $ or backticks in the origin', () => {
+    for (const origin of ['http://a\'b.test', 'http://a"b.test', 'http://$(id).test', 'http://`id`.test', 'http://a\\b.test']) {
+      for (const tool of ['claude-code', 'codex'] as const) {
+        const args = argsOf(launchCommand(tool, { ...base, origin, target: { kind: 'issue', identifier: 'ACM-12' } }))
+        expect(args[0]).toBe(tool === 'codex' ? 'codex' : 'claude')
+        expect(args).toHaveLength(tool === 'codex' ? 6 : 5)
+        if (tool === 'claude-code') {
+          expect(JSON.parse(args[2]!).mcpServers.knbun.url).toBe(`${origin}/mcp`)
+        } else {
+          expect(args[2]).toBe(`mcp_servers.knbun.url=${JSON.stringify(`${origin}/mcp`)}`)
+        }
+      }
+    }
+  })
+})
+
+describe('shellQuote', () => {
+  it('quotes anything as one argument', () => {
+    for (const text of ['plain', 'it\'s', '"x"', '$HOME', '`id`', 'a\nb', '']) {
+      expect(argsOf(`printf ${shellQuote(text)}`)[1]).toBe(text)
+    }
+  })
+})

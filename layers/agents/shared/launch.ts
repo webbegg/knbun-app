@@ -1,0 +1,47 @@
+import type { SessionTool } from './sessions'
+
+/**
+ * The command "Open session" copies (M2 S7, D9): it starts the tool for one run, connected
+ * to knbun's MCP server with the session token, and asks it to read its briefing first.
+ * Nothing is written to the tool's own config. The prompt is fixed text plus ids knbun
+ * made, never text a person wrote. Sources: docs/research/agent-workbench.md, "M2 launch
+ * commands".
+ */
+
+export type LaunchTarget = { kind: 'issue', identifier: string } | { kind: 'project' }
+
+const IDENTIFIER = /^[A-Z][A-Z0-9]*-\d+$/
+
+/** `text` as one POSIX shell word, whatever it holds. */
+export function shellQuote(text: string): string {
+  return `'${text.replaceAll('\'', '\'\\\'\'')}'`
+}
+
+function prompt(sessionId: string, target: LaunchTarget): string {
+  const what = target.kind === 'issue' && IDENTIFIER.test(target.identifier) ? `knbun issue ${target.identifier}` : 'knbun'
+  return `You are working on ${what} in knbun session ${sessionId}. First call the knbun MCP tool get_session_context: it is your briefing. `
+    + 'Report as you go with post_session_activity, attach what you make with attach_artifact, and finish with complete_session.'
+}
+
+export function launchCommand(tool: SessionTool, { origin, token, sessionId, target }: {
+  origin: string
+  token: string
+  sessionId: string
+  target: LaunchTarget
+}): string {
+  const url = `${origin}/mcp`
+  const ask = shellQuote(prompt(sessionId, target))
+  if (tool === 'codex') {
+    // Codex reads a streamable HTTP server's bearer token from an environment variable;
+    // -c values are TOML, and a JSON string is a valid TOML basic string.
+    return [
+      `KNBUN_SESSION_TOKEN=${shellQuote(token)} codex`,
+      '-c', shellQuote(`mcp_servers.knbun.url=${JSON.stringify(url)}`),
+      '-c', shellQuote('mcp_servers.knbun.bearer_token_env_var="KNBUN_SESSION_TOKEN"'),
+      ask
+    ].join(' ')
+  }
+  const config = { mcpServers: { knbun: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }
+  // --mcp-config takes several values, so `--` ends them; else the prompt is read as a config.
+  return `claude --mcp-config ${shellQuote(JSON.stringify(config))} -- ${ask}`
+}
