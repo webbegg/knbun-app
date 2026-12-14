@@ -17,7 +17,9 @@ describe('launchCommand (S7)', () => {
     // --mcp-config takes several values: without `--` Claude Code reads the prompt as a config.
     const [program, flag, config, separator, prompt] = argsOf(command)
     expect([program, flag, separator]).toEqual(['claude', '--mcp-config', '--'])
-    expect(JSON.parse(config!)).toEqual({ mcpServers: { knbun: { type: 'http', url: 'http://localhost:3000/mcp', headers: { Authorization: `Bearer ${token}` } } } })
+    // Its own server name, so it can't clash with a saved "knbun" server using a regular agent token.
+    expect(JSON.parse(config!)).toEqual({ mcpServers: { knbun_session: { type: 'http', url: 'http://localhost:3000/mcp', headers: { Authorization: `Bearer ${token}` } } } })
+    expect(prompt).toContain('knbun_session')
     expect(prompt).toContain('ACM-12')
     expect(prompt).toContain(base.sessionId)
     expect(prompt).toContain('get_session_context')
@@ -28,7 +30,7 @@ describe('launchCommand (S7)', () => {
     expect(command.startsWith(`KNBUN_SESSION_TOKEN=${shellQuote(token)} codex `)).toBe(true)
     const [program, ...rest] = argsOf(command)
     expect(program).toBe('codex')
-    expect(rest.slice(0, 4)).toEqual(['-c', 'mcp_servers.knbun.url="http://localhost:3000/mcp"', '-c', 'mcp_servers.knbun.bearer_token_env_var="KNBUN_SESSION_TOKEN"'])
+    expect(rest.slice(0, 4)).toEqual(['-c', 'mcp_servers.knbun_session.url="http://localhost:3000/mcp"', '-c', 'mcp_servers.knbun_session.bearer_token_env_var="KNBUN_SESSION_TOKEN"'])
     expect(rest[4]).toContain('get_session_context')
   })
 
@@ -53,9 +55,9 @@ describe('launchCommand (S7)', () => {
         expect(args[0]).toBe(tool === 'codex' ? 'codex' : 'claude')
         expect(args).toHaveLength(tool === 'codex' ? 6 : 5)
         if (tool === 'claude-code') {
-          expect(JSON.parse(args[2]!).mcpServers.knbun.url).toBe(`${origin}/mcp`)
+          expect(JSON.parse(args[2]!).mcpServers.knbun_session.url).toBe(`${origin}/mcp`)
         } else {
-          expect(args[2]).toBe(`mcp_servers.knbun.url=${JSON.stringify(`${origin}/mcp`)}`)
+          expect(args[2]).toBe(`mcp_servers.knbun_session.url=${JSON.stringify(`${origin}/mcp`)}`)
         }
       }
     }
