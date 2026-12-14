@@ -10,7 +10,8 @@ export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', { messa
   }
 }
 
-export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { message: Schema.String }, { httpApiStatus: 409 }) {
+/** `reason`, when set, goes out as `data.reason`: which conflict, for a client that acts on it. */
+export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { message: Schema.String, reason: Schema.optionalKey(Schema.String) }, { httpApiStatus: 409 }) {
   get code() {
     return 'conflict' as const
   }
@@ -40,8 +41,11 @@ export class UnsupportedMediaType extends Schema.TaggedError<UnsupportedMediaTyp
   }
 }
 
-/** Over a rate limit. `retryAfterSeconds` (whole seconds, at least 1) goes out as `retry-after`. */
-export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited', { message: Schema.String, retryAfterSeconds: Schema.Number }, { httpApiStatus: 429 }) {
+/**
+ * Over a rate limit. `retryAfterSeconds` (whole seconds, at least 1) goes out as `retry-after`,
+ * and `reason`, when set, as `data.reason`.
+ */
+export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited', { message: Schema.String, retryAfterSeconds: Schema.Number, reason: Schema.optionalKey(Schema.String) }, { httpApiStatus: 429 }) {
   get code() {
     return 'rate_limited' as const
   }

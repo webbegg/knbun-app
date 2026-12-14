@@ -16,6 +16,8 @@ const failures = {
   invalid: () => new Invalid({ message: 'Bad value' }),
   unsupported_media_type: () => new UnsupportedMediaType({ message: 'Expected JSON' }),
   rate_limited: () => RateLimited.fromMs('Slow down', 1500),
+  conflict_reason: () => new Conflict({ message: 'Set it up first', reason: 'agent_not_configured' }),
+  rate_limited_reason: () => new RateLimited({ message: 'Busy', retryAfterSeconds: 30, reason: 'agent_busy' }),
   mail: () => new MailUnavailable()
 }
 
@@ -69,6 +71,16 @@ describe('API error responses', () => {
       message,
       data: { code }
     })
+  })
+
+  it('adds data.reason to a 409 or 429 that has one', async () => {
+    const conflict = await call('/api/probe/fail/conflict_reason')
+    expect(conflict.status).toBe(409)
+    expect((await conflict.json()).data).toEqual({ code: 'conflict', reason: 'agent_not_configured' })
+    const limited = await call('/api/probe/fail/rate_limited_reason')
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBe('30')
+    expect((await limited.json()).data).toEqual({ code: 'rate_limited', reason: 'agent_busy' })
   })
 
   it('sends retry-after in whole seconds with a 429', async () => {

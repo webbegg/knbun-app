@@ -11,6 +11,8 @@ describe('repoUrl (UpdateProjectPayload)', () => {
       'https://github.com/webbegg/knbun-app.git',
       'ssh://git@github.com/webbegg/knbun-app.git',
       'ssh://github.com:2222/webbegg/knbun-app',
+      'ssh://git@github.com:1/a/b',
+      'ssh://git@github.com:65535/a/b',
       'git@github.com:webbegg/knbun-app.git'
     ]) {
       expect(decode(url)).toEqual(Option.some({ repoUrl: url }))
@@ -31,6 +33,10 @@ describe('repoUrl (UpdateProjectPayload)', () => {
       'https://github.com/a b',
       'https://github.com/a/b\n',
       'https://github.com/',
+      'ssh://git@github.com:0/a/b',
+      'ssh://git@github.com:65536/a/b',
+      'ssh://git@github.com:99999/a/b',
+      'ssh://git@github.com:022/a/b',
       `https://github.com/${'a'.repeat(482)}`
     ]) {
       expect(decode(url), url).toEqual(Option.none())

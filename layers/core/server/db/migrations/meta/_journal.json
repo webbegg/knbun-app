@@ -127,6 +127,20 @@
       "when": 1797197704362,
       "tag": "0017_agent_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797261311116,
+      "tag": "0018_agent_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797263052777,
+      "tag": "0019_server_sessions",
+      "breakpoints": true
     }
   ]
 }

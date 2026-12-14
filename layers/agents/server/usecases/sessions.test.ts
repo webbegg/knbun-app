@@ -244,6 +244,23 @@ describe('agent sessions (S2, S3, S5)', () => {
     expect((await open({ project: projectId })).session.state).toBe('pending')
   })
 
+  it('counts an old open server session against the cap and never writes it stale (M3 S4)', async () => {
+    limits = { ...limits, openPerWorkspace: 1 }
+    const repository = createSessionRepository(db)
+    expect(await repository.create({
+      id: 'server-1', workspaceId: (await stored((await open()).session.id)).workspaceId, agentId, createdBy: 'ana',
+      targetKind: 'project', targetLabel: 'Launch', targetIssueId: null, teamId: null, projectId,
+      tool: 'knbun', kind: 'chat', model: 'sonnet', createdAt: now, expiresAt: now + 1
+    }, 2, now)).toBe(true)
+    await db.delete(agentSessions).where(eq(agentSessions.tool, 'claude-code'))
+    now += 100 * STALE_IDLE_MS
+
+    expect(await failure(createSession('ana', 'acme', { target: { project: projectId }, agentId, tool: 'claude-code' }))).toMatch(/^Conflict: This workspace has 1 open agent sessions/)
+    const [listed] = await run(listSessions('ana', 'acme', {}))
+    expect(listed).toMatchObject({ id: 'server-1', state: 'pending', tool: 'knbun', kind: 'chat', running: false, costUsd: 0, turns: 0 })
+    expect((await stored('server-1')).state).toBe('pending')
+  })
+
   it('writes stale on list, filters by the effective state, and refuses a stale session\'s token with 401', async () => {
     const idle = await open()
     await run(authorizeSessionCall(idle.session.id))

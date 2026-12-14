@@ -3,7 +3,8 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { Agents, CreateAgentPayload, CreatedAgent, CreatedToken, CreateTokenPayload } from './agents'
-import { CreatedSession, CreateSessionPayload, SESSION_STATES, SessionDetail, Sessions } from './sessions'
+import { CreatedServerSession, CreatedSession, OpenSessionPayload, Session, SESSION_STATES, SessionDetail, SessionMessagePayload, Sessions } from './sessions'
+import { AgentSettings, AgentTestResult, UpdateAgentSettingsPayload } from './agent-settings'
 
 const base = '/api/workspaces/:slug/agents'
 const workspace = { slug: Schema.String }
@@ -24,6 +25,21 @@ export class AgentsApi extends HttpApiGroup.make('agents').add(
   HttpApiEndpoint.delete('revokeToken', `${base}/:agentId/tokens/:tokenId`, { params: token, success: HttpApiSchema.NoContent })
 ).middleware(JsonBody).middleware(Authentication) {}
 
+const settingsBase = '/api/workspaces/:slug/agent-settings'
+
+/**
+ * How the workspace runs knbun's own agent (M3 S3). Owners and admins read; only owners
+ * save, remove the key or run a test (others get 403, non-members 404). The API key is
+ * write-only: no response carries it or its ciphertext.
+ */
+export class AgentSettingsApi extends HttpApiGroup.make('agentSettings').add(
+  HttpApiEndpoint.get('get', settingsBase, { params: workspace, success: AgentSettings }),
+  HttpApiEndpoint.put('update', settingsBase, { params: workspace, payload: UpdateAgentSettingsPayload, success: AgentSettings }),
+  /** Forgets the key and goes back to this computer's Claude login. */
+  HttpApiEndpoint.delete('deleteApiKey', `${settingsBase}/api-key`, { params: workspace, success: HttpApiSchema.NoContent }),
+  HttpApiEndpoint.post('test', `${settingsBase}/test`, { params: workspace, success: AgentTestResult })
+).middleware(JsonBody).middleware(Authentication) {}
+
 const sessionsBase = '/api/workspaces/:slug/sessions'
 const session = { ...workspace, sessionId: Schema.String }
 
@@ -38,8 +54,22 @@ export class SessionsApi extends HttpApiGroup.make('sessions').add(
     query: { projectId: Schema.optionalKey(Schema.String), state: Schema.optionalKey(Schema.Literals(SESSION_STATES)) },
     success: Sessions
   }),
-  HttpApiEndpoint.post('create', sessionsBase, { params: workspace, payload: CreateSessionPayload, success: CreatedSession.pipe(HttpApiSchema.status(201)) }),
+  /**
+   * An external session (Claude Code, Codex) answers with its token; a server session
+   * (`tool: 'knbun'`, M3 S6) with none, its first run already started.
+   */
+  HttpApiEndpoint.post('create', sessionsBase, {
+    params: workspace,
+    payload: OpenSessionPayload,
+    success: Schema.Union([CreatedSession, CreatedServerSession]).pipe(HttpApiSchema.status(201))
+  }),
   HttpApiEndpoint.get('get', `${sessionsBase}/:sessionId`, { params: session, success: SessionDetail }),
-  /** Ends it as `error` ("Revoked by …") and revokes its token. */
-  HttpApiEndpoint.post('revoke', `${sessionsBase}/:sessionId/revoke`, { params: session, success: HttpApiSchema.NoContent })
+  /** Ends it as `error` ("Revoked by …") and revokes its token; a server session's run is aborted. */
+  HttpApiEndpoint.post('revoke', `${sessionsBase}/:sessionId/revoke`, { params: session, success: HttpApiSchema.NoContent }),
+  /** A person's next message to a chat; its next run starts (M3 S6). */
+  HttpApiEndpoint.post('message', `${sessionsBase}/:sessionId/messages`, { params: session, payload: SessionMessagePayload, success: Session }),
+  /** Stops a server session's running run; a chat stays open. */
+  HttpApiEndpoint.post('stop', `${sessionsBase}/:sessionId/stop`, { params: session, success: Session }),
+  /** Ends a chat as complete. */
+  HttpApiEndpoint.post('complete', `${sessionsBase}/:sessionId/complete`, { params: session, success: Session })
 ).middleware(JsonBody).middleware(Authentication) {}

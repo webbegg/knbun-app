@@ -10,14 +10,39 @@ export type SessionState = typeof SESSION_STATES[number]
 export const FINAL_SESSION_STATES: ReadonlySet<SessionState> = new Set(['complete', 'error', 'stale'])
 export const isFinalSessionState = (state: SessionState) => FINAL_SESSION_STATES.has(state)
 
-export const ACTIVITY_KINDS = ['thought', 'action', 'elicitation', 'response', 'error'] as const
+/** `prompt` is a person's message to a server session (M3 S4); only people write it. */
+export const ACTIVITY_KINDS = ['thought', 'action', 'elicitation', 'response', 'error', 'prompt'] as const
 export type ActivityKind = typeof ACTIVITY_KINDS[number]
+/** What an agent may post through `post_session_activity`: never `prompt`, so it can't speak as a person. */
+export const AGENT_ACTIVITY_KINDS = ['thought', 'action', 'elicitation', 'response', 'error'] as const satisfies readonly ActivityKind[]
+export type AgentActivityKind = typeof AGENT_ACTIVITY_KINDS[number]
 export const ARTIFACT_KINDS = ['pr', 'issue', 'document', 'link'] as const
 export type ArtifactKind = typeof ARTIFACT_KINDS[number]
-export const SESSION_TOOLS = ['claude-code', 'codex'] as const
+/** `knbun` is a server session, run by knbun itself (M3). */
+export const SESSION_TOOLS = ['claude-code', 'codex', 'knbun'] as const
 export type SessionTool = typeof SESSION_TOOLS[number]
+/** The tools a person launches on their own machine (the Open session modal's command). */
+export const EXTERNAL_SESSION_TOOLS = ['claude-code', 'codex'] as const satisfies readonly SessionTool[]
+export type ExternalSessionTool = typeof EXTERNAL_SESSION_TOOLS[number]
+/** `external` for M2's sessions; a server session is a `chat` or a `research`. */
+export const SESSION_KINDS = ['external', 'chat', 'research'] as const
+export type SessionKind = typeof SESSION_KINDS[number]
+export type ServerSessionKind = Exclude<SessionKind, 'external'>
 export const SESSION_OUTCOMES = ['success', 'failed'] as const
 export type SessionOutcome = typeof SESSION_OUTCOMES[number]
+
+/**
+ * The knbun tools a server session may call (M3 D4): reads, its own session tools and one
+ * write, `create_doc`. Both the SDK allowlist and /mcp enforce it.
+ */
+export const SERVER_SESSION_TOOLS = [
+  'get_workspace', 'get_issue', 'list_issues', 'get_project', 'get_briefing', 'list_docs', 'get_doc', 'search_docs',
+  'get_session_context', 'post_session_activity', 'attach_artifact',
+  'create_doc'
+] as const
+
+/** A person's message to a server session, and a server session's first one. */
+export const PROMPT_MAX = 4000
 
 /** How long a session token works. */
 export const SESSION_TOKEN_TTL_MS = 12 * 60 * 60 * 1000
@@ -41,11 +66,17 @@ export type SessionEvent
     | { type: 'activity', kind: ActivityKind }
     | { type: 'complete', outcome: SessionOutcome }
     | { type: 'revoke', reason: string }
+    | { type: 'runStarted' }
+    | { type: 'runEnded', kind: ServerSessionKind, outcome: SessionOutcome }
 
 /**
  * The state after `event`, or null when the session is final and refuses it. Only an
  * activity takes a session out of awaitingInput; any authenticated call (`tokenUsed`)
  * only starts a pending one.
+ *
+ * Server sessions (M3 S4): `runStarted` makes an open session active. `runEnded` keeps a
+ * chat's state (awaiting stays awaiting until a person answers) and ends research as
+ * `complete` or `error` by outcome; a pending session never ran, so it refuses it.
  */
 export function nextSessionState(state: SessionState, event: SessionEvent): SessionState | null {
   if (isFinalSessionState(state)) {
@@ -60,12 +91,25 @@ export function nextSessionState(state: SessionState, event: SessionEvent): Sess
       return 'complete'
     case 'revoke':
       return 'error'
+    case 'runStarted':
+      return 'active'
+    case 'runEnded':
+      if (state === 'pending') {
+        return null
+      }
+      if (event.kind === 'chat') {
+        return state
+      }
+      return event.outcome === 'success' ? 'complete' : 'error'
   }
 }
 
-/** The state as of `now`: an open session idle too long, or past its token's expiry, is stale. */
-export function effectiveSessionState(session: { state: SessionState, lastCallAt: number, expiresAt: number }, now: number): SessionState {
-  if (isFinalSessionState(session.state)) {
+/**
+ * The state as of `now`: an open session idle too long, or past its token's expiry, is stale.
+ * A server session (`knbun`) never goes stale by the clock: knbun runs it (M3 D10).
+ */
+export function effectiveSessionState(session: { state: SessionState, lastCallAt: number, expiresAt: number, tool?: SessionTool }, now: number): SessionState {
+  if (isFinalSessionState(session.state) || session.tool === 'knbun') {
     return session.state
   }
   const idle = now - session.lastCallAt
@@ -81,6 +125,8 @@ export const SessionActivity = Schema.Struct({
   id: Schema.String,
   kind: Schema.Literals(ACTIVITY_KINDS),
   body: Schema.String,
+  /** Who wrote a `prompt` (or started the run an activity belongs to); null for the agent's own. */
+  author: Schema.NullOr(Person),
   createdAt: Schema.Number
 })
 export type SessionActivity = typeof SessionActivity.Type
@@ -111,6 +157,12 @@ export const Session = Schema.Struct({
   agent: Person,
   createdBy: Schema.NullOr(Person),
   tool: Schema.Literals(SESSION_TOOLS),
+  kind: Schema.Literals(SESSION_KINDS),
+  /** A server session's run is going. */
+  running: Schema.Boolean,
+  /** A server session's recorded cost (US dollars) and turns, summed over its runs. */
+  costUsd: Schema.Number,
+  turns: Schema.Number,
   summary: Schema.NullOr(Schema.String),
   outcome: Schema.NullOr(Schema.Literals(SESSION_OUTCOMES)),
   createdAt: Schema.Number,
@@ -136,10 +188,35 @@ export const CreateSessionPayload = Schema.Struct({
   /** An issue by identifier, or a project by id. */
   target: Schema.Union([Schema.Struct({ issue: Schema.String }), Schema.Struct({ project: Schema.String })]),
   agentId: Schema.String,
-  tool: Schema.Literals(SESSION_TOOLS)
+  tool: Schema.Literals(EXTERNAL_SESSION_TOOLS)
 })
 export type CreateSessionInput = typeof CreateSessionPayload.Encoded
 
 /** A new session with its token: the secret is here and nowhere else. */
 export const CreatedSession = Schema.Struct({ session: Session, token: Schema.String })
 export type CreatedSession = typeof CreatedSession.Type
+
+const Prompt = Schema.Trim.check(
+  Schema.isMinLength(1, { message: 'Write a message' }),
+  Schema.isMaxLength(PROMPT_MAX, { message: `Use at most ${PROMPT_MAX} characters` })
+)
+
+/** Starts a server session (M3 S6): knbun runs it as the settings' agent member, so no agentId. */
+export const CreateServerSessionPayload = Schema.Struct({
+  target: CreateSessionPayload.fields.target,
+  tool: Schema.Literal('knbun'),
+  kind: Schema.Literals(['chat', 'research']),
+  prompt: Prompt
+})
+export type CreateServerSessionInput = typeof CreateServerSessionPayload.Encoded
+
+/** Either kind of session start. */
+export const OpenSessionPayload = Schema.Union([CreateSessionPayload, CreateServerSessionPayload])
+export type OpenSessionInput = typeof OpenSessionPayload.Encoded
+
+/** A new server session: no token (knbun issues a short one per run). */
+export const CreatedServerSession = Schema.Struct({ session: Session })
+export type CreatedServerSession = typeof CreatedServerSession.Type
+
+/** A person's next message to a chat. */
+export const SessionMessagePayload = Schema.Struct({ body: Prompt })

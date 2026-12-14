@@ -17,7 +17,8 @@ export const ACTIVITY_DISPLAY: Record<ActivityKind, { label: string, icon: strin
   action: { label: 'Action', icon: 'i-lucide-play' },
   elicitation: { label: 'Asked', icon: 'i-lucide-message-circle-question' },
   response: { label: 'Response', icon: 'i-lucide-message-square' },
-  error: { label: 'Error', icon: 'i-lucide-triangle-alert' }
+  error: { label: 'Error', icon: 'i-lucide-triangle-alert' },
+  prompt: { label: 'Message', icon: 'i-lucide-user-round' }
 }
 
 export const ARTIFACT_ICONS: Record<ArtifactKind, string> = {
@@ -27,7 +28,7 @@ export const ARTIFACT_ICONS: Record<ArtifactKind, string> = {
   link: 'i-lucide-link'
 }
 
-export const TOOL_NAMES: Record<SessionTool, string> = { 'claude-code': 'Claude Code', 'codex': 'Codex' }
+export const TOOL_NAMES: Record<SessionTool, string> = { 'claude-code': 'Claude Code', 'codex': 'Codex', 'knbun': 'knbun' }
 
 /** The repository snippet the project page's "Agent setup" offers (docs/agent-setup.md). */
 export const AGENTS_MD_SNIPPET = `## knbun

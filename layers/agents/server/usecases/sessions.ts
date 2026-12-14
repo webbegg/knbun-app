@@ -1,3 +1,5 @@
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Cause, Clock, Effect } from 'effect'
 import { Conflict, Forbidden, Invalid, NotFound, Unauthorized } from '#layers/core/shared/errors'
 import { issueSessionToken, revokeSessionTokens } from '#layers/auth/server/usecases/tokens'
@@ -11,7 +13,8 @@ import {
   nextSessionState, SESSION_TOKEN_TTL_MS, SUMMARY_MAX
 } from '../../shared/sessions'
 import type { ActivityKind, ArtifactKind, CreateSessionInput, Session, SessionDetail, SessionOutcome, SessionState } from '../../shared/sessions'
-import { Agents, AgentSessions, SessionLimits } from '../domain/ports'
+import { AgentConfig, Agents, AgentSessions, SessionLimits } from '../domain/ports'
+import { RunRegistry } from '../agent/run-registry'
 import type { SessionRecord } from '../domain/ports'
 
 // Agent sessions (M2 S2–S5). People open, list and revoke them over HTTP; the agent drives
@@ -20,13 +23,14 @@ import type { SessionRecord } from '../domain/ports'
 
 const ENDED = 'This session has ended'
 
-const toSession = ({ workspaceId: _w, targetIssueId: _t, teamId: _team, updatedAt: _u, ...record }: SessionRecord, now: number): Session => ({
+export const toSession = ({ workspaceId: _w, targetIssueId: _t, teamId: _team, updatedAt: _u, sdkSessionId: _sdk, sdkCostUsd: _sdkCost, model: _m, runningSince, runMs: _r, ...record }: SessionRecord, now: number): Session => ({
   ...record,
+  running: runningSince !== null,
   state: effectiveSessionState(record, now)
 })
 
 /** Tells every open tab of the workspace that the session changed (S6). */
-const announce = Effect.fn(function* (record: Pick<SessionRecord, 'id' | 'workspaceId' | 'projectId'>) {
+export const announce = Effect.fn(function* (record: Pick<SessionRecord, 'id' | 'workspaceId' | 'projectId'>) {
   yield* (yield* LiveUpdates).sessionsChanged(record.workspaceId, { sessionId: record.id, projectId: record.projectId })
 })
 
@@ -60,7 +64,7 @@ const requireMembership = Effect.fn(function* (actorId: string, slug: string) {
 })
 
 /** The workspace, if the actor may open and revoke sessions (D13). */
-const requireManager = Effect.fn(function* (actorId: string, slug: string) {
+export const requireManager = Effect.fn(function* (actorId: string, slug: string) {
   const membership = yield* requireMembership(actorId, slug)
   if (membership.role === 'member') {
     return yield* new Forbidden({ message: 'Only workspace owners and admins can open and revoke agent sessions' })
@@ -74,6 +78,24 @@ const visibility = Effect.fn(function* (actorId: string, workspaceId: string) {
   return (record: SessionRecord) => record.targetKind === 'project' || (record.teamId !== null && teamIds.has(record.teamId))
 })
 
+export interface SessionTarget { kind: 'issue' | 'project', label: string, issueId: string | null, teamId: string | null, projectId: string | null }
+
+/** The session's target, which the actor and the acting agent must both see (not in the trash). */
+export const resolveTarget = Effect.fn(function* (actorId: string, slug: string, agent: { id: string, name: string }, input: CreateSessionInput['target']) {
+  if ('issue' in input) {
+    const issue = yield* getIssue(actorId, slug, input.issue.trim().toUpperCase())
+    if (issue.deletedAt !== null) {
+      return yield* new NotFound({ message: `${issue.identifier} is in the trash` })
+    }
+    // The session acts as the agent, which joins only the teams that existed when it was made.
+    yield* getIssue(agent.id, slug, issue.identifier).pipe(Effect.catchTag('NotFound', () =>
+      Effect.fail(new Conflict({ message: `${agent.name} is not in team ${issue.identifier.split('-')[0]}; add it to the team first` }))))
+    return { kind: 'issue', label: issue.identifier, issueId: issue.id, teamId: issue.teamId, projectId: issue.projectId } satisfies SessionTarget
+  }
+  const project = yield* getProject(actorId, slug, input.project)
+  return { kind: 'project', label: project.name, issueId: null, teamId: null, projectId: project.id } satisfies SessionTarget
+})
+
 /** Opens a session acting as `agentId`, with its token. The secret is in the result and nowhere else. */
 export const createSession = Effect.fn('sessions.create')(function* (actorId: string, slug: string, input: CreateSessionInput) {
   const workspace = yield* requireManager(actorId, slug)
@@ -81,21 +103,7 @@ export const createSession = Effect.fn('sessions.create')(function* (actorId: st
   if (!agent) {
     return yield* new NotFound({ message: 'Agent not found' })
   }
-
-  let target: { kind: 'issue' | 'project', label: string, issueId: string | null, teamId: string | null, projectId: string | null }
-  if ('issue' in input.target) {
-    const issue = yield* getIssue(actorId, slug, input.target.issue.trim().toUpperCase())
-    if (issue.deletedAt !== null) {
-      return yield* new NotFound({ message: `${issue.identifier} is in the trash` })
-    }
-    // The session acts as the agent, which joins only the teams that existed when it was made.
-    yield* getIssue(agent.id, slug, issue.identifier).pipe(Effect.catchTag('NotFound', () =>
-      Effect.fail(new Conflict({ message: `${agent.name} is not in team ${issue.identifier.split('-')[0]}; add it to the team first` }))))
-    target = { kind: 'issue', label: issue.identifier, issueId: issue.id, teamId: issue.teamId, projectId: issue.projectId }
-  } else {
-    const project = yield* getProject(actorId, slug, input.target.project)
-    target = { kind: 'project', label: project.name, issueId: null, teamId: null, projectId: project.id }
-  }
+  const target = yield* resolveTarget(actorId, slug, agent, input.target)
 
   const now = yield* Clock.currentTimeMillis
   const id = crypto.randomUUID()
@@ -139,7 +147,7 @@ export const listSessions = Effect.fn('sessions.list')(function* (actorId: strin
 })
 
 /** A session the actor can see, in the workspace. */
-const requireVisible = Effect.fn(function* (actorId: string, slug: string, id: string) {
+export const requireVisible = Effect.fn(function* (actorId: string, slug: string, id: string) {
   const { workspace } = yield* requireMembership(actorId, slug)
   const record = yield* (yield* AgentSessions).find(id)
   if (!record || record.workspaceId !== workspace.id || !(yield* visibility(actorId, workspace.id))(record)) {
@@ -157,13 +165,31 @@ export const getSession = Effect.fn('sessions.get')(function* (actorId: string, 
   return { ...toSession(record, now), activities, artifacts } satisfies SessionDetail
 })
 
-/** Ends a session as `error` with who did it, and revokes its token (owners and admins, D13). */
+/** The actor's name in the workspace, for "Revoked by …" and the like. */
+export const memberName = Effect.fn(function* (workspaceId: string, actorId: string) {
+  return (yield* (yield* Workspaces).listMembers(workspaceId)).find(m => m.id === actorId)?.name ?? 'an admin'
+})
+
+/**
+ * Ends a session as `error` with who did it, and revokes its token (owners and admins, D13).
+ * A server session's run is aborted after the state is written, and records why.
+ */
 export const revokeSession = Effect.fn('sessions.revoke')(function* (actorId: string, slug: string, id: string) {
   yield* requireManager(actorId, slug)
   const { record, workspace } = yield* requireVisible(actorId, slug, id)
   const now = yield* Clock.currentTimeMillis
-  const name = (yield* (yield* Workspaces).listMembers(workspace.id)).find(m => m.id === actorId)?.name ?? 'an admin'
-  yield* applyEvent(record.id, { type: 'revoke', reason: `Revoked by ${name}` }, now)
+  const reason = `Revoked by ${yield* memberName(workspace.id, actorId)}`
+  yield* applyEvent(record.id, { type: 'revoke', reason }, now)
+  if (record.tool === 'knbun') {
+    yield* (yield* RunRegistry).abort(record.id, reason)
+    yield* removeSessionDir(record.id)
+  }
+})
+
+/** Removes a chat's stable working directory once the session has ended (S5). */
+export const removeSessionDir = Effect.fn(function* (sessionId: string) {
+  const { sessionsDir } = yield* AgentConfig
+  yield* Effect.promise(() => rm(join(sessionsDir, sessionId), { recursive: true, force: true }).catch(() => {}))
 })
 
 /** The current record, or `ended` when it is final or the clock made it stale (written so). */
@@ -180,7 +206,7 @@ const openRecord = Effect.fn(function* (sessionId: string, now: number) {
 })
 
 /** Applies a `complete` or `revoke` event, retrying if the state moved meanwhile. */
-const applyEvent = Effect.fn(function* (sessionId: string, event: { type: 'complete', outcome: SessionOutcome, summary: string } | { type: 'revoke', reason: string }, now: number) {
+export const applyEvent = Effect.fn(function* (sessionId: string, event: { type: 'complete', outcome: SessionOutcome, summary: string } | { type: 'revoke', reason: string }, now: number) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const record = yield* openRecord(sessionId, now)
     if (record === undefined) {
@@ -252,7 +278,10 @@ export const postSessionActivity = Effect.fn('sessions.activity')(function* (ses
     if (record === 'ended') {
       return yield* new Conflict({ message: ENDED })
     }
-    const to = nextSessionState(record.state, { type: 'activity', kind: input.kind })!
+    // In a server session only an elicitation moves the state; knbun's runs move the rest (M3 S5).
+    const to = record.tool === 'knbun' && input.kind !== 'elicitation'
+      ? record.state
+      : nextSessionState(record.state, { type: 'activity', kind: input.kind })!
     const result = yield* sessions.addActivity(sessionId, record.state, to, { id: crypto.randomUUID(), kind: input.kind, body, createdAt: now }, activitiesPerSession)
     if (result === 'added') {
       yield* announce(record)

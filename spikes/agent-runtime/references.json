@@ -1,6 +1,0 @@
-[
-  { "kind": "article", "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" },
-  { "kind": "video", "url": "https://www.youtube.com/watch?v=jz7MzmzaiFQ" },
-  { "kind": "podcast", "url": "https://changelog.com/podcast/600" },
-  { "kind": "repo", "url": "https://github.com/pingdotgg/t3code" }
-]

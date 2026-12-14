@@ -114,12 +114,14 @@ export const REPO_URL_MAX = 500
 
 const HOST = '[A-Za-z0-9][A-Za-z0-9.-]*'
 const PATH = '(?!-)[\\w.-]+(?:/[\\w.-]+)*'
+/** 1–65535, no leading zero. */
+const PORT = '(?:[1-9]\\d{0,3}|[1-5]\\d{4}|6[0-4]\\d{3}|65[0-4]\\d{2}|655[0-2]\\d|6553[0-5])'
 /**
- * `https://<host>/<path>`, `ssh://[git@]<host>[:port]/<path>` or `git@<host>:<path>`. No
+ * `https://<host>/<path>`, `ssh://[git@]<host>[:port 1–65535]/<path>` or `git@<host>:<path>`. No
  * credentials, query, fragment or whitespace, and no host or path starting with `-`, so a
  * later clone can't be turned into an option or leak a token.
  */
-const REPO_URL = new RegExp(`^(?:https://${HOST}/${PATH}|ssh://(?:git@)?${HOST}(?::\\d{1,5})?/${PATH}|git@${HOST}:${PATH})$`)
+const REPO_URL = new RegExp(`^(?:https://${HOST}/${PATH}|ssh://(?:git@)?${HOST}(?::${PORT})?/${PATH}|git@${HOST}:${PATH})$`)
 
 /** A git remote the project's code lives at. */
 export const RepoUrl = Schema.String.check(

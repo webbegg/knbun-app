@@ -1,4 +1,4 @@
-import type { SessionTool } from './sessions'
+import type { ExternalSessionTool } from './sessions'
 
 /**
  * The command "Open session" copies (M2 S7, D9): it starts the tool for one run, connected
@@ -35,7 +35,7 @@ function prompt(sessionId: string, target: LaunchTarget): string {
     + `Use that server for the session: report as you go with post_session_activity, attach what you make with attach_artifact, and finish with complete_session.`
 }
 
-export function launchCommand(tool: SessionTool, { origin, token, sessionId, target }: {
+export function launchCommand(tool: ExternalSessionTool, { origin, token, sessionId, target }: {
   origin: string
   token: string
   sessionId: string

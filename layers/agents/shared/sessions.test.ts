@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveSessionState, nextSessionState, SESSION_STATES, STALE_IDLE_MS, STALE_PENDING_MS } from './sessions'
+import { ACTIVITY_KINDS, AGENT_ACTIVITY_KINDS, effectiveSessionState, EXTERNAL_SESSION_TOOLS, nextSessionState, SESSION_STATES, SESSION_TOOLS, STALE_IDLE_MS, STALE_PENDING_MS } from './sessions'
 import type { SessionEvent, SessionState } from './sessions'
 
 const events: SessionEvent[] = [
@@ -35,6 +35,8 @@ function open(e: SessionEvent): SessionState {
       return 'error'
     case 'tokenUsed':
       return 'active'
+    default:
+      throw new Error(`not an M2 event: ${e.type}`)
   }
 }
 
@@ -52,6 +54,64 @@ describe('nextSessionState (S2)', () => {
     state = nextSessionState(state, { type: 'tokenUsed' })!
     expect(state).toBe('awaitingInput')
     expect(nextSessionState(state, { type: 'activity', kind: 'response' })).toBe('active')
+  })
+})
+
+describe('nextSessionState: server-session runs (M3 S4)', () => {
+  const runEvents: SessionEvent[] = [
+    { type: 'runStarted' },
+    { type: 'runEnded', kind: 'chat', outcome: 'success' },
+    { type: 'runEnded', kind: 'chat', outcome: 'failed' },
+    { type: 'runEnded', kind: 'research', outcome: 'success' },
+    { type: 'runEnded', kind: 'research', outcome: 'failed' }
+  ]
+  const runLabel = (e: SessionEvent) => e.type === 'runEnded' ? `runEnded(${e.kind}, ${e.outcome})` : e.type
+
+  /** Every (state, run event) pair; null is refused (pending never ran) or a no-op on a final session. */
+  const runExpected: Record<SessionState, (e: SessionEvent) => SessionState | null> = {
+    pending: e => e.type === 'runStarted' ? 'active' : null,
+    active: e => e.type === 'runStarted' ? 'active' : ended('active', e),
+    awaitingInput: e => e.type === 'runStarted' ? 'active' : ended('awaitingInput', e),
+    complete: () => null,
+    error: () => null,
+    stale: () => null
+  }
+  function ended(state: SessionState, e: SessionEvent): SessionState {
+    if (e.type !== 'runEnded') throw new Error('unexpected')
+    if (e.kind === 'chat') return state
+    return e.outcome === 'success' ? 'complete' : 'error'
+  }
+
+  for (const state of SESSION_STATES) {
+    for (const event of runEvents) {
+      it(`${state} + ${runLabel(event)} → ${runExpected[state](event) ?? 'refused'}`, () => {
+        expect(nextSessionState(state, event)).toBe(runExpected[state](event))
+      })
+    }
+  }
+
+  it('takes a person\'s prompt as an activity that answers an awaiting session', () => {
+    expect(nextSessionState('awaitingInput', { type: 'activity', kind: 'prompt' })).toBe('active')
+  })
+})
+
+describe('effectiveSessionState: server sessions (M3 S4)', () => {
+  it('never reads a knbun session stale, however idle or past its expiry', () => {
+    const at = Date.UTC(2026, 11, 13, 9)
+    for (const state of ['pending', 'active', 'awaitingInput'] as const) {
+      expect(effectiveSessionState({ state, tool: 'knbun', lastCallAt: at - 100 * STALE_IDLE_MS, expiresAt: at - 1 }, at)).toBe(state)
+      expect(effectiveSessionState({ state, tool: 'claude-code', lastCallAt: at - 100 * STALE_IDLE_MS, expiresAt: at - 1 }, at)).toBe('stale')
+    }
+  })
+})
+
+describe('activity and tool lists (M3 S4)', () => {
+  it('keeps prompt out of what an agent may post, and knbun out of the external tools', () => {
+    expect(ACTIVITY_KINDS).toContain('prompt')
+    expect(AGENT_ACTIVITY_KINDS).not.toContain('prompt')
+    expect([...AGENT_ACTIVITY_KINDS, 'prompt'].sort()).toEqual([...ACTIVITY_KINDS].sort())
+    expect(SESSION_TOOLS).toContain('knbun')
+    expect(EXTERNAL_SESSION_TOOLS).toEqual(['claude-code', 'codex'])
   })
 })
 
