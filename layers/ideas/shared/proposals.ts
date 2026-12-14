@@ -102,6 +102,20 @@ export const SubmitProposalsPayload = Schema.Struct({
 })
 export type SubmitProposalsInput = typeof SubmitProposalsPayload.Type
 
+/** A proposal's payload as a person may edit it when accepting (S6), by `kind`: the S5 schema, without the stored bases. */
+export const PAYLOAD_INPUTS = {
+  enrich_project: EnrichPayload,
+  create_issues: CreateIssuesPayload,
+  new_project: NewProjectPayload,
+  discard: DiscardPayload
+} as const
+
+/** What accepting created, one entry per payload item (S6): a document, an issue or a project. */
+export type AppliedItem
+  = | { item: number, documentId: string }
+    | { item: number, issueKey: string }
+    | { item: number, projectId: string }
+
 /** The payload of a stored proposal, by shape (its `kind` is next to it). */
 export const ProposalPayload = Schema.Union([StoredEnrichPayload, CreateIssuesPayload, NewProjectPayload, DiscardPayload])
 export type ProposalPayload = typeof ProposalPayload.Type

@@ -3,8 +3,8 @@ import type { Effectful } from '#layers/core/server/db/port'
 import type { ExtractedReference } from '../../shared/references'
 import type { SessionState } from '#layers/agents/shared/sessions'
 import type { IdeaDetail, IdeaFilter, IdeaSummary } from '../../shared/domain'
-import type { IdeaState } from '../../shared/ideas'
-import type { ProposalPayload } from '../../shared/proposals'
+import type { IdeaState, ProposalKind, ProposalState } from '../../shared/ideas'
+import type { AppliedItem, ProposalPayload } from '../../shared/proposals'
 
 export interface NewIdea {
   id: string
@@ -55,6 +55,33 @@ export interface NewProposal {
   changes: readonly string[]
   axes: unknown
   payload: ProposalPayload
+}
+
+/** A proposal as the decision needs it. */
+export interface StoredProposal {
+  id: string
+  ideaId: string
+  round: number
+  kind: ProposalKind
+  state: ProposalState
+  payload: ProposalPayload
+  applied: readonly AppliedItem[]
+  applyError: string | null
+}
+
+/** What deciding a proposal writes (S6). */
+export interface ProposalDecision {
+  state: 'accepted' | 'edited' | 'rejected'
+  decidedBy: string
+  /** Epoch ms. */
+  at: number
+  rejectReason?: string | null
+  /** The payload as approved, when the person edited it. */
+  payload?: ProposalPayload
+  /** What accepting created. */
+  applied?: readonly AppliedItem[]
+  /** Also rejects the idea's other pending proposals of the round, with this reason (an accepted discard). */
+  rejectOthers?: string
 }
 
 /** What a state change writes besides the state (`undefined` leaves a column as it is). */
@@ -108,6 +135,17 @@ export interface IdeaRepository {
    * `research_doc_id`, and moves it `evaluating` → `proposed`, all together and only while it
    * is `evaluating`. False when it is not.
    */
+  /** Undefined when the idea has no such proposal. */
+  findProposal(ideaId: string, proposalId: string): Promise<StoredProposal | undefined>
+  /** The idea's proposals of `round`: what the decision rules look at. */
+  roundProposals(ideaId: string, round: number): Promise<{ id: string, kind: ProposalKind, state: ProposalState }[]>
+  /** Records what has been applied so far (and the edited payload) while the proposal stays pending; `applyError` null clears it. */
+  recordProgress(proposalId: string, progress: { applied: readonly AppliedItem[], applyError: string | null, payload?: ProposalPayload }): Promise<void>
+  /**
+   * Decides a pending proposal in one batch, only while the idea is `proposed` and the
+   * proposal is of its current round: false when it is not (decided meanwhile, a newer round).
+   */
+  decideProposal(ideaId: string, proposalId: string, decision: ProposalDecision): Promise<boolean>
   submitProposals(ideaId: string, submission: { sessionId: string, answer: string, researchDocId: string, proposals: readonly NewProposal[], at: number }): Promise<boolean>
 }
 

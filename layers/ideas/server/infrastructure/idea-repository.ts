@@ -9,6 +9,7 @@ import { agentSessionActivities, agentSessions } from '../../../agents/server/db
 import { likePattern } from '../../../docs/shared/domain'
 import { ideaProposals, ideaReferences, ideas } from '../db/schema'
 import type { IdeaDetail, IdeaFilter, IdeaProposal, IdeaSummary } from '../../shared/domain'
+import type { AppliedItem, ProposalPayload } from '../../shared/proposals'
 import type { IdeaRepository } from '../domain/ports'
 
 const isUniqueViolation = (error: unknown) =>
@@ -232,6 +233,63 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       return db.select({ id: agentSessions.id, state: agentSessions.state, runningSince: agentSessions.runningSince, createdAt: agentSessions.createdAt })
         .from(agentSessions).where(and(eq(agentSessions.targetIdeaId, id), eq(agentSessions.kind, 'evaluation')))
         .orderBy(desc(agentSessions.createdAt), desc(sql`${agentSessions}.rowid`))
+    },
+
+    async findProposal(ideaId, proposalId) {
+      const [row] = await db.select().from(ideaProposals)
+        .where(and(eq(ideaProposals.ideaId, ideaId), eq(ideaProposals.id, proposalId))).limit(1)
+      return row && {
+        id: row.id,
+        ideaId: row.ideaId,
+        round: row.round,
+        kind: row.kind,
+        state: row.state,
+        payload: parseJson(row.payload) as ProposalPayload,
+        applied: (parseJson(row.applied) ?? []) as AppliedItem[],
+        applyError: row.applyError
+      }
+    },
+
+    async roundProposals(ideaId, round) {
+      return db.select({ id: ideaProposals.id, kind: ideaProposals.kind, state: ideaProposals.state }).from(ideaProposals)
+        .where(and(eq(ideaProposals.ideaId, ideaId), eq(ideaProposals.round, round)))
+        .orderBy(asc(ideaProposals.createdAt), asc(sql`${ideaProposals}.rowid`))
+    },
+
+    async recordProgress(proposalId, { applied, applyError, payload }) {
+      await db.update(ideaProposals)
+        .set({ applied: JSON.stringify(applied), applyError, ...payload !== undefined && { payload: JSON.stringify(payload) } })
+        .where(and(eq(ideaProposals.id, proposalId), eq(ideaProposals.state, 'pending')))
+    },
+
+    async decideProposal(ideaId, proposalId, { state, decidedBy, at, rejectReason, payload, applied, rejectOthers }) {
+      // One batch (one transaction). It applies only to a pending proposal of the idea's
+      // current round while the idea is `proposed`; an accepted discard rejects the rest of
+      // the round only if its own update applied (`changes()` is that update's count).
+      const [decided] = await db.batch([
+        db.update(ideaProposals)
+          .set({
+            state,
+            decidedBy,
+            decidedAt: at,
+            rejectReason: rejectReason ?? null,
+            applyError: null,
+            ...payload !== undefined && { payload: JSON.stringify(payload) },
+            ...applied !== undefined && { applied: JSON.stringify(applied) }
+          })
+          .where(and(
+            eq(ideaProposals.id, proposalId),
+            eq(ideaProposals.ideaId, ideaId),
+            eq(ideaProposals.state, 'pending'),
+            sql`${ideaProposals.round} = (SELECT round FROM ideas WHERE id = ${ideaId} AND state = 'proposed')`
+          )),
+        ...rejectOthers === undefined
+          ? []
+          : [db.run(sql`UPDATE idea_proposals SET state = 'rejected', decided_by = ${decidedBy}, decided_at = ${at}, reject_reason = ${rejectOthers}
+              WHERE idea_id = ${ideaId} AND state = 'pending' AND id != ${proposalId}
+                AND round = (SELECT round FROM ideas WHERE id = ${ideaId}) AND changes() = 1`)]
+      ])
+      return decided.rowsAffected === 1
     },
 
     async submitProposals(ideaId, { sessionId, answer, researchDocId, proposals, at }) {

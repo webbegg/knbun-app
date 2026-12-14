@@ -3,11 +3,12 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { SessionMessagePayload } from '#layers/agents/shared/sessions'
-import { CaptureIdeaPayload, IdeaDetail, IdeaStateSchema, IdeaSummaries } from './domain'
+import { AcceptProposalPayload, CaptureIdeaPayload, IdeaDetail, IdeaStateSchema, IdeaSummaries, RejectProposalPayload } from './domain'
 
 const base = '/api/workspaces/:slug/ideas'
 const workspace = { slug: Schema.String }
 const idea = { ...workspace, ideaId: Schema.String }
+const proposal = { ...idea, proposalId: Schema.String }
 
 /**
  * A workspace's ideas (M4 S2). Any member captures and reads them; non-members get 404.
@@ -30,5 +31,13 @@ export class IdeasApi extends HttpApiGroup.make('ideas').add(
   /** "Evaluate again" (owners and admins): 409 unless the idea is `resolved` or `archived`; it is reopened and evaluated. */
   HttpApiEndpoint.post('reopen', `${base}/:ideaId/reopen`, { params: idea, success: IdeaDetail }),
   /** Answers the question an evaluation asked (owners and admins): 409 unless its session is awaiting input. */
-  HttpApiEndpoint.post('answer', `${base}/:ideaId/answer`, { params: idea, payload: SessionMessagePayload, success: IdeaDetail })
+  HttpApiEndpoint.post('answer', `${base}/:ideaId/answer`, { params: idea, payload: SessionMessagePayload, success: IdeaDetail }),
+  /**
+   * Accepts a current-round proposal (owners and admins) and applies it as the approver. 409
+   * `ProposalRevising` while the evaluation session runs, `ProposalStale`, `IdeaAlreadyUsed`,
+   * `ApplyFailed` (the proposal stays pending; accepting again applies what is missing).
+   */
+  HttpApiEndpoint.post('accept', `${base}/:ideaId/proposals/:proposalId/accept`, { params: proposal, payload: AcceptProposalPayload, success: IdeaDetail }),
+  /** Rejects a current-round proposal, with an optional reason (owners and admins); 409 `ProposalRevising` while the session runs. */
+  HttpApiEndpoint.post('reject', `${base}/:ideaId/proposals/:proposalId/reject`, { params: proposal, payload: RejectProposalPayload, success: IdeaDetail })
 ).middleware(JsonBody).middleware(Authentication) {}

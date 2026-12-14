@@ -4,7 +4,7 @@ import {
   AXIS_LEVELS, IDEA_STATES, NOTE_MAX, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS, REFERENCE_TITLE_MAX, REFERENCE_URL_MAX, REFERENCES_MAX
 } from './ideas'
 import { isHttpUrl } from './references'
-import { ProposalPayload } from './proposals'
+import { DISCARD_REASON_MAX, ProposalPayload } from './proposals'
 
 // The ideas API's schemas (M4 S2). Optional request fields are `optionalKey`: JSON has no undefined.
 
@@ -40,6 +40,22 @@ export const CaptureIdeaPayload = Schema.Struct({
 })
 export type CaptureIdeaInput = typeof CaptureIdeaPayload.Encoded
 export type CaptureIdeaData = typeof CaptureIdeaPayload.Type
+
+/**
+ * Accepting a proposal (S6). `edits` replaces payload fields (checked under S5's schema for the
+ * proposal's kind; state `edited`). `baseVersions` are the document versions the person was
+ * shown, by document id; they default to the versions stored with the proposal.
+ */
+export const AcceptProposalPayload = Schema.Struct({
+  edits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  baseVersions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number))
+})
+export type AcceptProposalInput = typeof AcceptProposalPayload.Encoded
+
+export const RejectProposalPayload = Schema.Struct({
+  reason: Schema.optionalKey(Schema.Trim.check(Schema.isMaxLength(DISCARD_REASON_MAX, { message: `Use at most ${DISCARD_REASON_MAX} characters` })))
+})
+export type RejectProposalInput = typeof RejectProposalPayload.Encoded
 
 /** Who captured it; null once their account is gone. */
 export const IdeaAuthor = Schema.Struct({ id: Schema.String, name: Schema.String })

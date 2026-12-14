@@ -13,6 +13,8 @@ export class IdeaWork extends Context.Service<IdeaWork, {
   readonly settled: () => Effect.Effect<void>
   /** The candidate projects chosen when an idea's evaluation started, so every run of it sees the same briefing. */
   readonly candidates: Map<string, readonly string[]>
+  /** Proposals being accepted or rejected right now: a second decision on one is refused (S6). */
+  readonly deciding: Set<string>
 }>()('knbun/ideas/IdeaWork') {
   static readonly layer = Layer.effect(IdeaWork, Effect.gen(function* () {
     const scope = yield* Effect.acquireRelease(Scope.make(), scope => Scope.close(scope, Exit.void))
@@ -24,7 +26,8 @@ export class IdeaWork extends Context.Service<IdeaWork, {
         yield* Effect.forkIn(Effect.ensuring(Fiber.await(fiber), Effect.sync(() => running.delete(fiber))), scope)
       }),
       settled: () => Effect.suspend(() => Effect.forEach([...running], fiber => Fiber.await(fiber), { discard: true })),
-      candidates: new Map()
+      candidates: new Map(),
+      deciding: new Set()
     })
   }))
 }

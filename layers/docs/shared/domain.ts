@@ -66,11 +66,17 @@ export const DocSearchResult = Schema.Struct({ ...DocSummary.fields, snippet: Sc
 export type DocSearchResult = typeof DocSearchResult.Type
 export const DocSearchResults = Schema.mutable(Schema.Array(DocSearchResult))
 
+/** The idea a revision came from (M4 S1, D3). */
+export const DocRevisionIdea = Schema.Struct({ id: Schema.String, title: Schema.String })
+export type DocRevisionIdea = typeof DocRevisionIdea.Type
+
 /** A revision in the history: no body, so the list stays small. */
 export const DocRevisionSummary = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   author: Schema.NullOr(DocAuthor),
+  /** The idea whose accepted proposal wrote it; null for a person's own edit. */
+  idea: Schema.NullOr(DocRevisionIdea),
   /** Epoch milliseconds. */
   createdAt: Schema.Number,
   /** Epoch milliseconds of its last coalesced save. */

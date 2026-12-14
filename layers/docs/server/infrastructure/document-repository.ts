@@ -20,6 +20,11 @@ const author = alias(users, 'author')
 const updaterColumns = { id: updater.id, name: updater.name, kind: updater.kind }
 const creatorColumns = { id: creator.id, name: creator.name, kind: creator.kind }
 const revisionAuthor = { id: author.id, name: author.name, kind: author.kind }
+// The idea a revision cites: a scalar subquery on the table's name, not a schema import. The
+// ideas layer sits on docs (D2), so this layer must not load its schema; no foreign key
+// points here either (a deleted idea nulls `idea_id`).
+const revisionIdeaTitle = sql<string | null>`(SELECT i.title FROM ideas i WHERE i.id = ${documentRevisions.ideaId})`
+const toIdea = (ideaId: string | null, title: string | null) => ideaId === null || title === null ? null : { id: ideaId, title }
 /** A left join with no user gives null (the account is gone). */
 const toAuthor = (row: { id: string, name: string, kind: 'human' | 'agent' } | null): DocAuthor | null =>
   row === null ? null : { id: row.id, name: row.name, kind: row.kind }
@@ -93,7 +98,7 @@ export function createDocumentRepository(db: Db): DocumentRepository {
     },
 
     async latestRevision(documentId) {
-      const [row] = await db.select({ id: documentRevisions.id, authorId: documentRevisions.authorId, createdAt: documentRevisions.createdAt })
+      const [row] = await db.select({ id: documentRevisions.id, authorId: documentRevisions.authorId, ideaId: documentRevisions.ideaId, createdAt: documentRevisions.createdAt })
         .from(documentRevisions)
         .where(eq(documentRevisions.documentId, documentId))
         .orderBy(desc(documentRevisions.createdAt), desc(sql`rowid`))
@@ -101,7 +106,7 @@ export function createDocumentRepository(db: Db): DocumentRepository {
       return row && { ...row, createdAt: row.createdAt.getTime() }
     },
 
-    async create({ id, workspaceId, projectId, parentId, kind, title, body, authorId, at }, max) {
+    async create({ id, workspaceId, projectId, parentId, kind, title, body, authorId, ideaId = null, at }, max) {
       // One batch (one transaction): the count guard and the insert are one statement, so
       // concurrent creates can't go over the cap, and the first revision lands with it.
       try {
@@ -109,8 +114,8 @@ export function createDocumentRepository(db: Db): DocumentRepository {
           db.run(sql`INSERT INTO documents (id, workspace_id, project_id, parent_id, kind, title, body, version, created_by, updated_by, created_at, updated_at)
             SELECT ${id}, ${workspaceId}, ${projectId}, ${parentId}, ${kind}, ${title}, ${body}, 1, ${authorId}, ${authorId}, ${at}, ${at}
             WHERE (SELECT count(*) FROM documents WHERE workspace_id = ${workspaceId}) < ${max}`),
-          db.run(sql`INSERT INTO document_revisions (id, document_id, title, body, author_id, created_at, updated_at)
-            SELECT ${crypto.randomUUID()}, ${id}, ${title}, ${body}, ${authorId}, ${at}, ${at}
+          db.run(sql`INSERT INTO document_revisions (id, document_id, title, body, author_id, idea_id, created_at, updated_at)
+            SELECT ${crypto.randomUUID()}, ${id}, ${title}, ${body}, ${authorId}, ${ideaId}, ${at}, ${at}
             WHERE EXISTS (SELECT 1 FROM documents WHERE id = ${id})`)
         ])
         return inserted.rowsAffected > 0 ? 'created' : 'full'
@@ -134,8 +139,8 @@ export function createDocumentRepository(db: Db): DocumentRepository {
             .set({ ...fields, version: version + 1, updatedBy: authorId, updatedAt: new Date(at) })
             .where(current),
           revision.type === 'insert'
-            ? db.run(sql`INSERT INTO document_revisions (id, document_id, title, body, author_id, created_at, updated_at)
-                SELECT ${revision.id}, ${id}, ${revision.title}, ${revision.body}, ${authorId}, ${at}, ${at}
+            ? db.run(sql`INSERT INTO document_revisions (id, document_id, title, body, author_id, idea_id, created_at, updated_at)
+                SELECT ${revision.id}, ${id}, ${revision.title}, ${revision.body}, ${authorId}, ${revision.ideaId ?? null}, ${at}, ${at}
                 WHERE ${updateApplied}`)
             : revision.type === 'coalesce'
               ? db.update(documentRevisions)
@@ -175,6 +180,8 @@ export function createDocumentRepository(db: Db): DocumentRepository {
         id: documentRevisions.id,
         title: documentRevisions.title,
         author: revisionAuthor,
+        ideaId: documentRevisions.ideaId,
+        ideaTitle: revisionIdeaTitle,
         createdAt: documentRevisions.createdAt,
         updatedAt: documentRevisions.updatedAt
       })
@@ -182,7 +189,7 @@ export function createDocumentRepository(db: Db): DocumentRepository {
         .leftJoin(author, eq(author.id, documentRevisions.authorId))
         .where(eq(documentRevisions.documentId, documentId))
         .orderBy(desc(documentRevisions.createdAt), desc(sql`document_revisions.rowid`))
-      return rows.map(row => ({ ...row, author: toAuthor(row.author), createdAt: row.createdAt.getTime(), updatedAt: row.updatedAt.getTime() }))
+      return rows.map(({ ideaId, ideaTitle, ...row }) => ({ ...row, author: toAuthor(row.author), idea: toIdea(ideaId, ideaTitle), createdAt: row.createdAt.getTime(), updatedAt: row.updatedAt.getTime() }))
     },
 
     async findRevision(documentId, id) {
@@ -191,6 +198,8 @@ export function createDocumentRepository(db: Db): DocumentRepository {
         title: documentRevisions.title,
         body: documentRevisions.body,
         author: revisionAuthor,
+        ideaId: documentRevisions.ideaId,
+        ideaTitle: revisionIdeaTitle,
         createdAt: documentRevisions.createdAt,
         updatedAt: documentRevisions.updatedAt
       })
@@ -198,7 +207,11 @@ export function createDocumentRepository(db: Db): DocumentRepository {
         .leftJoin(author, eq(author.id, documentRevisions.authorId))
         .where(and(eq(documentRevisions.documentId, documentId), eq(documentRevisions.id, id)))
         .limit(1)
-      return row && { ...row, author: toAuthor(row.author), createdAt: row.createdAt.getTime(), updatedAt: row.updatedAt.getTime() }
+      if (!row) {
+        return undefined
+      }
+      const { ideaId, ideaTitle, ...revision } = row
+      return { ...revision, author: toAuthor(revision.author), idea: toIdea(ideaId, ideaTitle), createdAt: revision.createdAt.getTime(), updatedAt: revision.updatedAt.getTime() }
     }
   }
 }

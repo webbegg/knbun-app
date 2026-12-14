@@ -82,8 +82,17 @@ export const getDoc = Effect.fn('docs.get')(function* (actorId: string, slug: st
   return yield* requireDoc(workspace.id, id)
 })
 
+/**
+ * What a use-case caller (not the public API) may add to a write: `ideaId`, the idea an
+ * accepted proposal comes from (M4 S1, D3). A write carrying it always records a new
+ * revision, and no later write coalesces into that revision.
+ */
+export interface WriteOptions {
+  ideaId?: string
+}
+
 /** Any member may. The workspace's documents are capped (DocsLimits). Records the first revision. */
-export const createDoc = Effect.fn('docs.create')(function* (actorId: string, slug: string, data: NewDocInput) {
+export const createDoc = Effect.fn('docs.create')(function* (actorId: string, slug: string, data: NewDocInput, options: WriteOptions = {}) {
   const { workspace } = yield* requireMember(actorId, slug)
   const projectId = data.projectId ?? null
   if (projectId !== null) {
@@ -105,6 +114,7 @@ export const createDoc = Effect.fn('docs.create')(function* (actorId: string, sl
       title: data.title,
       body: data.body ?? '',
       authorId: actorId,
+      ideaId: options.ideaId ?? null,
       at: yield* Clock.currentTimeMillis
     }, maxDocsPerWorkspace)
     if (result === 'full') {
@@ -121,10 +131,11 @@ export const createDoc = Effect.fn('docs.create')(function* (actorId: string, sl
 
 /**
  * Any member may. A title or body change records a revision, or updates the actor's own
- * latest one if it is less than REVISION_COALESCE_MS old (never for a restore). A stale
+ * latest one if it is less than REVISION_COALESCE_MS old (never for a restore, never for a
+ * write carrying `options.ideaId`, and never into a revision that carries an idea). A stale
  * `version` is a conflict; nothing changed is a no-op.
  */
-export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, slug: string, id: string, patch: DocChanges) {
+export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, slug: string, id: string, patch: DocChanges, options: WriteOptions = {}) {
   const { workspace } = yield* requireMember(actorId, slug)
   const { doc, changed } = yield* serialized(Effect.gen(function* () {
     const docs = yield* Docs
@@ -156,9 +167,9 @@ export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, sl
     if (write.title !== undefined || write.body !== undefined) {
       const text = { title: write.title ?? doc.title, body: write.body ?? doc.body }
       const latest = yield* docs.latestRevision(doc.id)
-      const coalesce = !patch.restore && latest !== undefined && latest.authorId === actorId
-        && write.at - latest.createdAt < REVISION_COALESCE_MS
-      revision = coalesce ? { type: 'coalesce', id: latest.id, ...text } : { type: 'insert', id: crypto.randomUUID(), ...text }
+      const coalesce = !patch.restore && options.ideaId === undefined && latest !== undefined && latest.ideaId === null
+        && latest.authorId === actorId && write.at - latest.createdAt < REVISION_COALESCE_MS
+      revision = coalesce ? { type: 'coalesce', id: latest.id, ...text } : { type: 'insert', id: crypto.randomUUID(), ...text, ideaId: options.ideaId ?? null }
     }
     // Under the lock nothing else in this process writes documents; a cascade (a project or
     // workspace delete) may have removed it since it was read, and the guarded write is a
