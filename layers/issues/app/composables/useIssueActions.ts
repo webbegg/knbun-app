@@ -51,6 +51,7 @@ export function useIssueActions({ update, remove, readOnly }: IssueContext, targ
 
   registerCommands('issues:actions', () => {
     const none = targets().length === 0
+    const disabledReason = 'Focus or select an issue first'
     return {
       id: 'issue',
       label: 'Issues',
@@ -65,11 +66,12 @@ export function useIssueActions({ update, remove, readOnly }: IssueContext, targ
               icon: { state: 'i-lucide-circle-dot', priority: 'i-lucide-signal-high', assignee: 'i-lucide-user-round', project: 'i-lucide-box' }[kind],
               shortcut: PROPERTY_META[kind].shortcut,
               disabled: none,
+              disabledReason,
               onSelect: () => openPicker(kind)
             })),
-            { id: 'issue-labels', label: `${LABEL_META.label}…`, icon: 'i-lucide-tag', shortcut: LABEL_META.shortcut, disabled: none, onSelect: openLabels },
-            { id: 'issue-assign-me', label: 'Assign to me', icon: 'i-lucide-user-round-check', shortcut: 'i', disabled: none, onSelect: assignToMe },
-            { id: 'issue-delete', label: 'Delete issue', icon: 'i-lucide-trash-2', shortcut: 'meta_backspace', disabled: none, onSelect: () => remove(targets()) }
+            { id: 'issue-labels', label: `${LABEL_META.label}…`, icon: 'i-lucide-tag', shortcut: LABEL_META.shortcut, disabled: none, disabledReason, onSelect: openLabels },
+            { id: 'issue-assign-me', label: 'Assign to me', icon: 'i-lucide-user-round-check', shortcut: 'i', disabled: none, disabledReason, onSelect: assignToMe },
+            { id: 'issue-delete', label: 'Delete issue', icon: 'i-lucide-trash-2', shortcut: 'meta_backspace', disabled: none, disabledReason, onSelect: () => remove(targets()) }
           ]
     }
   })

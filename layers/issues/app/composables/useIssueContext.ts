@@ -157,6 +157,7 @@ export function provideIssueContext(team: ComputedRef<TeamWithStates>) {
       icon: 'i-lucide-undo-2',
       shortcut: 'meta_z',
       disabled: !lastUndo.value,
+      disabledReason: 'Nothing to undo',
       onSelect: () => lastUndo.value?.run()
     }]
   }))

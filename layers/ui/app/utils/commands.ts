@@ -11,6 +11,8 @@ export interface Command {
   /** defineShortcuts key: `c`, sequence `g-i`, combo `meta_k`. */
   shortcut?: string
   disabled?: boolean
+  /** Why the command can't run now ("Nothing to undo"); shown in the palette while disabled. */
+  disabledReason?: string
   to?: string
   onSelect?: () => void
 }
@@ -49,6 +51,20 @@ export interface ShortcutConflict {
   commands: string[]
 }
 
+/**
+ * How long the second key of a sequence (`g` then `d`) is awaited. Feeds both defineShortcuts'
+ * `chainDelay` and the next-keys strip, so the strip never outlives the sequence.
+ */
+export const SEQUENCE_WINDOW_MS = 1500
+
+/** Keys typed inside an open menu, listbox or dialog belong to it, never to the page behind it. */
+export const insideOverlay = (active: Element | null | undefined) =>
+  !!active?.closest('[role="menu"], [role="listbox"], [role="dialog"]')
+
+/** Focus is in something that takes text, where single-key shortcuts don't fire. */
+export const typingTarget = (active: Element | null | undefined) =>
+  !!active && (active.matches('input, textarea, select') || (active as HTMLElement).isContentEditable)
+
 export function shortcutToKbds(shortcut: string): string[] {
   return shortcut
     .split(/[-_]/)
@@ -57,6 +73,36 @@ export function shortcutToKbds(shortcut: string): string[] {
 
 export function sortGroups(groups: CommandGroup[]): CommandGroup[] {
   return [...groups].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label))
+}
+
+/** A command as the palette lists it (the component adds `onSelect`). A disabled command shows why. */
+export function paletteItem(command: Command) {
+  return {
+    id: command.id,
+    label: command.label,
+    icon: command.icon,
+    suffix: command.disabled && command.disabledReason ? command.disabledReason : command.suffix,
+    disabled: command.disabled,
+    kbds: command.shortcut ? shortcutToKbds(command.shortcut) : undefined
+  }
+}
+
+/**
+ * The keys that can follow `firstKey` in a sequence, for the next-keys strip: enabled commands only,
+ * in palette order, a key listed once under the first enabled command that claims it (as `collectShortcuts`).
+ */
+export function nextKeys(groups: CommandGroup[], firstKey: string): { key: string, label: string }[] {
+  const seen = new Map<string, string>()
+  for (const group of sortGroups(groups)) {
+    for (const command of group.items) {
+      const [first, second, ...rest] = command.shortcut?.split('-') ?? []
+      if (command.disabled || first !== firstKey || !second || rest.length || seen.has(second)) {
+        continue
+      }
+      seen.set(second, command.label)
+    }
+  }
+  return [...seen].map(([key, label]) => ({ key: shortcutToKbds(key)[0]!, label }))
 }
 
 /**

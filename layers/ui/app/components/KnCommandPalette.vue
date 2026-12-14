@@ -48,12 +48,7 @@ const paletteGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() =>
     id: group.id,
     label: group.label,
     items: group.items.map(command => ({
-      id: command.id,
-      label: command.label,
-      icon: command.icon,
-      suffix: command.suffix,
-      disabled: command.disabled,
-      kbds: command.shortcut ? shortcutToKbds(command.shortcut) : undefined,
+      ...paletteItem(command),
       onSelect: () => {
         selecting = true
         open.value = false
@@ -65,17 +60,16 @@ const paletteGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() =>
 
 // Keys typed inside an open menu, listbox or dialog belong to it (menu typeahead,
 // a modal's own buttons), never to the page behind it.
-const insideOverlay = () => !!document.activeElement?.closest('[role="menu"], [role="listbox"], [role="dialog"]')
-
 const bindings = computed(() => {
-  const { shortcuts, conflicts } = collectShortcuts(groups.value, (command: Command) => runCommand(command), insideOverlay)
+  const { shortcuts, conflicts } = collectShortcuts(groups.value, (command: Command) => runCommand(command), () => insideOverlay(document.activeElement))
   if (import.meta.dev && conflicts.length) {
     console.warn('[knbun] shortcut conflicts', conflicts)
   }
   return shortcuts
 })
 
-defineShortcuts(bindings)
+// The same window as the next-keys strip (KnNextKeys), so the strip never outlives the sequence.
+defineShortcuts(bindings, { chainDelay: SEQUENCE_WINDOW_MS })
 
 registerShortcutHints('ui:general', {
   id: 'ui:general',

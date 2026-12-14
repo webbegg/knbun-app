@@ -9,12 +9,12 @@ Small icons that carry meaning through colour and shape: issue priority, workflo
 - `IssuePriorityIcon`: `priority` (0 none, 1 urgent, 2–4 high to low).
 - `WorkflowStateIcon`: the workflow state's type and colour.
 - `ProjectStatusIcon`: `status`.
-- `ProjectHealthBadge`: `health` (or `null` for "No updates"), `iconOnly`.
-- `ProjectProgress`: `progress`, `withCounts`.
+- `ProjectHealthBadge`: `health` (or `null` for "No updates"), `iconOnly`, `focusable` (default `true`).
+- `ProjectProgress`: `progress`, `withCounts`, `focusable` (default `true`).
 
 Their colours come from shared domain data (`PROJECT_STATUSES`, `PROJECT_HEALTHS`, workflow states in `layers/*/shared/`), not from tokens; the server and MCP use the same data.
 
-`ProjectHealthBadge` and `ProjectProgress` explain themselves with the native `title` on hover.
+`ProjectHealthBadge` and `ProjectProgress` explain themselves with a `UTooltip` that shows on hover and on keyboard focus (they are focusable). Inside a link, such as a projects list row, pass `:focusable="false"` so no focusable element sits inside the link; the tooltip then shows on hover only. Classes passed by the caller land on the inner trigger span.
 
 ## Use it when
 

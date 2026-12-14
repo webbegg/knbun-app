@@ -205,13 +205,19 @@ registerCommands('projects:page', () => ({
             role="cell"
             class="hidden w-24 sm:block"
           >
-            <ProjectHealthBadge :health="project.health" />
+            <ProjectHealthBadge
+              :health="project.health"
+              :focusable="false"
+            />
           </span>
           <span
             role="cell"
             class="w-28"
           >
-            <ProjectProgress :progress="project.progress" />
+            <ProjectProgress
+              :progress="project.progress"
+              :focusable="false"
+            />
           </span>
         </NuxtLink>
       </div>
