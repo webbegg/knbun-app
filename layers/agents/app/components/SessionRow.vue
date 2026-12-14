@@ -4,11 +4,11 @@ import type { Session } from '#layers/agents/shared/sessions'
 /** One session in a list: state, target, agent and tool, last activity. Opens it in the Workbench. */
 const props = defineProps<{ session: Session }>()
 const { slug } = useCurrentWorkspace()
-const state = computed(() => SESSION_STATE_DISPLAY[props.session.state])
+const state = computed(() => sessionStateDisplay(props.session))
 const when = computed(() => formatRelativeTime(props.session.lastActivity?.createdAt ?? props.session.createdAt))
 /** "Claude in Codex", or for a session knbun runs, "knbun chat" / "knbun research" (M3). */
 const where = computed(() => props.session.tool === 'knbun'
-  ? `knbun ${props.session.kind}${props.session.running ? ' · working…' : ''}`
+  ? `knbun ${props.session.kind}`
   : `${props.session.agent.name} in ${TOOL_NAMES[props.session.tool]}`)
 </script>
 

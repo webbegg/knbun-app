@@ -32,7 +32,7 @@ async function askRevoke(asking: boolean) {
   await nextTick()
   ;(asking ? cancelButton : revokeButton).value?.$el.focus()
 }
-const state = computed(() => session.value ? SESSION_STATE_DISPLAY[session.value.state] : null)
+const state = computed(() => session.value ? sessionStateDisplay(session.value) : null)
 /** A session knbun runs shows a conversation instead of an activity log (M3 S8). */
 const isServer = computed(() => session.value?.tool === 'knbun')
 const canManage = computed(() => shell.value !== undefined && shell.value.role !== 'member')
