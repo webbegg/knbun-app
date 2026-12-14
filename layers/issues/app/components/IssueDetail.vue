@@ -49,6 +49,9 @@ const trail = computed(() => issueTrail({
 
 useHead({ title: () => `${props.issue.identifier} ${props.issue.title}` })
 
+// Header actions other layers add (e.g. agents' "Open session").
+const extraActions = issueActions()
+
 const teamIssuesPath = computed(() => `/${slug.value}/team/${props.team.key}`)
 
 // While the help sheet is open, Esc belongs to it.
@@ -75,6 +78,17 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
       <UDashboardNavbar>
         <template #title>
           <AppBreadcrumb :items="trail" />
+        </template>
+        <template
+          v-if="extraActions.length && !issue.deletedAt"
+          #right
+        >
+          <component
+            :is="action.component"
+            v-for="action in extraActions"
+            :key="action.id"
+            :identifier="issue.identifier"
+          />
         </template>
       </UDashboardNavbar>
     </template>
