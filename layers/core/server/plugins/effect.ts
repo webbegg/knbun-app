@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import { makeApp } from '#layers/core/server/app'
 import { DatabaseUnavailable, Db } from '#layers/core/server/db/service'
-import { LiveAgentRuntime } from '#layers/agents/server/agent/live-runtime'
+import { liveAgentRuntime } from '#layers/agents/server/agent/live-runtime'
 
 // Builds the Effect app from the live Nitro values: the database and its migrations, the
 // event bus, the rate limiters and the session cookie all live in it.
@@ -21,7 +21,7 @@ export default defineNitroPlugin((nitro) => {
       secret: String(agent.secret ?? ''),
       mcpUrl: String(agent.mcpUrl ?? ''),
       reposDir: String(agent.reposDir ?? ''),
-      runtime: LiveAgentRuntime
+      runtime: liveAgentRuntime({ claudePath: String(agent.claudePath ?? '') })
     }
   })
   setEffectApp(app)

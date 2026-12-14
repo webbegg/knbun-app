@@ -181,6 +181,15 @@ Signups are limited to 10 attempts per hour per address. Failed logins are limit
 
 - `NUXT_TRUST_PROXY=true`: set it only behind a reverse proxy that appends the client's address to `X-Forwarded-For`. Then the last entry is used. Without it, every client looks like the proxy; with it and no proxy, clients could spoof their address.
 
+### knbun's own agent
+
+knbun can run Claude itself, in the knbun process, for chats and research (Settings › Agents › Built-in agent). Each run calls this server's own `/mcp` with a short session token, reads the project's code from a local checkout, and is capped per run, per workspace per day, and at 3 runs per process.
+
+- `NUXT_AGENT_SECRET`: at least 32 characters; encrypts a stored Anthropic API key. Without it only this computer's Claude login (`claude` signed in) works. Changing it makes a stored key unusable: enter it again.
+- `NUXT_AGENT_MCP_URL`: how runs reach this server's `/mcp`, a loopback URL. By default `http://localhost:<PORT or NITRO_PORT or 3000>/mcp`. Under `pnpm dev --port N` no `PORT` reaches the server, so set it to `http://localhost:N/mcp`.
+- `NUXT_AGENT_REPOS_DIR`: where project checkouts go; default `~/.cache/knbun/repos`. Checkouts use this computer's own Git credentials.
+- `NUXT_AGENT_CLAUDE_PATH`: the SDK's native `claude` binary. By default it is found in this app's `node_modules` from the directory the server runs in, so run `node .output/server/index.mjs` from the repository (the build doesn't copy the 300 MB binary).
+
 ### Live updates
 
 Each open tab keeps one server-sent event stream (`/api/workspaces/:slug/events`). Two things follow:

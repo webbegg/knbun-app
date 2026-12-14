@@ -13,7 +13,10 @@ export default defineNuxtConfig({
       // How runs reach this server's own /mcp (NUXT_AGENT_MCP_URL): a loopback URL. Empty means
       // http://localhost:<PORT or NITRO_PORT or 3000>/mcp, read at run time. Under
       // `pnpm dev --port N` (no PORT reaches Nitro), set it to http://localhost:N/mcp.
-      mcpUrl: ''
+      mcpUrl: '',
+      // The Claude Agent SDK's native `claude` binary (NUXT_AGENT_CLAUDE_PATH). Empty: found in
+      // this app's node_modules, from the directory the server runs in.
+      claudePath: ''
     }
   }
 })

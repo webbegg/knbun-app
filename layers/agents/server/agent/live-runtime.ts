@@ -1,3 +1,6 @@
+import { realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { Effect, Layer, Result, Stream } from 'effect'
 import type { HookCallback, Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { AgentRuntime, RuntimeFailed } from './runtime'
@@ -8,8 +11,33 @@ import type { RuntimeContent, RuntimeMessage, RuntimeOptions } from './runtime'
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+/**
+ * The SDK's native `claude` binary: `NUXT_AGENT_CLAUDE_PATH` when set, else the SDK's
+ * platform package found from the app's own `node_modules` (under `cwd`). A production
+ * build ships only the SDK's `sdk.mjs`, which can't find the binary from `.output` (the
+ * 300 MB binary is not copied there). Undefined: let the SDK look for itself.
+ */
+export function claudeExecutable(configured: string, cwd: string = process.cwd()): string | undefined {
+  if (configured.trim() !== '') return configured.trim()
+  const binary = process.platform === 'win32' ? 'claude.exe' : 'claude'
+  try {
+    const sdkEntry = realpathSync(createRequire(join(cwd, 'package.json')).resolve('@anthropic-ai/claude-agent-sdk'))
+    const fromSdk = createRequire(sdkEntry)
+    for (const suffix of [`${process.platform}-${process.arch}`, `${process.platform}-${process.arch}-musl`]) {
+      try {
+        return fromSdk.resolve(`@anthropic-ai/claude-agent-sdk-${suffix}/${binary}`)
+      } catch {
+        // Not this variant.
+      }
+    }
+  } catch {
+    // No SDK under `cwd`.
+  }
+  return undefined
+}
+
 /** The SDK's options for a run: always no settings files and no prompting (anything not allowed is denied). */
-export function sdkOptions(options: RuntimeOptions, abortController: AbortController): Options {
+export function sdkOptions(options: RuntimeOptions, abortController: AbortController, claudePath?: string): Options {
   const guard = options.preToolUse
   const preToolUse: HookCallback | undefined = guard && (async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {}
@@ -29,6 +57,7 @@ export function sdkOptions(options: RuntimeOptions, abortController: AbortContro
     maxBudgetUsd: options.maxBudgetUsd,
     env: { ...options.env },
     abortController,
+    ...claudePath === undefined ? {} : { pathToClaudeCodeExecutable: claudePath },
     ...options.systemPrompt === undefined ? {} : { systemPrompt: options.systemPrompt },
     ...options.resume === undefined ? {} : { resume: options.resume },
     ...options.mcpServers === undefined
@@ -77,28 +106,33 @@ export function toRuntimeMessage(sdk: SDKMessage): RuntimeMessage | undefined {
 /**
  * Each run is one `query`. Interrupting the stream aborts it and waits for the SDK to end
  * its child process. The SDK is imported on first use, so tests never load it.
+ * `claudePath` is `agent.claudePath` (NUXT_AGENT_CLAUDE_PATH), resolved once.
  */
-export const LiveAgentRuntime = Layer.succeed(AgentRuntime, AgentRuntime.of({
-  run: options => Stream.unwrap(Effect.gen(function* () {
-    const { query } = yield* Effect.tryPromise({
-      try: () => import('@anthropic-ai/claude-agent-sdk'),
-      catch: error => new RuntimeFailed({ message: `The Claude Agent SDK could not be loaded: ${message(error)}` })
-    })
-    const abortController = new AbortController()
-    const run = yield* Effect.try({
-      try: () => query({ prompt: options.prompt, options: sdkOptions(options, abortController) }),
-      catch: error => new RuntimeFailed({ message: message(error) })
-    })
-    yield* Effect.addFinalizer(() => Effect.promise(async () => {
-      abortController.abort()
-      run.close()
-      await run.return(undefined).catch(() => {})
-    }))
-    return Stream.fromAsyncIterable(run, error => new RuntimeFailed({ message: message(error) })).pipe(
-      Stream.filterMap((sdk) => {
-        const mapped = toRuntimeMessage(sdk)
-        return mapped === undefined ? Result.failVoid : Result.succeed(mapped)
-      })
-    )
+export const liveAgentRuntime = (configured: { claudePath: string }) => Layer.sync(AgentRuntime, () => {
+  let claudePath: string | undefined | null = null
+  const binary = () => claudePath === null ? (claudePath = claudeExecutable(configured.claudePath)) : claudePath
+  return AgentRuntime.of({ run: options => runQuery(options, binary()) })
+})
+
+const runQuery = (options: RuntimeOptions, claudePath: string | undefined) => Stream.unwrap(Effect.gen(function* () {
+  const { query } = yield* Effect.tryPromise({
+    try: () => import('@anthropic-ai/claude-agent-sdk'),
+    catch: error => new RuntimeFailed({ message: `The Claude Agent SDK could not be loaded: ${message(error)}` })
+  })
+  const abortController = new AbortController()
+  const run = yield* Effect.try({
+    try: () => query({ prompt: options.prompt, options: sdkOptions(options, abortController, claudePath) }),
+    catch: error => new RuntimeFailed({ message: message(error) })
+  })
+  yield* Effect.addFinalizer(() => Effect.promise(async () => {
+    abortController.abort()
+    run.close()
+    await run.return(undefined).catch(() => {})
   }))
+  return Stream.fromAsyncIterable(run, error => new RuntimeFailed({ message: message(error) })).pipe(
+    Stream.filterMap((sdk) => {
+      const mapped = toRuntimeMessage(sdk)
+      return mapped === undefined ? Result.failVoid : Result.succeed(mapped)
+    })
+  )
 }))

@@ -1,6 +1,6 @@
 # Agent runtime spike (M0)
 
-This spike checked whether the Claude Agent SDK can run knbun's agents on the owner's workstation, using the Claude subscription login. It ran on 2026-12-12 with `@anthropic-ai/claude-agent-sdk` 0.3.345, model `sonnet` (which resolves to `claude-sonnet-5-5`), Node 26 and Linux x64. The scripts are in `spikes/agent-runtime/` and each run's report is in `spikes/agent-runtime/out/*.json`. Each script ran once, and its report was committed as it came out.
+This spike checked whether the Claude Agent SDK can run knbun's agents on the owner's workstation, using the Claude subscription login. It ran on 2026-12-12 with `@anthropic-ai/claude-agent-sdk` 0.3.345, model `sonnet` (which resolves to `claude-sonnet-5-5`), Node 26 and Linux x64. The scripts were in `spikes/agent-runtime/` and each run's report in `spikes/agent-runtime/out/*.json`; M3 removed them once its runner replaced them, so read them at the last commit that held them, [`b31c4d1`](https://github.com/webbegg/knbun-app/tree/b31c4d1/spikes/agent-runtime). Each script ran once, and its report was committed as it came out.
 
 > **Re-running `04-mcp.ts`:** the SDK's `tool()` takes a zod schema, and zod is a peer dependency of the SDK (as is `@modelcontextprotocol/sdk`). The app dropped both in the Effect migration (D13), so install them first: `pnpm add -D zod @modelcontextprotocol/sdk`. The other scripts run as they are.
 

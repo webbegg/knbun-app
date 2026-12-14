@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import { sdkOptions, toRuntimeMessage } from './live-runtime'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { claudeExecutable, sdkOptions, toRuntimeMessage } from './live-runtime'
 import type { RuntimeOptions } from './runtime'
 
 const base: RuntimeOptions = {
@@ -38,6 +40,22 @@ describe('sdkOptions', () => {
     const call = (tool_name: string) => hook({ hook_event_name: 'PreToolUse', tool_name, tool_input: {}, tool_use_id: 't', session_id: 's', transcript_path: '', cwd: '/work' } as never, 't', { signal })
     expect(await call('Read')).toEqual({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'outside' } })
     expect(await call('WebFetch')).toEqual({})
+  })
+})
+
+describe('claudeExecutable', () => {
+  it('prefers NUXT_AGENT_CLAUDE_PATH, else finds the SDK\'s native binary from the app\'s own node_modules', () => {
+    expect(claudeExecutable('/opt/claude/bin/claude')).toBe('/opt/claude/bin/claude')
+    // A production build ships only sdk.mjs; the binary stays in the app's node_modules (M3 L-T5).
+    const found = claudeExecutable('', process.cwd())
+    expect(found).toMatch(/claude-agent-sdk-[a-z0-9-]+\/claude(\.exe)?$/)
+    expect(existsSync(found!)).toBe(true)
+    expect(claudeExecutable('', tmpdir())).toBeUndefined()
+  })
+
+  it('passes it to the SDK when known', () => {
+    expect(sdkOptions(base, new AbortController(), '/x/claude').pathToClaudeCodeExecutable).toBe('/x/claude')
+    expect(sdkOptions(base, new AbortController())).not.toHaveProperty('pathToClaudeCodeExecutable')
   })
 })
 
