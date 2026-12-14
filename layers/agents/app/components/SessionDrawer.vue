@@ -17,7 +17,13 @@ const open = computed({
     }
   }
 })
-const canRevoke = computed(() => shell.value?.role !== 'member' && session.value !== undefined && !isFinalSessionState(session.value.state))
+const canRevoke = computed(() => shell.value !== undefined && shell.value.role !== 'member'
+  && session.value !== undefined && !isFinalSessionState(session.value.state))
+/** Revoking can't be undone and cuts a running agent off, so it takes a second click. */
+const confirmingRevoke = ref(false)
+watch(sessionId, () => {
+  confirmingRevoke.value = false
+})
 const state = computed(() => session.value ? SESSION_STATE_DISPLAY[session.value.state] : null)
 const question = computed(() => session.value?.state === 'awaitingInput' ? session.value.lastActivity : null)
 const projectName = computed(() => shell.value?.projects.find(p => p.id === session.value?.projectId)?.name)
@@ -37,12 +43,13 @@ function artifactLink(artifact: SessionArtifact): { to: string, external: boolea
   return null
 }
 
-async function confirmRevoke() {
+async function revokeSession() {
   if (!session.value) {
     return
   }
   try {
     await revoke.mutateAsync(session.value.id)
+    confirmingRevoke.value = false
     toast.add({ title: 'Session revoked', description: 'Its token stops working now.', icon: 'i-lucide-key-round' })
   } catch (cause) {
     const failure = cause as { data?: { message?: string } }
@@ -185,7 +192,7 @@ async function confirmRevoke() {
         </section>
 
         <div
-          v-if="canRevoke"
+          v-if="canRevoke && !confirmingRevoke"
           class="flex justify-end"
         >
           <UButton
@@ -193,9 +200,33 @@ async function confirmRevoke() {
             label="Revoke session"
             color="error"
             variant="subtle"
-            :loading="revoke.isLoading.value"
-            @click="confirmRevoke"
+            @click="confirmingRevoke = true"
           />
+        </div>
+        <div
+          v-else-if="canRevoke"
+          class="space-y-2 rounded-md border border-error/40 p-3"
+          role="alertdialog"
+          aria-label="Revoke this session?"
+        >
+          <p class="text-small">
+            Revoke this session? Its token stops working at once and the agent is cut off. This can't be undone.
+          </p>
+          <div class="flex justify-end gap-2">
+            <UButton
+              label="Cancel"
+              color="neutral"
+              variant="subtle"
+              @click="confirmingRevoke = false"
+            />
+            <UButton
+              icon="i-lucide-octagon-x"
+              label="Revoke"
+              color="error"
+              :loading="revoke.isLoading.value"
+              @click="revokeSession"
+            />
+          </div>
         </div>
       </div>
     </template>

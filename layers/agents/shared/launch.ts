@@ -10,6 +10,12 @@ import type { SessionTool } from './sessions'
 
 export type LaunchTarget = { kind: 'issue', identifier: string } | { kind: 'project' }
 
+/**
+ * The one-run server's name: not "knbun", which people save with a regular agent token
+ * (Settings › Agents); with the same name, one would shadow the other.
+ */
+export const SESSION_SERVER = 'knbun_session'
+
 const IDENTIFIER = /^[A-Z][A-Z0-9]*-\d+$/
 
 /** `text` as one POSIX shell word, whatever it holds. */
@@ -19,8 +25,8 @@ export function shellQuote(text: string): string {
 
 function prompt(sessionId: string, target: LaunchTarget): string {
   const what = target.kind === 'issue' && IDENTIFIER.test(target.identifier) ? `knbun issue ${target.identifier}` : 'knbun'
-  return `You are working on ${what} in knbun session ${sessionId}. First call the knbun MCP tool get_session_context: it is your briefing. `
-    + 'Report as you go with post_session_activity, attach what you make with attach_artifact, and finish with complete_session.'
+  return `You are working on ${what} in knbun session ${sessionId}. First call get_session_context on the ${SESSION_SERVER} MCP server: it is your briefing. `
+    + `Use that server for the session: report as you go with post_session_activity, attach what you make with attach_artifact, and finish with complete_session.`
 }
 
 export function launchCommand(tool: SessionTool, { origin, token, sessionId, target }: {
@@ -36,12 +42,12 @@ export function launchCommand(tool: SessionTool, { origin, token, sessionId, tar
     // -c values are TOML, and a JSON string is a valid TOML basic string.
     return [
       `KNBUN_SESSION_TOKEN=${shellQuote(token)} codex`,
-      '-c', shellQuote(`mcp_servers.knbun.url=${JSON.stringify(url)}`),
-      '-c', shellQuote('mcp_servers.knbun.bearer_token_env_var="KNBUN_SESSION_TOKEN"'),
+      '-c', shellQuote(`mcp_servers.${SESSION_SERVER}.url=${JSON.stringify(url)}`),
+      '-c', shellQuote(`mcp_servers.${SESSION_SERVER}.bearer_token_env_var="KNBUN_SESSION_TOKEN"`),
       ask
     ].join(' ')
   }
-  const config = { mcpServers: { knbun: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }
+  const config = { mcpServers: { [SESSION_SERVER]: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }
   // --mcp-config takes several values, so `--` ends them; else the prompt is read as a config.
   return `claude --mcp-config ${shellQuote(JSON.stringify(config))} -- ${ask}`
 }

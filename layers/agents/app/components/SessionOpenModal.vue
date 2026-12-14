@@ -28,6 +28,22 @@ const tool = ref<SessionTool>('claude-code')
 const opened = ref<{ sessionId: string, command: string } | null>(null)
 
 const agents = computed(() => agentsQuery.data.value ?? [])
+
+// Remembering the last choices is a convenience: blocked or full storage must never stop a session.
+function stored(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+function store(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Not remembered this time.
+  }
+}
 const toolItems = SESSION_TOOLS.map(value => ({ value, label: TOOL_NAMES[value] }))
 
 watch(open, (isOpen) => {
@@ -35,7 +51,7 @@ watch(open, (isOpen) => {
     opened.value = null
     return
   }
-  const savedTool = localStorage.getItem(lastToolKey)
+  const savedTool = stored(lastToolKey)
   tool.value = SESSION_TOOLS.includes(savedTool as SessionTool) ? savedTool as SessionTool : 'claude-code'
 }, { immediate: true })
 
@@ -44,29 +60,32 @@ watch([agents, open], () => {
   if (!open.value || agents.value.length === 0) {
     return
   }
-  const saved = localStorage.getItem(lastAgentKey.value)
+  const saved = stored(lastAgentKey.value)
   if (!agentId.value || !agents.value.some(a => a.id === agentId.value)) {
     agentId.value = agents.value.find(a => a.id === saved)?.id ?? agents.value[0]!.id
   }
 }, { immediate: true })
 
 async function submit() {
-  if (!agentId.value) {
+  const chosenAgent = agentId.value
+  const chosenTool = tool.value
+  if (!chosenAgent) {
     return
   }
   try {
-    const { session, token } = await openSession.mutateAsync({ target: props.target, agentId: agentId.value, tool: tool.value })
-    localStorage.setItem(lastAgentKey.value, agentId.value)
-    localStorage.setItem(lastToolKey, tool.value)
+    const { session, token } = await openSession.mutateAsync({ target: props.target, agentId: chosenAgent, tool: chosenTool })
+    // The command first: its secret exists only in this response.
     opened.value = {
       sessionId: session.id,
-      command: launchCommand(tool.value, {
+      command: launchCommand(chosenTool, {
         origin: window.location.origin,
         token,
         sessionId: session.id,
         target: 'issue' in props.target ? { kind: 'issue', identifier: session.issue ?? session.targetLabel } : { kind: 'project' }
       })
     }
+    store(lastAgentKey.value, chosenAgent)
+    store(lastToolKey, chosenTool)
   } catch (cause) {
     const failure = cause as { data?: { message?: string, statusMessage?: string }, statusMessage?: string }
     toast.add({
