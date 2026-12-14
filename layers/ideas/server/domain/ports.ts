@@ -66,6 +66,8 @@ export interface StoredProposal {
   state: ProposalState
   payload: ProposalPayload
   applied: readonly AppliedItem[]
+  /** The stored payload is the person's edit (a failed edited accept), so the final state is `edited` even without new edits. */
+  edited: boolean
   applyError: string | null
 }
 
@@ -128,6 +130,8 @@ export interface IdeaRepository {
   dueForRetry(now: number, limit: number): Promise<string[]>
   /** Ideas `evaluating` since before `before` (by `updated_at`), the sweeper's candidates. */
   staleEvaluating(before: number, limit: number): Promise<string[]>
+  /** `proposed` ideas whose current round has proposals and none pending: a decision committed but its resolution did not (R4-001). Oldest first. */
+  undecidedResolution(limit: number): Promise<string[]>
   /** The idea's sessions, newest first. */
   sessionsOf(id: string): Promise<IdeaSession[]>
   /**
@@ -140,7 +144,7 @@ export interface IdeaRepository {
   /** The idea's proposals of `round`: what the decision rules look at. */
   roundProposals(ideaId: string, round: number): Promise<{ id: string, kind: ProposalKind, state: ProposalState }[]>
   /** Records what has been applied so far (and the edited payload) while the proposal stays pending; `applyError` null clears it. */
-  recordProgress(proposalId: string, progress: { applied: readonly AppliedItem[], applyError: string | null, payload?: ProposalPayload }): Promise<void>
+  recordProgress(proposalId: string, progress: { applied: readonly AppliedItem[], applyError: string | null, edited: boolean, payload?: ProposalPayload }): Promise<void>
   /**
    * Decides a pending proposal in one batch, only while the idea is `proposed` and the
    * proposal is of its current round: false when it is not (decided meanwhile, a newer round).

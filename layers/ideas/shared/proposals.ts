@@ -116,6 +116,16 @@ export type AppliedItem
     | { item: number, issueKey: string }
     | { item: number, projectId: string }
 
+/**
+ * What the `applied` column holds as JSON (S6): what accepting created, and whether the stored
+ * payload is the person's edit, so a retry without `edits` still ends `edited`. The API shows
+ * only `items`.
+ */
+export interface StoredApplied {
+  edited: boolean
+  items: AppliedItem[]
+}
+
 /** The payload of a stored proposal, by shape (its `kind` is next to it). */
 export const ProposalPayload = Schema.Union([StoredEnrichPayload, CreateIssuesPayload, NewProjectPayload, DiscardPayload])
 export type ProposalPayload = typeof ProposalPayload.Type

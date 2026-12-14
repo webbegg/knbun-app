@@ -382,6 +382,20 @@ describe('idea evaluation (S4)', () => {
       expect((await idea(id)).forcedProjectId).toBeNull()
     })
 
+    it('never reports a failure clearing the forced project as startFailed: the idea stays evaluating with its running session (R4-005)', async () => {
+      evaluate = () => ({ messages: [init()], hang: true })
+      const id = await store('new', { forcedProjectId: projectId })
+      await db.run(sql`CREATE TRIGGER no_clear BEFORE UPDATE OF forced_project_id ON ideas BEGIN SELECT RAISE(ABORT, 'disk on fire'); END`)
+
+      expect(await run(startEvaluation(id, 'ana'))).toBe('started')
+      await until(() => evaluationCalls().length === 1)
+
+      expect(await idea(id)).toMatchObject({ state: 'evaluating', evaluationNote: null })
+      const sessions = await sessionsOf(id)
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0]!.state).not.toBe('error')
+    })
+
     it('keeps the forced project while a start is refused, for the retry', async () => {
       await saveSettings({ agentId: null })
       const id = await store('new', { forcedProjectId: projectId })

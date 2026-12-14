@@ -9,7 +9,7 @@ import { agentSessionActivities, agentSessions } from '../../../agents/server/db
 import { likePattern } from '../../../docs/shared/domain'
 import { ideaProposals, ideaReferences, ideas } from '../db/schema'
 import type { IdeaDetail, IdeaFilter, IdeaProposal, IdeaSummary } from '../../shared/domain'
-import type { AppliedItem, ProposalPayload } from '../../shared/proposals'
+import type { AppliedItem, ProposalPayload, StoredApplied } from '../../shared/proposals'
 import type { IdeaRepository } from '../domain/ports'
 
 const isUniqueViolation = (error: unknown) =>
@@ -45,6 +45,9 @@ const toSummary = ({ creatorId, creatorName, createdAt, updatedAt, ...row }: Sum
 
 const parseJson = (value: string | null): unknown => value === null ? null : JSON.parse(value)
 
+const parseApplied = (value: string | null): StoredApplied | null => parseJson(value) as StoredApplied | null
+const storedApplied = (items: readonly AppliedItem[], edited: boolean) => JSON.stringify({ edited, items: [...items] } satisfies StoredApplied)
+
 function matching(workspaceId: string, { state, q }: IdeaFilter): SQL | undefined {
   const pattern = q === undefined || q.trim() === '' ? null : likePattern(q.trim())
   return and(
@@ -70,12 +73,16 @@ export function createIdeaRepository(db: Db): IdeaRepository {
 
     async capture(idea, references, limit) {
       // One batch (one transaction): the limit guard and the insert are one statement, so
-      // concurrent captures can't go over it; the references go in only with their idea.
+      // concurrent captures can't go over it; the capture row and the references go in only
+      // with their idea. The guard counts captures, which outlive deleted ideas (D6).
       try {
         const [inserted] = await db.batch([
           db.run(sql`INSERT INTO ideas (id, workspace_id, created_by, client_key, title, note, state, retry_at, round, created_at, updated_at)
             SELECT ${idea.id}, ${idea.workspaceId}, ${idea.createdBy}, ${idea.clientKey}, ${idea.title}, ${idea.note}, 'new', ${idea.retryAt}, 0, ${idea.at}, ${idea.at}
-            WHERE (SELECT count(*) FROM ideas WHERE workspace_id = ${idea.workspaceId} AND created_at > ${limit.since}) < ${limit.max}`),
+            WHERE (SELECT count(*) FROM idea_captures WHERE workspace_id = ${idea.workspaceId} AND created_at > ${limit.since}) < ${limit.max}`),
+          db.run(sql`INSERT INTO idea_captures (id, workspace_id, created_at)
+            SELECT ${crypto.randomUUID()}, ${idea.workspaceId}, ${idea.at}
+            WHERE EXISTS (SELECT 1 FROM ideas WHERE id = ${idea.id})`),
           ...references.map((ref, position) => db.run(sql`INSERT INTO idea_references (id, idea_id, url, kind, title, timestamp_seconds, position)
             SELECT ${crypto.randomUUID()}, ${idea.id}, ${ref.url}, ${ref.kind}, ${ref.title}, ${ref.timestampSeconds}, ${position}
             WHERE EXISTS (SELECT 1 FROM ideas WHERE id = ${idea.id})`))
@@ -90,7 +97,7 @@ export function createIdeaRepository(db: Db): IdeaRepository {
     },
 
     async oldestCaptureSince(workspaceId, since) {
-      const [row] = await db.all<{ at: number | null }>(sql`SELECT min(created_at) AS at FROM ideas WHERE workspace_id = ${workspaceId} AND created_at > ${since}`)
+      const [row] = await db.all<{ at: number | null }>(sql`SELECT min(created_at) AS at FROM idea_captures WHERE workspace_id = ${workspaceId} AND created_at > ${since}`)
       return row?.at ?? undefined
     },
 
@@ -139,7 +146,7 @@ export function createIdeaRepository(db: Db): IdeaRepository {
           changes: parseJson(p.changes) as string[],
           axes: parseJson(p.axes) as IdeaProposal['axes'],
           payload: parseJson(p.payload) as IdeaProposal['payload'],
-          applied: parseJson(p.applied),
+          applied: parseApplied(p.applied)?.items ?? null,
           applyError: p.applyError,
           rejectReason: p.rejectReason,
           decidedAt: p.decidedAt,
@@ -229,6 +236,15 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       return rows.map(row => row.id)
     },
 
+    async undecidedResolution(limit) {
+      const rows = await db.all<{ id: string }>(sql`SELECT i.id AS id FROM ideas i
+        WHERE i.state = 'proposed'
+          AND EXISTS (SELECT 1 FROM idea_proposals p WHERE p.idea_id = i.id AND p.round = i.round)
+          AND NOT EXISTS (SELECT 1 FROM idea_proposals p WHERE p.idea_id = i.id AND p.round = i.round AND p.state = 'pending')
+        ORDER BY i.updated_at, i.rowid LIMIT ${limit}`)
+      return rows.map(row => row.id)
+    },
+
     async sessionsOf(id) {
       return db.select({ id: agentSessions.id, state: agentSessions.state, runningSince: agentSessions.runningSince, createdAt: agentSessions.createdAt })
         .from(agentSessions).where(and(eq(agentSessions.targetIdeaId, id), eq(agentSessions.kind, 'evaluation')))
@@ -245,7 +261,8 @@ export function createIdeaRepository(db: Db): IdeaRepository {
         kind: row.kind,
         state: row.state,
         payload: parseJson(row.payload) as ProposalPayload,
-        applied: (parseJson(row.applied) ?? []) as AppliedItem[],
+        applied: parseApplied(row.applied)?.items ?? [],
+        edited: parseApplied(row.applied)?.edited ?? false,
         applyError: row.applyError
       }
     },
@@ -256,9 +273,9 @@ export function createIdeaRepository(db: Db): IdeaRepository {
         .orderBy(asc(ideaProposals.createdAt), asc(sql`${ideaProposals}.rowid`))
     },
 
-    async recordProgress(proposalId, { applied, applyError, payload }) {
+    async recordProgress(proposalId, { applied, applyError, edited, payload }) {
       await db.update(ideaProposals)
-        .set({ applied: JSON.stringify(applied), applyError, ...payload !== undefined && { payload: JSON.stringify(payload) } })
+        .set({ applied: storedApplied(applied, edited), applyError, ...payload !== undefined && { payload: JSON.stringify(payload) } })
         .where(and(eq(ideaProposals.id, proposalId), eq(ideaProposals.state, 'pending')))
     },
 
@@ -275,7 +292,7 @@ export function createIdeaRepository(db: Db): IdeaRepository {
             rejectReason: rejectReason ?? null,
             applyError: null,
             ...payload !== undefined && { payload: JSON.stringify(payload) },
-            ...applied !== undefined && { applied: JSON.stringify(applied) }
+            ...applied !== undefined && { applied: storedApplied(applied, state === 'edited') }
           })
           .where(and(
             eq(ideaProposals.id, proposalId),

@@ -39,6 +39,18 @@ export const ideas = sqliteTable('ideas', {
   index('ideas_retry_idx').on(t.state, t.retryAt)
 ])
 
+/**
+ * One row per capture, kept when its idea is deleted: the hourly capture limit counts these,
+ * so deleting ideas never makes room (D6).
+ */
+export const ideaCaptures = sqliteTable('idea_captures', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  createdAt: integer('created_at', { mode: 'number' }).notNull()
+}, t => [
+  index('idea_captures_workspace_idx').on(t.workspaceId, t.createdAt)
+])
+
 /** A URL attached to an idea. */
 export const ideaReferences = sqliteTable('idea_references', {
   id: text('id').primaryKey(),

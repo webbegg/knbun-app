@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Effect } from 'effect'
 import { and, eq, sql } from 'drizzle-orm'
+import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
 import { callApi, makeTestApp } from '#layers/core/server/testing'
@@ -12,6 +14,7 @@ import { teamMembers, workspaceMembers } from '#layers/workspace/server/db/schem
 import { agentSessions } from '#layers/agents/server/db/schema'
 import { createSessionRepository } from '#layers/agents/server/infrastructure/session-repository'
 import { ideaProposals, ideas } from '../db/schema'
+import { retryEvaluations } from './evaluation'
 
 // Deciding proposals (M4 S6) through the whole app: the HTTP endpoints, the real use-cases of
 // docs, issues and projects, over a throwaway database. Proposals are stored directly.
@@ -49,6 +52,41 @@ describe('deciding proposals (S6)', () => {
   let projectId: string
   let docId: string
   let announced: Record<string, unknown>[]
+  /** When set, the next `db.batch` the app makes waits here: a decision held while it applies. */
+  let hold: { entered: () => void, released: Promise<void> } | null = null
+
+  /** The app's view of `real`, with the next batch held while `hold` is set. */
+  const gated = (real: Db): Db => new Proxy(real, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target)
+      if (property !== 'batch') {
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+      return async (...args: unknown[]) => {
+        const held = hold
+        hold = null
+        if (held) {
+          held.entered()
+          await held.released
+        }
+        return (value as (...a: unknown[]) => unknown).apply(target, args)
+      }
+    }
+  })
+  /** Holds the next batch; `entered` resolves once something waits in it. */
+  const holdNextBatch = () => {
+    let entered!: () => void
+    let release!: () => void
+    const reached = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    hold = { entered, released }
+    return { reached, release }
+  }
+  const runJob = () => app.runtime.runPromise(retryEvaluations().pipe(Effect.provide(liveUpdatesOn(null))) as never)
 
   const api = (method: string, path: string, body?: object, as = ana) => callApi(app, method, `/api/workspaces/acme${path}`, { as, body })
   const json = async (response: Response) => (await response.json()) as Json
@@ -102,7 +140,8 @@ describe('deciding proposals (S6)', () => {
     db = await createTestDb()
     await db.insert(users).values([ana, mia, cat, eve].map(u => ({ ...u, passwordHash: 'x', emailVerifiedAt: new Date() })))
     const bus = createEventBus<Record<string, unknown>>()
-    app = makeTestApp(db, { bus })
+    hold = null
+    app = makeTestApp(gated(db), { bus })
     const created = await (await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } })).json()
     workspaceId = created.workspace.id
     teamKey = created.team.key
@@ -245,7 +284,7 @@ describe('deciding proposals (S6)', () => {
       const pending = await row(proposals[0]!)
       expect(pending).toMatchObject({ state: 'pending', decidedBy: null })
       expect(pending.applyError).toEqual(expect.any(String))
-      expect(JSON.parse(pending.applied!)).toEqual([{ item: 0, issueKey: `${teamKey}-1` }])
+      expect(JSON.parse(pending.applied!)).toEqual({ edited: false, items: [{ item: 0, issueKey: `${teamKey}-1` }] })
       expect((await idea(id)).state).toBe('proposed')
       expect((await json(await api('GET', `/ideas/${id}`))).proposals[0]).toMatchObject({ state: 'pending', applyError: pending.applyError })
 
@@ -255,10 +294,30 @@ describe('deciding proposals (S6)', () => {
       expect(retried.status).toBe(200)
       expect((await issuesOf()).map(i => i.title)).toEqual(['One', 'Boom', 'Three'])
       expect(await row(proposals[0]!)).toMatchObject({ state: 'accepted', applyError: null })
-      expect(JSON.parse((await row(proposals[0]!)).applied!)).toEqual([
+      expect(JSON.parse((await row(proposals[0]!)).applied!).items).toEqual([
         { item: 0, issueKey: `${teamKey}-1` }, { item: 1, issueKey: `${teamKey}-2` }, { item: 2, issueKey: `${teamKey}-3` }
       ])
       expect((await idea(id)).state).toBe('resolved')
+    })
+
+    it('ends edited when a failed edited accept is retried without edits, creating only the missing issues (R3-001)', async () => {
+      const { id, proposals } = await seed([issues(['One', 'Boom', 'Three'])])
+      await db.run(sql`CREATE TRIGGER boom BEFORE INSERT ON issues WHEN NEW.title = 'Boom' BEGIN SELECT RAISE(ABORT, 'disk on fire'); END`)
+      const edits = { issues: ['One', 'Boom', 'Three'].map(title => ({ title, description: 'Mine' })) }
+
+      expect((await accept(id, proposals[0]!, { edits })).status).toBe(409)
+      expect((await issuesOf()).map(i => i.title)).toEqual(['One'])
+
+      await db.run(sql`DROP TRIGGER boom`)
+      const retried = await accept(id, proposals[0]!, {})
+
+      expect(retried.status).toBe(200)
+      expect((await issuesOf()).map(i => [i.title, i.description.startsWith('Mine')])).toEqual([['One', true], ['Boom', true], ['Three', true]])
+      expect(await row(proposals[0]!)).toMatchObject({ state: 'edited', applyError: null })
+      // The API still shows `applied` as the list of what was created.
+      expect((await json(retried)).proposals[0]!.applied).toEqual([
+        { item: 0, issueKey: `${teamKey}-1` }, { item: 1, issueKey: `${teamKey}-2` }, { item: 2, issueKey: `${teamKey}-3` }
+      ])
     })
   })
 
@@ -276,7 +335,7 @@ describe('deciding proposals (S6)', () => {
       expect(pitch).toMatchObject({ title: 'Pitch', kind: 'spec' })
       expect(await doc(pitch!.id)).toMatchObject({ body: '# Pitch\nWhy', createdBy: { id: 'cat' } })
       expect((await revisions(pitch!.id)).map(r => r.idea)).toEqual([{ id, title: 'Try htmx' }])
-      expect(JSON.parse((await row(proposals[0]!)).applied!)).toEqual([{ item: 0, projectId: project!.id }, { item: 1, documentId: pitch!.id }])
+      expect(JSON.parse((await row(proposals[0]!)).applied!).items).toEqual([{ item: 0, projectId: project!.id }, { item: 1, documentId: pitch!.id }])
       expect((await idea(id)).state).toBe('resolved')
     })
 
@@ -289,7 +348,7 @@ describe('deciding proposals (S6)', () => {
       expect(failed.status).toBe(409)
       expect(await json(failed)).toMatchObject({ data: { reason: 'ApplyFailed' } })
       const [project] = await projectsNamed('Board')
-      expect(JSON.parse((await row(proposals[0]!)).applied!)).toEqual([{ item: 0, projectId: project!.id }])
+      expect(JSON.parse((await row(proposals[0]!)).applied!)).toEqual({ edited: true, items: [{ item: 0, projectId: project!.id }] })
       expect((await row(proposals[0]!)).state).toBe('pending')
 
       await db.run(sql`DROP TRIGGER nodoc`)
@@ -399,6 +458,55 @@ describe('deciding proposals (S6)', () => {
   })
 
   // -------------------------------------------------------------------------------------------
+  describe('recovering a resolution that did not happen (R4-001)', () => {
+    const decideDirectly = (ids: string[], states: ('accepted' | 'rejected')[]) =>
+      Promise.all(ids.map((pid, i) => db.update(ideaProposals).set({ state: states[i]!, decidedBy: 'ana', decidedAt: Date.now() }).where(eq(ideaProposals.id, pid))))
+
+    it('has the retry job resolve or archive a proposed idea with no pending proposal left, completing its session', async () => {
+      const used = await seed([issues(['First']), discard()], { session: 'active' })
+      const unused = await seed([issues(['First']), discard()], { session: 'awaitingInput' })
+      const waiting = await seed([issues(['First']), discard()], { session: 'active' })
+      await decideDirectly(used.proposals, ['accepted', 'rejected'])
+      await decideDirectly(unused.proposals, ['rejected', 'rejected'])
+      await decideDirectly([waiting.proposals[0]!], ['rejected'])
+      announced = []
+
+      await runJob()
+
+      expect(await idea(used.id)).toMatchObject({ state: 'resolved' })
+      expect(await idea(unused.id)).toMatchObject({ state: 'archived', archivedReason: 'All proposals rejected' })
+      expect(await sessionState(used.sessionId!)).toBe('complete')
+      expect(await sessionState(unused.sessionId!)).toBe('complete')
+      expect(announced).toContainEqual(expect.objectContaining({ scope: 'ideas', ideaId: used.id }))
+      // One proposal is still pending: nothing to resolve.
+      expect(await idea(waiting.id)).toMatchObject({ state: 'proposed' })
+      expect(await sessionState(waiting.sessionId!)).toBe('active')
+    })
+
+    it('archives with the accepted discard\'s reason, and does nothing twice', async () => {
+      const { id, proposals } = await seed([issues(['First']), discard('Out of scope')])
+      await decideDirectly(proposals, ['rejected', 'accepted'])
+
+      await runJob()
+      await runJob()
+
+      expect(await idea(id)).toMatchObject({ state: 'archived', archivedReason: 'Out of scope' })
+    })
+
+    it('leaves an idea alone while a decision on it is being applied', async () => {
+      const { id, proposals } = await seed([issues(['First'])])
+      const held = holdNextBatch()
+      const deciding = accept(id, proposals[0]!)
+      await held.reached
+      await runJob()
+      expect((await idea(id)).state).toBe('proposed')
+      held.release()
+      expect((await deciding).status).toBe(200)
+      expect((await idea(id)).state).toBe('resolved')
+    })
+  })
+
+  // -------------------------------------------------------------------------------------------
   describe('refusals', () => {
     it('answers 409 ProposalRevising to accept and reject while the evaluation session runs, changing nothing', async () => {
       const { id, proposals } = await seed([issues(['First']), newProject], { session: 'running' })
@@ -438,6 +546,38 @@ describe('deciding proposals (S6)', () => {
 
       expect(statuses).toEqual([200, 409])
       expect((await issuesOf()).map(i => i.title)).toEqual(['First', 'Second'])
+    })
+
+    it('refuses a second decision on the same idea while one is being applied, even on another proposal: 409 ProposalDeciding (R4-002)', async () => {
+      const { id, proposals } = await seed([issues(['First']), discard(), newProject])
+      const held = holdNextBatch()
+      const first = accept(id, proposals[0]!)
+      await held.reached
+
+      const discarding = await accept(id, proposals[1]!)
+      const rejecting = await reject(id, proposals[2]!)
+
+      for (const response of [discarding, rejecting]) {
+        expect(response.status).toBe(409)
+        expect(await json(response)).toMatchObject({ data: { reason: 'ProposalDeciding' } })
+      }
+      held.release()
+      expect((await first).status).toBe(200)
+      expect((await issuesOf()).map(i => i.title)).toEqual(['First'])
+      expect(await idea(id)).toMatchObject({ state: 'proposed', archivedReason: null })
+      expect([(await row(proposals[1]!)).state, (await row(proposals[2]!)).state]).toEqual(['pending', 'pending'])
+    })
+
+    it('lets decisions on different ideas run at the same time', async () => {
+      const one = await seed([issues(['First'])])
+      const other = await seed([newProject])
+      const held = holdNextBatch()
+      const first = accept(one.id, one.proposals[0]!)
+      await held.reached
+
+      expect((await reject(other.id, other.proposals[0]!)).status).toBe(200)
+      held.release()
+      expect((await first).status).toBe(200)
     })
 
     it('lets an admin decide', async () => {

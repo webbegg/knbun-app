@@ -203,14 +203,17 @@ const requireDecidable = Effect.fn(function* (workspaceId: string, ideaId: strin
   return { idea, proposal }
 })
 
-/** One decision on a proposal at a time: a second one while it is being applied is refused. */
-const exclusively = <A, E, R>(proposalId: string, effect: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+/**
+ * One decision per idea at a time: a second one while one is being applied is refused, even on
+ * another proposal (a discard's `IdeaAlreadyUsed` check must not pass while an accept applies).
+ */
+const exclusively = <A, E, R>(ideaId: string, effect: Effect.Effect<A, E, R>) => Effect.gen(function* () {
   const { deciding } = yield* IdeaWork
-  if (deciding.has(proposalId)) {
-    return yield* conflict('This proposal is being decided', 'ProposalDeciding')
+  if (deciding.has(ideaId)) {
+    return yield* conflict('A proposal of this idea is being decided', 'ProposalDeciding')
   }
-  deciding.add(proposalId)
-  return yield* Effect.ensuring(effect, Effect.sync(() => deciding.delete(proposalId)))
+  deciding.add(ideaId)
+  return yield* Effect.ensuring(effect, Effect.sync(() => deciding.delete(ideaId)))
 })
 
 /**
@@ -237,6 +240,27 @@ const resolve = Effect.fn('ideas.resolve')(function* (idea: IdeaStart, discard: 
   yield* ideas.transition(idea.id, 'proposed', to, to === 'archived' ? { at, archivedReason: discard ?? ALL_REJECTED_REASON } : { at })
 })
 
+/**
+ * Finishes a resolution a decision started but did not complete (the process died, or
+ * `resolve` failed, after the decision committed): the same `resolve` path, derived from the
+ * stored proposals, so the idea is never left `proposed` with nothing to decide. Idempotent;
+ * an idea with a decision being applied right now is left to that decision.
+ */
+export const resolveSettled = Effect.fn('ideas.resolveSettled')(function* (ideaId: string) {
+  const ideas = yield* Ideas
+  if ((yield* IdeaWork).deciding.has(ideaId)) {
+    return
+  }
+  const idea = yield* ideas.startInfo(ideaId)
+  if (!idea || idea.state !== 'proposed') {
+    return
+  }
+  const discarded = (yield* ideas.roundProposals(idea.id, idea.round)).find(p => p.kind === 'discard' && (p.state === 'accepted' || p.state === 'edited'))
+  const reason = discarded === undefined ? null : ((yield* ideas.findProposal(idea.id, discarded.id))?.payload as DiscardPayload | undefined)?.reason ?? null
+  yield* resolve(idea, reason)
+  yield* announceIdea(idea.workspaceId, idea.id)
+})
+
 const plainReason = (error: unknown) => isDomainFailure(error) ? error.message : 'an unexpected error'
 
 /**
@@ -252,11 +276,13 @@ export const acceptProposal = Effect.fn('ideas.accept')(function* (
   input: { edits?: Record<string, unknown>, baseVersions?: Record<string, number> }
 ) {
   const { workspace } = yield* requireManager(actorId, slug, 'decide proposals')
-  yield* exclusively(proposalId, Effect.gen(function* () {
+  yield* exclusively(ideaId, Effect.gen(function* () {
     const ideas = yield* Ideas
     const { idea, proposal } = yield* requireDecidable(workspace.id, ideaId, proposalId)
-    const wasEdited = input.edits !== undefined && Object.keys(input.edits).length > 0
-    const payload = wasEdited ? yield* edited(proposal, input.edits!) : proposal.payload
+    const hasEdits = input.edits !== undefined && Object.keys(input.edits).length > 0
+    // A retry without edits of a failed edited accept: the stored payload is the edit (L68(a)).
+    const wasEdited = hasEdits || proposal.edited
+    const payload = hasEdits ? yield* edited(proposal, input.edits!) : proposal.payload
     let applied: readonly AppliedItem[] = proposal.applied
 
     yield* check(actorId, slug, proposal, payload, applied, input.baseVersions)
@@ -271,7 +297,7 @@ export const acceptProposal = Effect.fn('ideas.accept')(function* (
           return yield* Effect.failCause(result.cause)
         }
         const error = Cause.squash(result.cause)
-        yield* ideas.recordProgress(proposalId, { applied, applyError: plainReason(error), ...wasEdited && { payload } })
+        yield* ideas.recordProgress(proposalId, { applied, applyError: plainReason(error), edited: wasEdited, ...wasEdited && { payload } })
         yield* announceIdea(workspace.id, ideaId)
         return yield* conflict(
           `${applied.length === 0 ? 'Nothing could be applied' : `Only part of it was applied (${applied.length} of ${itemCount(proposal.kind, payload)})`}: ${plainReason(error)}. Accept again to retry what is missing.`,
@@ -279,7 +305,7 @@ export const acceptProposal = Effect.fn('ideas.accept')(function* (
         )
       }
       applied = [...applied, result.value]
-      yield* ideas.recordProgress(proposalId, { applied, applyError: null, ...wasEdited && { payload } })
+      yield* ideas.recordProgress(proposalId, { applied, applyError: null, edited: wasEdited, ...wasEdited && { payload } })
     }
 
     const discard = proposal.kind === 'discard' ? (payload as DiscardPayload).reason : null
@@ -304,7 +330,7 @@ export const acceptProposal = Effect.fn('ideas.accept')(function* (
 /** Rejects a current-round proposal (S6), with an optional reason. The last one pending settles the idea. */
 export const rejectProposal = Effect.fn('ideas.reject')(function* (actorId: string, slug: string, ideaId: string, proposalId: string, input: { reason?: string }) {
   const { workspace } = yield* requireManager(actorId, slug, 'decide proposals')
-  yield* exclusively(proposalId, Effect.gen(function* () {
+  yield* exclusively(ideaId, Effect.gen(function* () {
     const ideas = yield* Ideas
     const { idea } = yield* requireDecidable(workspace.id, ideaId, proposalId)
     const at = yield* Clock.currentTimeMillis

@@ -10,7 +10,7 @@ import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
-import { ideas, ideaReferences } from '../db/schema'
+import { ideaCaptures, ideas, ideaReferences } from '../db/schema'
 import { IdeaWork } from '../infrastructure/idea-work'
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
@@ -128,8 +128,22 @@ describe('capture (S2)', () => {
     expect((await capture({ clientKey: keys[0] })).status).toBe(200)
 
     // An hour later the window has moved on.
-    await db.update(ideas).set({ createdAt: new Date(Date.now() - 61 * 60 * 1000) })
+    await db.update(ideaCaptures).set({ createdAt: Date.now() - 61 * 60 * 1000 })
     expect((await capture()).status).toBe(201)
+  })
+
+  it('counts captures, not surviving ideas: deleting them does not make room (D6, R1-002)', async () => {
+    for (let i = 0; i < 30; i++) {
+      const { status, idea } = await capture()
+      expect(status).toBe(201)
+      expect((await callApi(app, 'DELETE', `${base}/${idea.id}`, { as: mia })).status).toBe(204)
+    }
+    expect(await db.select().from(ideas)).toHaveLength(0)
+
+    const refused = await callApi(app, 'POST', base, { as: mia, body: { note: 'One too many', clientKey: crypto.randomUUID() } })
+
+    expect(refused.status).toBe(429)
+    expect((await refused.json()).data).toEqual({ code: 'rate_limited', reason: 'CaptureLimit' })
   })
 
   it('is 404 for a non-member', async () => {

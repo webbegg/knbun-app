@@ -1,3 +1,11 @@
+CREATE TABLE `idea_captures` (
+	`id` text PRIMARY KEY NOT NULL,
+	`workspace_id` text NOT NULL,
+	`created_at` integer NOT NULL,
+	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE INDEX `idea_captures_workspace_idx` ON `idea_captures` (`workspace_id`,`created_at`);--> statement-breakpoint
 CREATE TABLE `idea_proposals` (
 	`id` text PRIMARY KEY NOT NULL,
 	`idea_id` text NOT NULL,

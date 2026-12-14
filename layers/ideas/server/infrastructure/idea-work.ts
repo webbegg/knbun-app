@@ -13,7 +13,7 @@ export class IdeaWork extends Context.Service<IdeaWork, {
   readonly settled: () => Effect.Effect<void>
   /** The candidate projects chosen when an idea's evaluation started, so every run of it sees the same briefing. */
   readonly candidates: Map<string, readonly string[]>
-  /** Proposals being accepted or rejected right now: a second decision on one is refused (S6). */
+  /** Ideas with a proposal being accepted or rejected right now: a second decision on any proposal of one is refused (S6). */
   readonly deciding: Set<string>
 }>()('knbun/ideas/IdeaWork') {
   static readonly layer = Layer.effect(IdeaWork, Effect.gen(function* () {

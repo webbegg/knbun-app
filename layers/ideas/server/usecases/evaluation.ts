@@ -12,6 +12,7 @@ import { IdeaWork } from '../infrastructure/idea-work'
 import { announceIdea, requireIdea, requireManager } from './common'
 import { chooseCandidates } from './candidates'
 import { applyEvaluationEvent } from './evaluation-lifecycle'
+import { resolveSettled } from './decide'
 
 /** The first prompt of every evaluation session: the idea reaches the agent only inside its fenced briefing (S4). */
 export const EVALUATION_PROMPT = 'Evaluate the idea in your briefing.'
@@ -69,9 +70,13 @@ export const startEvaluation = Effect.fn('ideas.startEvaluation')(function* (ide
       prompt: EVALUATION_PROMPT,
       target: () => Effect.succeed({ kind: 'idea', label: idea.title, issueId: null, ideaId, teamId: null, projectId: null })
     })
-    yield* ideas.clearForcedProject(ideaId)
   }))
   if (started._tag === 'Success') {
+    // The session exists and its run has begun: a failure here is a logged defect, never a
+    // `startFailed` (that would end a running session). The project stays for the next start.
+    yield* ideas.clearForcedProject(ideaId).pipe(
+      Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError(`[ideas] could not clear the forced project of ${ideaId}`, cause))
+    )
     return 'started' as const
   }
   if (Cause.hasInterruptsOnly(started.cause)) {
@@ -164,7 +169,17 @@ export const sweepEvaluations = Effect.fn('ideas.sweep')(function* () {
   }
 })
 
-/** The retry job's tick (D10): starts exactly the `new` ideas whose `retry_at` has passed (no creator), then sweeps. */
+/** `proposed` ideas with no pending proposal left, resolved through the decision's own path (S6, R4-001). */
+const resolveSettledIdeas = Effect.fn('ideas.resolveSettledIdeas')(function* () {
+  const ideas = yield* Ideas
+  for (const id of yield* ideas.undecidedResolution(RETRY_BATCH)) {
+    yield* resolveSettled(id).pipe(
+      Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`[ideas] resolving ${id} failed`, cause))
+    )
+  }
+})
+
+/** The retry job's tick (D10): starts exactly the `new` ideas whose `retry_at` has passed (no creator), then sweeps, then resolves decided ideas left `proposed`. */
 export const retryEvaluations = Effect.fn('ideas.retry')(function* () {
   const ideas = yield* Ideas
   const now = yield* Clock.currentTimeMillis
@@ -179,6 +194,7 @@ export const retryEvaluations = Effect.fn('ideas.retry')(function* () {
     )
   }
   yield* sweepEvaluations()
+  yield* resolveSettledIdeas()
 })
 
 /** The retry job: once at startup, then every minute, for as long as the fiber runs. A failed tick is logged. */
