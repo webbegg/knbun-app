@@ -3,7 +3,7 @@ import type { Agent, AgentToken } from '#layers/agents/shared/agents'
 
 defineOptions({ name: 'AgentsSettingsPage' })
 
-const { slug } = useCurrentWorkspace()
+const { slug, data: shell } = useCurrentWorkspace()
 const toast = useToast()
 const { query, create, createToken, revokeToken, remove } = useAgents(slug)
 const { data: agents, error, isPending } = query
@@ -203,6 +203,12 @@ async function copy(text: string) {
             </ul>
           </li>
         </ul>
+
+        <AgentBuiltInSettings
+          v-if="!forbidden && !isPending"
+          :agents="agents ?? []"
+          :can-edit="shell?.role === 'owner'"
+        />
       </div>
 
       <UModal

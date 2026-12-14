@@ -12,6 +12,17 @@ export const SESSION_STATE_DISPLAY: Record<SessionState, { label: string, color:
   stale: { label: 'Stale', color: 'neutral', icon: 'i-lucide-clock-alert' }
 }
 
+const KNBUN_IDLE = { label: 'Your turn', color: 'neutral', icon: 'i-lucide-message-circle' } as const
+
+/**
+ * A session's badge. A chat knbun runs stays `active` between answers, so with no run going
+ * it waits for the next message rather than working (M3).
+ */
+export function sessionStateDisplay(session: { tool: SessionTool, state: SessionState, running: boolean }) {
+  if (session.tool === 'knbun' && !session.running && (session.state === 'active' || session.state === 'pending')) return KNBUN_IDLE
+  return SESSION_STATE_DISPLAY[session.state]
+}
+
 export const ACTIVITY_DISPLAY: Record<ActivityKind, { label: string, icon: string }> = {
   thought: { label: 'Thought', icon: 'i-lucide-brain' },
   action: { label: 'Action', icon: 'i-lucide-play' },
