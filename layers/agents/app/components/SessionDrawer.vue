@@ -24,6 +24,14 @@ const confirmingRevoke = ref(false)
 watch(sessionId, () => {
   confirmingRevoke.value = false
 })
+// The two steps swap buttons, so focus follows: to Cancel when asked, back to Revoke on cancel.
+const revokeButton = useTemplateRef<{ $el: HTMLElement }>('revokeButton')
+const cancelButton = useTemplateRef<{ $el: HTMLElement }>('cancelButton')
+async function askRevoke(asking: boolean) {
+  confirmingRevoke.value = asking
+  await nextTick()
+  ;(asking ? cancelButton : revokeButton).value?.$el.focus()
+}
 const state = computed(() => session.value ? SESSION_STATE_DISPLAY[session.value.state] : null)
 const question = computed(() => session.value?.state === 'awaitingInput' ? session.value.lastActivity : null)
 const projectName = computed(() => shell.value?.projects.find(p => p.id === session.value?.projectId)?.name)
@@ -196,28 +204,33 @@ async function revokeSession() {
           class="flex justify-end"
         >
           <UButton
+            ref="revokeButton"
             icon="i-lucide-octagon-x"
             label="Revoke session"
             color="error"
             variant="subtle"
-            @click="confirmingRevoke = true"
+            @click="askRevoke(true)"
           />
         </div>
         <div
           v-else-if="canRevoke"
           class="space-y-2 rounded-md border border-error/40 p-3"
-          role="alertdialog"
-          aria-label="Revoke this session?"
+          role="group"
+          aria-labelledby="revoke-question"
         >
-          <p class="text-small">
+          <p
+            id="revoke-question"
+            class="text-small"
+          >
             Revoke this session? Its token stops working at once and the agent is cut off. This can't be undone.
           </p>
           <div class="flex justify-end gap-2">
             <UButton
+              ref="cancelButton"
               label="Cancel"
               color="neutral"
               variant="subtle"
-              @click="confirmingRevoke = false"
+              @click="askRevoke(false)"
             />
             <UButton
               icon="i-lucide-octagon-x"
