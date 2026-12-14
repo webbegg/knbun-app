@@ -9,6 +9,8 @@ export interface NewUser {
   name: string
   passwordHash: string
   kind?: 'human' | 'agent'
+  /** Set only for accounts that start verified (the dev account); signups start unverified. */
+  emailVerifiedAt?: Date
 }
 
 export interface UserRecord extends PublicUser {
@@ -19,7 +21,7 @@ export interface UserRecord extends PublicUser {
 export interface UserRepository {
   findByEmail(email: string): Promise<UserRecord | undefined>
   findById(id: string): Promise<UserRecord | undefined>
-  /** Returns undefined when the email is already taken. New accounts start unverified. */
+  /** Returns undefined when the email is already taken. New accounts start unverified unless `emailVerifiedAt` is given. */
   create(user: NewUser): Promise<PublicUser | undefined>
 }
 

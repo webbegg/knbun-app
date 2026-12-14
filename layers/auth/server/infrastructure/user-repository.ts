@@ -30,7 +30,7 @@ export function createUserRepository(db: Db): UserRepository {
         .values(user)
         .onConflictDoNothing({ target: users.email })
         .returning({ id: users.id, email: users.email, name: users.name })
-      return row && { ...row, emailVerified: false }
+      return row && { ...row, emailVerified: user.emailVerifiedAt !== undefined }
     }
   }
 }
