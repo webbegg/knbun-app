@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
@@ -49,6 +49,7 @@ export function createSessionRepository(db: Db): SessionRepository {
       expiresAt: s.expiresAt,
       completedAt: s.completedAt,
       sdkSessionId: s.sdkSessionId,
+      sdkCostUsd: s.sdkCostUsd,
       model: s.model,
       runningSince: s.runningSince,
       costUsd: s.costUsd,
@@ -171,6 +172,55 @@ export function createSessionRepository(db: Db): SessionRepository {
         .from(a)
         .where(eq(a.sessionId, id))
         .orderBy(asc(a.createdAt), asc(sql`rowid`))
+    },
+
+    async claimRun(id, at) {
+      const result = await db.run(sql`UPDATE agent_sessions SET running_since = ${at}, updated_at = ${at}
+        WHERE id = ${id} AND running_since IS NULL AND state NOT IN ${FINAL}`)
+      return result.rowsAffected === 1
+    },
+
+    async finishRun(id, run) {
+      await db.run(sql`UPDATE agent_sessions SET running_since = NULL, updated_at = ${run.at},
+        cost_usd = cost_usd + ${run.costUsd}, turns = turns + ${run.turns}, run_ms = run_ms + ${run.runMs},
+        sdk_cost_usd = COALESCE(${run.sdkCostUsd ?? null}, sdk_cost_usd)
+        WHERE id = ${id}`)
+    },
+
+    async setSdkSessionId(id, sdkSessionId) {
+      await db.update(s).set({ sdkSessionId }).where(eq(s.id, id))
+    },
+
+    async appendRunActivity(id, activity, max) {
+      const inserted = await db.run(sql`INSERT INTO agent_session_activities (id, session_id, kind, body, author_id, created_at)
+        SELECT ${activity.id}, ${id}, ${activity.kind}, ${activity.body}, ${activity.authorId ?? null}, ${activity.createdAt}
+        WHERE (SELECT state FROM agent_sessions WHERE id = ${id}) NOT IN ${FINAL}
+          AND (SELECT count(*) FROM agent_session_activities WHERE session_id = ${id}) < ${max}`)
+      if (inserted.rowsAffected === 1) {
+        await db.run(sql`UPDATE agent_sessions SET updated_at = ${activity.createdAt} WHERE id = ${id}`)
+        return 'added'
+      }
+      const [row] = await db.select({ state: s.state }).from(s).where(eq(s.id, id))
+      return row && !['complete', 'error', 'stale'].includes(row.state) ? 'full' : 'final'
+    },
+
+    async forceActivity(id, activity) {
+      await db.insert(agentSessionActivities).values({ ...activity, authorId: activity.authorId ?? null, sessionId: id })
+    },
+
+    async listRunning() {
+      return (await select().where(isNotNull(s.runningSince))).map(toRecord)
+    },
+
+    async conversation(id, limit) {
+      const a = agentSessionActivities
+      const rows = await db.select({ id: a.id, kind: a.kind, body: a.body, createdAt: a.createdAt, authorId: a.authorId, authorName: authors.name })
+        .from(a)
+        .leftJoin(authors, eq(authors.id, a.authorId))
+        .where(and(eq(a.sessionId, id), inArray(a.kind, ['prompt', 'response'])))
+        .orderBy(desc(a.createdAt), desc(sql`${a}.rowid`))
+        .limit(limit)
+      return rows.reverse().map(toActivity)
     }
   }
 }

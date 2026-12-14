@@ -3,7 +3,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { Agents, CreateAgentPayload, CreatedAgent, CreatedToken, CreateTokenPayload } from './agents'
-import { CreatedSession, CreateSessionPayload, SESSION_STATES, SessionDetail, Sessions } from './sessions'
+import { CreatedServerSession, CreatedSession, OpenSessionPayload, Session, SESSION_STATES, SessionDetail, SessionMessagePayload, Sessions } from './sessions'
 import { AgentSettings, AgentTestResult, UpdateAgentSettingsPayload } from './agent-settings'
 
 const base = '/api/workspaces/:slug/agents'
@@ -54,8 +54,22 @@ export class SessionsApi extends HttpApiGroup.make('sessions').add(
     query: { projectId: Schema.optionalKey(Schema.String), state: Schema.optionalKey(Schema.Literals(SESSION_STATES)) },
     success: Sessions
   }),
-  HttpApiEndpoint.post('create', sessionsBase, { params: workspace, payload: CreateSessionPayload, success: CreatedSession.pipe(HttpApiSchema.status(201)) }),
+  /**
+   * An external session (Claude Code, Codex) answers with its token; a server session
+   * (`tool: 'knbun'`, M3 S6) with none, its first run already started.
+   */
+  HttpApiEndpoint.post('create', sessionsBase, {
+    params: workspace,
+    payload: OpenSessionPayload,
+    success: Schema.Union([CreatedSession, CreatedServerSession]).pipe(HttpApiSchema.status(201))
+  }),
   HttpApiEndpoint.get('get', `${sessionsBase}/:sessionId`, { params: session, success: SessionDetail }),
-  /** Ends it as `error` ("Revoked by …") and revokes its token. */
-  HttpApiEndpoint.post('revoke', `${sessionsBase}/:sessionId/revoke`, { params: session, success: HttpApiSchema.NoContent })
+  /** Ends it as `error` ("Revoked by …") and revokes its token; a server session's run is aborted. */
+  HttpApiEndpoint.post('revoke', `${sessionsBase}/:sessionId/revoke`, { params: session, success: HttpApiSchema.NoContent }),
+  /** A person's next message to a chat; its next run starts (M3 S6). */
+  HttpApiEndpoint.post('message', `${sessionsBase}/:sessionId/messages`, { params: session, payload: SessionMessagePayload, success: Session }),
+  /** Stops a server session's running run; a chat stays open. */
+  HttpApiEndpoint.post('stop', `${sessionsBase}/:sessionId/stop`, { params: session, success: Session }),
+  /** Ends a chat as complete. */
+  HttpApiEndpoint.post('complete', `${sessionsBase}/:sessionId/complete`, { params: session, success: Session })
 ).middleware(JsonBody).middleware(Authentication) {}

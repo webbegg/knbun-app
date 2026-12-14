@@ -9,7 +9,11 @@ export default defineNuxtConfig({
       reposDir: '',
       // Encrypts stored Anthropic API keys (NUXT_AGENT_SECRET, at least 32 characters). Without
       // it only this computer's Claude login works. Changing it makes stored keys unusable.
-      secret: ''
+      secret: '',
+      // How runs reach this server's own /mcp (NUXT_AGENT_MCP_URL): a loopback URL. Empty means
+      // http://localhost:<PORT or NITRO_PORT or 3000>/mcp, read at run time. Under
+      // `pnpm dev --port N` (no PORT reaches Nitro), set it to http://localhost:N/mcp.
+      mcpUrl: ''
     }
   }
 })

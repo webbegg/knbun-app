@@ -1,0 +1,104 @@
+import { Effect, Layer, Result, Stream } from 'effect'
+import type { HookCallback, Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import { AgentRuntime, RuntimeFailed } from './runtime'
+import type { RuntimeContent, RuntimeMessage, RuntimeOptions } from './runtime'
+
+// The live `AgentRuntime` over the Claude Agent SDK's `query` (D2). Not run in CI: S1's live
+// checks and the T7 manual run prove it; tests use `scriptedRuntime`.
+
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+/** The SDK's options for a run: always no settings files and no prompting (anything not allowed is denied). */
+export function sdkOptions(options: RuntimeOptions, abortController: AbortController): Options {
+  const guard = options.preToolUse
+  const preToolUse: HookCallback | undefined = guard && (async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {}
+    const decision = await guard(input.tool_name, input.tool_input)
+    return decision.allow
+      ? {}
+      : { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: decision.reason } }
+  })
+  return {
+    cwd: options.cwd,
+    model: options.model,
+    tools: [...options.tools],
+    allowedTools: [...options.allowedTools],
+    permissionMode: 'dontAsk',
+    settingSources: [],
+    maxTurns: options.maxTurns,
+    maxBudgetUsd: options.maxBudgetUsd,
+    env: { ...options.env },
+    abortController,
+    ...options.systemPrompt === undefined ? {} : { systemPrompt: options.systemPrompt },
+    ...options.resume === undefined ? {} : { resume: options.resume },
+    ...options.mcpServers === undefined
+      ? {}
+      : { mcpServers: Object.fromEntries(Object.entries(options.mcpServers).map(([name, server]) => [name, { type: 'http' as const, url: server.url, headers: { ...server.headers } }])) },
+    // A failing guard blocks the call rather than letting it through.
+    ...preToolUse === undefined ? {} : { hooks: { PreToolUse: [{ hooks: [preToolUse], onFailure: 'block' as const }] } }
+  }
+}
+
+/** The SDK message as knbun records it, or undefined for the many it ignores. */
+export function toRuntimeMessage(sdk: SDKMessage): RuntimeMessage | undefined {
+  switch (sdk.type) {
+    case 'system':
+      return sdk.subtype === 'init' ? { type: 'init', sessionId: sdk.session_id, apiKeySource: sdk.apiKeySource } : undefined
+    case 'assistant': {
+      // Only the main agent's messages (no Task tool is offered, so there are no others).
+      if (sdk.parent_tool_use_id !== null) return undefined
+      const content: RuntimeContent[] = []
+      for (const block of sdk.message.content) {
+        if (block.type === 'text') content.push({ type: 'text', text: block.text })
+        else if (block.type === 'tool_use') content.push({ type: 'tool_use', id: block.id, name: block.name, input: block.input })
+      }
+      return { type: 'assistant', content, ...sdk.error === undefined ? {} : { error: sdk.error } }
+    }
+    case 'rate_limit_event':
+      // The SDK also reports allowed and warning states; only a rejection ends the run (D8).
+      return sdk.rate_limit_info.status === 'rejected'
+        ? { type: 'rate_limit', message: `rejected${sdk.rate_limit_info.rateLimitType ? ` (${sdk.rate_limit_info.rateLimitType})` : ''}` }
+        : undefined
+    case 'result':
+      return {
+        type: 'result',
+        subtype: sdk.subtype,
+        ...sdk.subtype === 'success' ? { result: sdk.result } : {},
+        costUsd: sdk.total_cost_usd,
+        turns: sdk.num_turns,
+        durationMs: sdk.duration_ms,
+        errors: sdk.subtype === 'success' ? [] : sdk.errors
+      }
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Each run is one `query`. Interrupting the stream aborts it and waits for the SDK to end
+ * its child process. The SDK is imported on first use, so tests never load it.
+ */
+export const LiveAgentRuntime = Layer.succeed(AgentRuntime, AgentRuntime.of({
+  run: options => Stream.unwrap(Effect.gen(function* () {
+    const { query } = yield* Effect.tryPromise({
+      try: () => import('@anthropic-ai/claude-agent-sdk'),
+      catch: error => new RuntimeFailed({ message: `The Claude Agent SDK could not be loaded: ${message(error)}` })
+    })
+    const abortController = new AbortController()
+    const run = yield* Effect.try({
+      try: () => query({ prompt: options.prompt, options: sdkOptions(options, abortController) }),
+      catch: error => new RuntimeFailed({ message: message(error) })
+    })
+    yield* Effect.addFinalizer(() => Effect.promise(async () => {
+      abortController.abort()
+      run.close()
+      await run.return(undefined).catch(() => {})
+    }))
+    return Stream.fromAsyncIterable(run, error => new RuntimeFailed({ message: message(error) })).pipe(
+      Stream.filterMap((sdk) => {
+        const mapped = toRuntimeMessage(sdk)
+        return mapped === undefined ? Result.failVoid : Result.succeed(mapped)
+      })
+    )
+  }))
+}))

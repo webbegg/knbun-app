@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import type { CreateSessionInput } from '#layers/agents/shared/sessions'
+import type { CreatedSession, CreateSessionInput } from '#layers/agents/shared/sessions'
 
 export const sessionKeys = {
   /** Everything sessions; live `sessions` changes and workspace changes refresh it. */
@@ -39,7 +39,8 @@ export function useSessionActions(slug: MaybeRefOrGetter<string>) {
   const refresh = () => queryCache.invalidateQueries({ key: sessionKeys.root(toValue(slug)) })
 
   const open = useMutation({
-    mutation: (input: CreateSessionInput) => api.sessions.create({ params: { slug: toValue(slug) }, payload: input }),
+    // An external session always answers with its token (only server sessions have none).
+    mutation: async (input: CreateSessionInput) => await api.sessions.create({ params: { slug: toValue(slug) }, payload: input }) as CreatedSession,
     onSettled: refresh
   })
   const revoke = useMutation({

@@ -31,6 +31,19 @@ export type ServerSessionKind = Exclude<SessionKind, 'external'>
 export const SESSION_OUTCOMES = ['success', 'failed'] as const
 export type SessionOutcome = typeof SESSION_OUTCOMES[number]
 
+/**
+ * The knbun tools a server session may call (M3 D4): reads, its own session tools and one
+ * write, `create_doc`. Both the SDK allowlist and /mcp enforce it.
+ */
+export const SERVER_SESSION_TOOLS = [
+  'get_workspace', 'get_issue', 'list_issues', 'get_project', 'get_briefing', 'list_docs', 'get_doc', 'search_docs',
+  'get_session_context', 'post_session_activity', 'attach_artifact',
+  'create_doc'
+] as const
+
+/** A person's message to a server session, and a server session's first one. */
+export const PROMPT_MAX = 4000
+
 /** How long a session token works. */
 export const SESSION_TOKEN_TTL_MS = 12 * 60 * 60 * 1000
 /** A pending session with no call for this long is stale. */
@@ -182,3 +195,28 @@ export type CreateSessionInput = typeof CreateSessionPayload.Encoded
 /** A new session with its token: the secret is here and nowhere else. */
 export const CreatedSession = Schema.Struct({ session: Session, token: Schema.String })
 export type CreatedSession = typeof CreatedSession.Type
+
+const Prompt = Schema.Trim.check(
+  Schema.isMinLength(1, { message: 'Write a message' }),
+  Schema.isMaxLength(PROMPT_MAX, { message: `Use at most ${PROMPT_MAX} characters` })
+)
+
+/** Starts a server session (M3 S6): knbun runs it as the settings' agent member, so no agentId. */
+export const CreateServerSessionPayload = Schema.Struct({
+  target: CreateSessionPayload.fields.target,
+  tool: Schema.Literal('knbun'),
+  kind: Schema.Literals(['chat', 'research']),
+  prompt: Prompt
+})
+export type CreateServerSessionInput = typeof CreateServerSessionPayload.Encoded
+
+/** Either kind of session start. */
+export const OpenSessionPayload = Schema.Union([CreateSessionPayload, CreateServerSessionPayload])
+export type OpenSessionInput = typeof OpenSessionPayload.Encoded
+
+/** A new server session: no token (knbun issues a short one per run). */
+export const CreatedServerSession = Schema.Struct({ session: Session })
+export type CreatedServerSession = typeof CreatedServerSession.Type
+
+/** A person's next message to a chat. */
+export const SessionMessagePayload = Schema.Struct({ body: Prompt })

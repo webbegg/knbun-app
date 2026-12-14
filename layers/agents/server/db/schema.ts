@@ -38,6 +38,11 @@ export const agentSessions = sqliteTable('agent_sessions', {
   kind: text('kind', { enum: SESSION_KINDS }).notNull().default('external'),
   /** The Claude Agent SDK's session, which a chat's next run resumes (D9). */
   sdkSessionId: text('sdk_session_id'),
+  /**
+   * The SDK's own running cost total for that session: a resumed query reports the whole
+   * session's cost, so a run's cost is its total less this.
+   */
+  sdkCostUsd: real('sdk_cost_usd').notNull().default(0),
   model: text('model', { enum: AGENT_MODELS }),
   /** Set while a run is going (claimed atomically); startup reconciliation ends leftovers. */
   runningSince: integer('running_since', { mode: 'number' }),

@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import { makeApp } from '#layers/core/server/app'
 import { DatabaseUnavailable, Db } from '#layers/core/server/db/service'
+import { LiveAgentRuntime } from '#layers/agents/server/agent/live-runtime'
 
 // Builds the Effect app from the live Nitro values: the database and its migrations, the
 // event bus, the rate limiters and the session cookie all live in it.
@@ -8,6 +9,7 @@ export default defineNitroPlugin((nitro) => {
   // First: a missing or short NUXT_SESSION_PASSWORD throws here and stops the server.
   const session = useSessionSettings()
   const { url, authToken, migrationsDir } = useRuntimeConfig().db
+  const agent = useRuntimeConfig().agent
   const app = makeApp({
     db: Db.layer({ url, authToken, migrationsDir }),
     mailer: useMailer(),
@@ -15,7 +17,12 @@ export default defineNitroPlugin((nitro) => {
     trustProxy: Boolean(useRuntimeConfig().trustProxy),
     appUrl: useAppUrl,
     session,
-    agent: { secret: String(useRuntimeConfig().agent?.secret ?? '') }
+    agent: {
+      secret: String(agent.secret ?? ''),
+      mcpUrl: String(agent.mcpUrl ?? ''),
+      reposDir: String(agent.reposDir ?? ''),
+      runtime: LiveAgentRuntime
+    }
   })
   setEffectApp(app)
   // Migrate at boot, not on the first request, waiting however long it takes. A failure is

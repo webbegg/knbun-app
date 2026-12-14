@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "20ad1afe-5c33-42da-9665-f268ec7c9bcd",
+  "id": "0117c19f-f404-4e87-8892-b561f0a8da38",
   "prevId": "d1e5ac7f-8aad-47ef-b76f-6d4369b588e2",
   "tables": {
     "agent_runs": {
@@ -443,6 +443,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "sdk_cost_usd": {
+          "name": "sdk_cost_usd",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         },
         "model": {
           "name": "model",

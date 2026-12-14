@@ -34,10 +34,14 @@ export type RuntimeContent
 
 export type RuntimeResultSubtype = 'success' | 'error_max_turns' | 'error_max_budget_usd' | 'error_during_execution' | 'error_max_structured_output_retries'
 
-/** The SDK's messages, reduced to what knbun records. */
+/**
+ * The SDK's messages, reduced to what knbun records. An assistant `error` is the SDK's
+ * assistant-message error (e.g. `authentication_failed`); `rate_limit` is a rejected
+ * rate-limit event only (the SDK's `allowed` ones are dropped).
+ */
 export type RuntimeMessage
   = | { readonly type: 'init', readonly sessionId: string, readonly apiKeySource: string }
-    | { readonly type: 'assistant', readonly content: readonly RuntimeContent[] }
+    | { readonly type: 'assistant', readonly content: readonly RuntimeContent[], readonly error?: string }
     | { readonly type: 'rate_limit', readonly message: string }
     | {
       readonly type: 'result'

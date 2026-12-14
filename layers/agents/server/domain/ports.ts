@@ -51,6 +51,8 @@ export interface SessionRecord {
   completedAt: number | null
   /** Server sessions (M3): the SDK session to resume, the model, the running run and totals. */
   sdkSessionId: string | null
+  /** The SDK's running cost total for `sdkSessionId` (a resumed query reports the session's whole cost). */
+  sdkCostUsd: number
   model: AgentModel | null
   runningSince: number | null
   costUsd: number
@@ -113,7 +115,28 @@ export interface SessionRepository {
   addArtifact(id: string, artifact: { id: string, kind: ArtifactKind, url: string | null, issue: string | null, documentId: string | null, title: string | null, createdAt: number }, max: number): Promise<'added' | 'closed' | 'full'>
   activities(id: string): Promise<SessionActivity[]>
   artifacts(id: string): Promise<SessionArtifact[]>
+
+  // Server sessions' runs (M3 S5).
+
+  /** Marks a run started (`running_since = at`) only if none is and the session is open. */
+  claimRun(id: string, at: number): Promise<boolean>
+  /** Clears `running_since` and adds the run to the session's totals (and keeps the SDK's running total). */
+  finishRun(id: string, run: { at: number, costUsd: number, turns: number, runMs: number, sdkCostUsd?: number }): Promise<void>
+  setSdkSessionId(id: string, sdkSessionId: string): Promise<void>
+  /**
+   * Adds a run's activity without changing the state, if the session is open and under
+   * `max`; 'final' means it ended meanwhile (from outside the run).
+   */
+  appendRunActivity(id: string, activity: NewActivity, max: number): Promise<'added' | 'full' | 'final'>
+  /** Adds the runner's own end or error activity, whatever the state and the cap. */
+  forceActivity(id: string, activity: NewActivity): Promise<void>
+  /** Sessions with a run marked going, e.g. left over by a crash. */
+  listRunning(): Promise<SessionRecord[]>
+  /** The session's last `limit` prompts and responses, oldest first. */
+  conversation(id: string, limit: number): Promise<SessionActivity[]>
 }
+
+export interface NewActivity { id: string, kind: ActivityKind, body: string, createdAt: number, authorId?: string | null }
 
 /** Sessions for Effect use-cases. A database failure is a defect. */
 export class AgentSessions extends Context.Service<AgentSessions, Effectful<SessionRepository>>()('knbun/agents/AgentSessions') {}
@@ -166,10 +189,23 @@ export interface AgentRunRepository {
 
 export class AgentRuns extends Context.Service<AgentRuns, Effectful<AgentRunRepository>>()('knbun/agents/AgentRuns') {}
 
-/** The process's agent configuration: `NUXT_AGENT_SECRET` (empty when unset). */
+/**
+ * The process's agent configuration: `NUXT_AGENT_SECRET` (empty when unset), the
+ * environment a run's child env is picked from (D6), and where chats without a checkout
+ * keep their stable working directories (`<tmpdir>/knbun-sessions`).
+ */
 export class AgentConfig extends Context.Service<AgentConfig, {
   readonly secret: string
+  readonly env: NodeJS.ProcessEnv
+  readonly sessionsDir: string
+  /** How long a minute of `timeout_minutes` is: 60 000 ms, shortened in tests. */
+  readonly minuteMs: number
 }>()('knbun/agents/AgentConfig') {}
+
+/** The checked URL of knbun's own /mcp for a run (D15). */
+export class McpUrlCheck extends Context.Service<McpUrlCheck, {
+  readonly check: () => Promise<{ ok: true, url: string } | { ok: false, url: string, reason: string }>
+}>()('knbun/agents/McpUrlCheck') {}
 
 /** The session caps, lowered in tests. */
 export class SessionLimits extends Context.Service<SessionLimits, {

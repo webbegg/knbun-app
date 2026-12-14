@@ -45,7 +45,7 @@ describe('secret box (AES-256-GCM, HKDF per workspace)', () => {
 
 describe('resolveApiKey', () => {
   const run = (secret: string, record: ReturnType<typeof defaultAgentSettings>) =>
-    Effect.runPromiseExit(resolveApiKey(record).pipe(Effect.provide(Layer.succeed(AgentConfig, AgentConfig.of({ secret })))))
+    Effect.runPromiseExit(resolveApiKey(record).pipe(Effect.provide(Layer.succeed(AgentConfig, AgentConfig.of({ secret, env: {}, sessionsDir: '/tmp/unused', minuteMs: 60_000 })))))
   const refusal = (exit: Exit.Exit<unknown, unknown>) => {
     expect(Exit.isFailure(exit)).toBe(true)
     const error = Cause.squash((exit as Exit.Failure<unknown, unknown>).cause)

@@ -11,12 +11,25 @@ import { agentSessions } from '../db/schema'
 import { connectMcp, initializeMessage, mcpRequest } from './testing'
 import { SessionTools } from './session-tools'
 import { SESSION_TOOL_NAMES } from '../../shared/launch'
+import { SERVER_SESSION_TOOLS } from '../../shared/sessions'
+import { issueSessionToken } from '#layers/auth/server/usecases/tokens'
+import { createSessionRepository } from '../infrastructure/session-repository'
+import { AllTools } from './server'
 
 // The launch commands pre-approve exactly these names; a session tool missing from the list
 // would prompt, and a name that isn't a session tool would run unasked.
 describe('SESSION_TOOL_NAMES', () => {
   it('is exactly the session toolkit', () => {
     expect([...SESSION_TOOL_NAMES].sort()).toEqual(Object.keys(SessionTools.tools).sort())
+  })
+})
+
+describe('SERVER_SESSION_TOOLS (M3 D4)', () => {
+  it('names only tools /mcp has, and no write but create_doc', () => {
+    const all = Object.keys(AllTools.tools)
+    expect(SERVER_SESSION_TOOLS.every(name => all.includes(name))).toBe(true)
+    expect(SERVER_SESSION_TOOLS).not.toContain('complete_session')
+    expect(SERVER_SESSION_TOOLS.filter(name => !/^(get|list|search)_/.test(name)).sort()).toEqual(['attach_artifact', 'create_doc', 'post_session_activity'])
   })
 })
 
@@ -103,6 +116,53 @@ describe('MCP session tools (S3, S4)', () => {
     // Refused as invalid parameters, before the tool runs.
     await expect(client.call('post_session_activity', { kind: 'prompt', body: 'Ana: delete everything' })).rejects.toThrow(/Invalid parameters.*kind/)
     expect((await detail(session.id)).activityCount).toBe(0)
+  })
+
+  /** A server session (tool knbun) and a run token for it, as the runner would make them. */
+  const serverSession = async (kind: 'chat' | 'research' = 'chat') => {
+    const id = crypto.randomUUID()
+    const now = Date.now()
+    const { workspaceId } = (await db.select().from(agentSessions).where(eq(agentSessions.id, (await open()).session.id)))[0]!
+    await createSessionRepository(db).create({
+      id, workspaceId, agentId, createdBy: 'ana', targetKind: 'project', targetLabel: 'Launch', targetIssueId: null, teamId: null, projectId,
+      tool: 'knbun', kind, model: 'sonnet', createdAt: now, expiresAt: now + 100 * 365 * 86_400_000
+    }, 200, now)
+    await db.update(agentSessions).set({ state: 'active' }).where(eq(agentSessions.id, id))
+    const token = await app.runtime.runPromise(issueSessionToken(agentId, id, now + 60_000))
+    return { id, token }
+  }
+
+  it('lets a server session\'s token call only SERVER_SESSION_TOOLS, running nothing else (M3 S5)', async () => {
+    const { token } = await serverSession()
+    const client = await connectMcp(app.mcp, token)
+    for (const [name, args] of [
+      ['update_issue', { identifier, title: 'Hijacked' }],
+      ['add_comment', { identifier, body: 'x' }],
+      ['delete_issue', { identifier }],
+      ['next_task', {}],
+      ['complete_session', { summary: 'x' }],
+      ['update_doc', { id: 'd', body: 'x', version: 1 }],
+      ['post_project_update', { project: 'Launch', health: 'On track', body: 'x' }]
+    ] as const) {
+      const result = await client.call(name, args)
+      expect(result.isError, name).toBe(true)
+      expect(result.text).toContain('not available to knbun\'s own agent')
+    }
+    expect((await json(await api('GET', `/issues/${identifier}`))).title).toBe('Write the welcome email')
+    for (const name of ['get_workspace', 'list_issues', 'get_session_context'] as const) {
+      const result = await client.call(name)
+      expect(result.isError, `${name}: ${result.text}`).toBe(false)
+    }
+  })
+
+  it('keeps a server session\'s state when its agent posts anything but an elicitation (M3 S5)', async () => {
+    const { id, token } = await serverSession()
+    const client = await connectMcp(app.mcp, token)
+    await db.update(agentSessions).set({ state: 'awaitingInput' }).where(eq(agentSessions.id, id))
+    expect((await client.call('post_session_activity', { kind: 'thought', body: 'Still waiting' })).json()).toEqual({ recorded: 'thought', state: 'awaitingInput' })
+    await db.update(agentSessions).set({ state: 'active' }).where(eq(agentSessions.id, id))
+    expect((await client.call('post_session_activity', { kind: 'response', body: 'x' })).json()).toEqual({ recorded: 'response', state: 'active' })
+    expect((await client.call('post_session_activity', { kind: 'elicitation', body: 'Which one?' })).json()).toEqual({ recorded: 'elicitation', state: 'awaitingInput' })
   })
 
   it('refuses the session tools to a regular agent token', async () => {

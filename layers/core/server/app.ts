@@ -25,6 +25,7 @@ import { WorkspacesLive } from '#layers/workspace/server/infrastructure/workspac
 import { IssuesHandlers } from '#layers/issues/server/http/issues'
 import { IssuesPortsLive } from '#layers/issues/server/infrastructure/issues-layers'
 import { purgeTrash } from '#layers/issues/server/jobs/purge-trash'
+import { reconcileAgentRuns } from '#layers/agents/server/jobs/reconcile-runs'
 import { TeamsHandlers } from '#layers/teams/server/http/teams'
 import { TeamsLive } from '#layers/teams/server/infrastructure/teams-layer'
 import { MembersHandlers } from '#layers/members/server/http/members'
@@ -87,7 +88,8 @@ export interface App {
   /** Serves the MCP endpoint (see `server/routes/mcp.ts` in the agents layer). */
   mcp: McpHandler
   /**
-   * Starts the background jobs (by default the trash purge, which runs at once, then hourly).
+   * Starts the background jobs (by default the trash purge, which runs at once, then hourly,
+   * and ending the agent runs a restart cut off, once).
    * Nitro calls it at startup; a second call does nothing.
    */
   startJobs: (jobs?: readonly Effect.Effect<void, never, AppServices>[]) => void
@@ -125,7 +127,7 @@ export function makeApp(deps: AppDeps): App {
     runtime,
     handle,
     mcp,
-    startJobs: (jobs = [purgeTrash]) => {
+    startJobs: (jobs = [purgeTrash, reconcileAgentRuns]) => {
       if (started) {
         return
       }
