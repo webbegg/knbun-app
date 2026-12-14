@@ -1,0 +1,134 @@
+import { Clock, Effect, Schema, SchemaIssue } from 'effect'
+import { Conflict, Invalid } from '#layers/core/shared/errors'
+import { getProject } from '#layers/projects/server/usecases/projects'
+import { getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
+import { getDoc } from '#layers/docs/server/usecases/docs'
+import { AgentSessions } from '#layers/agents/server/domain/ports'
+import { attachSessionArtifact } from '#layers/agents/server/usecases/sessions'
+import { IDEA_SEARCH_MAX } from '../../shared/domain'
+import { SubmitProposalsPayload } from '../../shared/proposals'
+import type { ProposalInput, ProposalPayload } from '../../shared/proposals'
+import { Ideas } from '../domain/ports'
+import type { NewProposal } from '../domain/ports'
+import { announceIdea, requireMember } from './common'
+
+/** How many ideas `search_ideas` returns, at most. */
+export const IDEA_SEARCH_RESULTS_MAX = 20
+
+const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/** The tool's arguments under S5's schema: unknown fields (a score) are refused, every problem listed as `path: message`. */
+const decodeSubmission = (input: unknown) =>
+  Schema.decodeUnknownEffect(SubmitProposalsPayload)(input, { errors: 'all', onExcessProperty: 'error' }).pipe(Effect.mapError(error => new Invalid({
+    message: formatIssues(error.issue).issues.map(({ path, message }) => `${(path ?? []).map(String).join('.') || 'input'}: ${message}`).join('; ')
+  })))
+
+const refuse = (message: string) => new Invalid({ message })
+
+/** A project in the workspace that the acting agent member sees. */
+const requireProject = Effect.fn(function* (agentId: string, slug: string, projectId: string) {
+  return yield* getProject(agentId, slug, projectId).pipe(
+    Effect.catchTag('NotFound', () => Effect.fail(refuse(`Project ${projectId} was not found, or you cannot see it`)))
+  )
+})
+
+/**
+ * Checks one proposal against the workspace as the agent member sees it (S5): its projects,
+ * teams and documents exist and are visible, an enriched document belongs to its project; and
+ * returns what is stored: an enriched existing document's current `version` as its base.
+ */
+const validate = Effect.fn('ideas.validateProposal')(function* (agentId: string, slug: string, proposal: ProposalInput) {
+  const stored = (payload: ProposalPayload): NewProposal => ({
+    id: crypto.randomUUID(), kind: proposal.kind, why: proposal.why, changes: proposal.changes, axes: proposal.axes, payload
+  })
+  switch (proposal.kind) {
+    case 'enrich_project': {
+      const { projectId, documents } = proposal.payload
+      yield* requireProject(agentId, slug, projectId)
+      const withBases = []
+      for (const document of documents) {
+        if (document.documentId === null) {
+          withBases.push({ ...document, baseVersion: null })
+          continue
+        }
+        const existing = yield* getDoc(agentId, slug, document.documentId).pipe(
+          Effect.catchTag('NotFound', () => Effect.fail(refuse(`Document ${document.documentId} was not found, or you cannot see it`)))
+        )
+        if (existing.projectId !== projectId) {
+          return yield* refuse(`Document ${document.documentId} does not belong to project ${projectId}`)
+        }
+        withBases.push({ ...document, baseVersion: existing.version })
+      }
+      return stored({ projectId, documents: withBases })
+    }
+    case 'create_issues': {
+      yield* requireProject(agentId, slug, proposal.payload.projectId)
+      const team = (yield* getWorkspaceShell(agentId, slug)).teams.find(t => t.key.toLowerCase() === proposal.payload.teamKey.toLowerCase())
+      if (!team) {
+        return yield* refuse(`Team ${proposal.payload.teamKey} was not found, or you are not in it`)
+      }
+      return stored({ ...proposal.payload, teamKey: team.key })
+    }
+    case 'new_project':
+    case 'discard':
+      return stored(proposal.payload)
+  }
+})
+
+/**
+ * `submit_proposals` (M4 S5, D12), called by an idea's evaluation session acting as `agentId`:
+ * validates the arguments, the research document (a workspace-level `research` document the
+ * agent created after the session started, attached to the session if it is not yet) and each
+ * proposal; then stores them as `pending` with the idea's current round, sets the idea's
+ * `answer` and `research_doc_id` and moves it to `proposed`. Refused unless the idea is still
+ * `evaluating`, so a second submission is.
+ */
+export const submitProposals = Effect.fn('ideas.submitProposals')(function* (agentId: string, slug: string, session: { sessionId: string, ideaId: string }, input: unknown) {
+  const data = yield* decodeSubmission(input)
+  const { workspace } = yield* requireMember(agentId, slug)
+  const ideas = yield* Ideas
+  const sessions = yield* AgentSessions
+  const record = yield* sessions.find(session.sessionId)
+  const idea = yield* ideas.startInfo(session.ideaId)
+  if (!record || record.kind !== 'evaluation' || record.targetIdeaId !== session.ideaId || !idea || idea.workspaceId !== workspace.id) {
+    return yield* refuse('submit_proposals is only available inside an idea\'s evaluation session')
+  }
+  if (idea.state !== 'evaluating') {
+    return yield* new Conflict({ message: 'This idea already has proposals, or its evaluation is not running; nothing was stored', reason: 'ProposalsSubmitted' })
+  }
+
+  const research = yield* getDoc(agentId, slug, data.researchDocumentId).pipe(
+    Effect.catchTag('NotFound', () => Effect.fail(refuse(`Document ${data.researchDocumentId} was not found, or you cannot see it`)))
+  )
+  if (research.kind !== 'research' || research.projectId !== null) {
+    return yield* refuse('The research document must be a workspace-level document of kind research')
+  }
+  if (research.createdBy?.id !== agentId || research.createdAt < record.createdAt) {
+    return yield* refuse('The research document must be one you created in this evaluation')
+  }
+  const proposals: NewProposal[] = []
+  for (const proposal of data.proposals) {
+    proposals.push(yield* validate(agentId, slug, proposal))
+  }
+
+  if (!(yield* sessions.artifacts(session.sessionId)).some(a => a.documentId === research.id)) {
+    yield* attachSessionArtifact(session.sessionId, agentId, slug, { kind: 'document', document: research.id, title: research.title })
+  }
+  const at = yield* Clock.currentTimeMillis
+  if (!(yield* ideas.submitProposals(session.ideaId, { sessionId: session.sessionId, answer: data.answer, researchDocId: research.id, proposals, at }))) {
+    return yield* new Conflict({ message: 'This idea already has proposals, or its evaluation is not running; nothing was stored', reason: 'ProposalsSubmitted' })
+  }
+  yield* announceIdea(workspace.id, session.ideaId)
+  return { submitted: proposals.length, state: 'proposed' }
+})
+
+/** `search_ideas`: titles, states and answers of the workspace's ideas matching `query`, newest first, at most 20. */
+export const searchIdeas = Effect.fn('ideas.search')(function* (userId: string, slug: string, query: string) {
+  const { workspace } = yield* requireMember(userId, slug)
+  const q = query.trim()
+  if (q.length > IDEA_SEARCH_MAX) {
+    return yield* refuse(`Search for at most ${IDEA_SEARCH_MAX} characters`)
+  }
+  const found = yield* (yield* Ideas).list(workspace.id, q === '' ? {} : { q }, IDEA_SEARCH_RESULTS_MAX)
+  return found.map(({ id, title, state, answer }) => ({ id, title, state, answer }))
+})

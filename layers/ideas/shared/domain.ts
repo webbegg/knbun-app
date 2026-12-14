@@ -4,6 +4,7 @@ import {
   AXIS_LEVELS, IDEA_STATES, NOTE_MAX, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS, REFERENCE_TITLE_MAX, REFERENCE_URL_MAX, REFERENCES_MAX
 } from './ideas'
 import { isHttpUrl } from './references'
+import { ProposalPayload } from './proposals'
 
 // The ideas API's schemas (M4 S2). Optional request fields are `optionalKey`: JSON has no undefined.
 
@@ -81,8 +82,8 @@ export const IdeaProposal = Schema.Struct({
   why: Schema.String,
   changes: Schema.Array(Schema.String),
   axes: Schema.Struct({ fit: AxisSchema, evidence: AxisSchema, effort: AxisSchema, reversibility: AxisSchema }),
-  /** The kind's payload (S5). */
-  payload: Schema.Unknown,
+  /** The kind's payload (S5); an `enrich_project`'s documents carry the `baseVersion` recorded at submission. */
+  payload: ProposalPayload,
   /** What accepting created, per payload item (S6). */
   applied: Schema.NullOr(Schema.Unknown),
   applyError: Schema.NullOr(Schema.String),

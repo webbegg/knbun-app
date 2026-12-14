@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Effect } from 'effect'
 import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db as Database } from '#layers/core/server/db/client'
@@ -10,6 +11,7 @@ import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { ideas, ideaReferences } from '../db/schema'
+import { IdeaWork } from '../infrastructure/idea-work'
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
 const mia: User = { id: 'mia', email: 'mia@example.com', name: 'Mia' }
@@ -43,9 +45,14 @@ afterEach(() => app.dispose())
 const base = '/api/workspaces/acme/ideas'
 const tab = { [CLIENT_ID_HEADER]: 'tab-1234abcd' }
 
+/** Waits for the evaluation start a capture forks in the background (it finds no agent set up here). */
+const settled = () => app.runtime.runPromise(Effect.flatMap(Effect.service(IdeaWork), work => work.settled()))
+
 async function capture(body: Record<string, unknown> = {}, as = mia) {
   const response = await callApi(app, 'POST', base, { as, body: { note: 'Try htmx for the board', clientKey: crypto.randomUUID(), ...body } })
-  return { status: response.status, idea: await response.json() }
+  const idea = await response.json()
+  await settled()
+  return { status: response.status, idea }
 }
 
 describe('capture (S2)', () => {
@@ -81,7 +88,9 @@ describe('capture (S2)', () => {
       ['https://youtu.be/abc?t=75', 'video', null, 75],
       ['https://example.com/post', 'article', null, null]
     ])
-    expect(announced).toEqual([{ scope: 'ideas', ideaId: idea.id, origin: 'tab-1234abcd' }])
+    await settled()
+    // The capture's own change carries the tab; the background start's (no agent set up) has none.
+    expect(announced[0]).toEqual({ scope: 'ideas', ideaId: idea.id, origin: 'tab-1234abcd' })
   })
 
   it('returns the stored idea with 200 for a repeated clientKey, creating nothing', async () => {
@@ -154,7 +163,8 @@ describe('list and read (S2)', () => {
     const { idea } = await capture({ note: 'See https://example.com' })
     const response = await callApi(app, 'GET', `${base}/${idea.id}`, { as: bob })
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual(idea)
+    // The background start found no agent set up, so the idea is back to `new`, with why.
+    expect(await response.json()).toEqual({ ...idea, round: 1, evaluationNote: 'The built-in agent is not set up', updatedAt: expect.any(Number) })
     expect((await callApi(app, 'GET', `/api/workspaces/evil/ideas/${idea.id}`, { as: eve })).status).toBe(404)
     expect((await callApi(app, 'GET', `${base}/missing`, { as: bob })).status).toBe(404)
   })

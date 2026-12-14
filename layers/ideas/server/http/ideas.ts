@@ -9,6 +9,7 @@ import { requestOriginOf } from '#layers/core/server/http/origin'
 import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
 import { CurrentUser } from '#layers/auth/shared/session'
 import * as Ideas from '../usecases/ideas'
+import * as Evaluation from '../usecases/evaluation'
 
 /** The signed-in user's id, then `use`, answering domain failures; changes are tagged with the tab. */
 const asUser = <A, E extends DomainFailure, R>(use: (userId: string) => Effect.Effect<A, E, R>) => respondErrors(Effect.flatMap(
@@ -25,4 +26,7 @@ export const IdeasHandlers = HttpApiBuilder.group(Api, 'ideas', handlers => Effe
   )))
   .handle('get', ({ params }) => asUser(userId => Ideas.getIdea(userId, params.slug, params.ideaId)))
   .handle('delete', ({ params }) => asUser(userId => Ideas.deleteIdea(userId, params.slug, params.ideaId)))
+  .handle('evaluate', ({ params }) => asUser(userId => Evaluation.evaluateIdea(userId, params.slug, params.ideaId)))
+  .handle('reopen', ({ params }) => asUser(userId => Evaluation.reopenIdea(userId, params.slug, params.ideaId)))
+  .handle('answer', ({ params, payload }) => asUser(userId => Evaluation.answerIdea(userId, params.slug, params.ideaId, payload.body)))
 ))

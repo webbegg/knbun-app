@@ -1,7 +1,10 @@
 import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { ExtractedReference } from '../../shared/references'
+import type { SessionState } from '#layers/agents/shared/sessions'
 import type { IdeaDetail, IdeaFilter, IdeaSummary } from '../../shared/domain'
+import type { IdeaState } from '../../shared/ideas'
+import type { ProposalPayload } from '../../shared/proposals'
 
 export interface NewIdea {
   id: string
@@ -22,6 +25,46 @@ export interface CaptureLimit {
   since: number
 }
 
+/** What starting an evaluation needs to know about an idea. */
+export interface IdeaStart {
+  id: string
+  workspaceId: string
+  workspaceSlug: string
+  title: string
+  state: IdeaState
+  round: number
+  /** A project the next session keeps among its candidates (S11's Reopen). */
+  forcedProjectId: string | null
+  createdBy: string | null
+  updatedAt: number
+}
+
+/** One of an idea's sessions, newest first. */
+export interface IdeaSession {
+  id: string
+  state: SessionState
+  runningSince: number | null
+  createdAt: number
+}
+
+/** A proposal as stored (the idea's `round` is read in the same statement). */
+export interface NewProposal {
+  id: string
+  kind: 'enrich_project' | 'create_issues' | 'new_project' | 'discard'
+  why: string
+  changes: readonly string[]
+  axes: unknown
+  payload: ProposalPayload
+}
+
+/** What a state change writes besides the state (`undefined` leaves a column as it is). */
+export interface IdeaPatch {
+  at: number
+  note?: string | null
+  retryAt?: number | null
+  archivedReason?: string | null
+}
+
 /** Ideas with their references, proposals and evaluation (M4 S2). */
 export interface IdeaRepository {
   /** The idea a device already stored under `clientKey`, if any. */
@@ -40,6 +83,32 @@ export interface IdeaRepository {
   capturer(workspaceId: string, id: string): Promise<{ createdBy: string | null } | undefined>
   /** Deletes it, nulling the links that have no foreign key (sessions, revisions). False if it was gone. */
   delete(id: string): Promise<boolean>
+
+  // Evaluation (M4 S4).
+
+  startInfo(id: string): Promise<IdeaStart | undefined>
+  /**
+   * The atomic claim: one conditional update, `new` → `evaluating`, `round + 1`, the note and
+   * `retry_at` cleared. Undefined when the idea is not `new` (someone else claimed it).
+   */
+  claim(id: string, at: number): Promise<{ round: number, forcedProjectId: string | null } | undefined>
+  /** Moves the idea from `from` to `to`, only while it is still in `from`. False if it moved or is gone. */
+  transition(id: string, from: IdeaState, to: IdeaState, patch: IdeaPatch): Promise<boolean>
+  /** Sets `retry_at` of a `new` idea. */
+  setRetryAt(id: string, retryAt: number | null, at: number): Promise<boolean>
+  clearForcedProject(id: string): Promise<void>
+  /** `new` ideas whose `retry_at` has passed, oldest due first. */
+  dueForRetry(now: number, limit: number): Promise<string[]>
+  /** Ideas `evaluating` since before `before` (by `updated_at`), the sweeper's candidates. */
+  staleEvaluating(before: number, limit: number): Promise<string[]>
+  /** The idea's sessions, newest first. */
+  sessionsOf(id: string): Promise<IdeaSession[]>
+  /**
+   * Stores the proposals as `pending` with the idea's current round, sets its `answer` and
+   * `research_doc_id`, and moves it `evaluating` → `proposed`, all together and only while it
+   * is `evaluating`. False when it is not.
+   */
+  submitProposals(ideaId: string, submission: { sessionId: string, answer: string, researchDocId: string, proposals: readonly NewProposal[], at: number }): Promise<boolean>
 }
 
 // The same port for Effect use-cases. A database failure is a defect.

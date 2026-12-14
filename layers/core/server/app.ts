@@ -43,6 +43,7 @@ import { DocsHandlers } from '#layers/docs/server/http/docs'
 import { DocsPortsLive } from '#layers/docs/server/infrastructure/docs-layer'
 import { IdeasHandlers } from '#layers/ideas/server/http/ideas'
 import { IdeasLive } from '#layers/ideas/server/infrastructure/ideas-layer'
+import { retryEvaluationsJob } from '#layers/ideas/server/usecases/evaluation'
 import { makeMcpHandler } from '#layers/agents/server/mcp/handler'
 import type { McpHandler } from '#layers/agents/server/mcp/handler'
 
@@ -92,8 +93,9 @@ export interface App {
   /** Serves the MCP endpoint (see `server/routes/mcp.ts` in the agents layer). */
   mcp: McpHandler
   /**
-   * Starts the background jobs (by default the trash purge, which runs at once, then hourly,
-   * and ending the agent runs a restart cut off, once).
+   * Starts the background jobs (by default the trash purge, which runs at once, then hourly;
+   * ending the agent runs a restart cut off, once; and the ideas' evaluation retry and
+   * sweeper, at once, then every minute).
    * Nitro calls it at startup; a second call does nothing.
    */
   startJobs: (jobs?: readonly Effect.Effect<void, never, AppServices>[]) => void
@@ -134,7 +136,7 @@ export function makeApp(deps: AppDeps): App {
     runtime,
     handle,
     mcp,
-    startJobs: (jobs = [purgeTrash, reconcileAgentRuns(bootedAt)]) => {
+    startJobs: (jobs = [purgeTrash, reconcileAgentRuns(bootedAt), retryEvaluationsJob]) => {
       if (started) {
         return
       }

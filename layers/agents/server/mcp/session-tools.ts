@@ -4,6 +4,7 @@ import { Invalid } from '#layers/core/shared/errors'
 import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
 import { AGENT_ACTIVITY_KINDS, ARTIFACT_KINDS, SESSION_OUTCOMES } from '../../shared/sessions'
 import type { SessionTool } from '../../shared/sessions'
+import { AgentSessions, EvaluationHooks } from '../domain/ports'
 import { briefingFor } from '../usecases/briefing'
 import type { BriefingTarget } from '../usecases/briefing'
 import { attachSessionArtifact, completeSession, ownSession, postSessionActivity } from '../usecases/sessions'
@@ -72,6 +73,12 @@ export const SessionToolsLive = SessionTools.toLayer(Effect.gen(function* () {
       const { slug } = yield* load(userId)
       const session = yield* ownSession(sessionId)
       const header = `Session ${session.id}: ${session.state}, opened by ${session.createdBy?.name ?? 'a former member'} for ${session.targetLabel}, in ${TOOL_NAMES[session.tool]}.`
+      if (session.targetKind === 'idea') {
+        // An idea's evaluation (M4 S4): the ideas layer renders its briefing.
+        const ideaId = (yield* (yield* AgentSessions).find(sessionId))?.targetIdeaId ?? null
+        const briefing = ideaId === null ? null : yield* (yield* EvaluationHooks).ideaBriefing(ideaId, { agentId: userId, slug })
+        return briefing === null ? `${header}\n\nThe idea was deleted. Ask the person what to do (post_session_activity with an elicitation).` : `${header}\n\n${briefing}`
+      }
       const target: BriefingTarget | null = session.targetKind === 'issue'
         ? session.issue === null ? null : { issue: session.issue }
         : session.projectId === null ? null : { projectId: session.projectId }

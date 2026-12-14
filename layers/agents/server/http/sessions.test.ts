@@ -16,6 +16,7 @@ import { AGENT_REFUSALS } from '../../shared/agent-settings'
 import { agentRuns, agentSessions } from '../db/schema'
 import type { AgentSettingsRecord } from '../domain/ports'
 import { createAgentSettingsRepository } from '../infrastructure/agent-settings-repository'
+import { createSessionRepository } from '../infrastructure/session-repository'
 import { RunRegistry } from '../agent/run-registry'
 import { resultMessage, scriptedRuntime } from '../agent/runtime-testing'
 import type { RunScript, ScriptedRuntime } from '../agent/runtime-testing'
@@ -28,6 +29,8 @@ const mia: User = { id: 'mia', email: 'mia@example.com', name: 'Mia' }
 const bob: User = { id: 'bob', email: 'bob@example.com', name: 'Bob' }
 
 let app: App
+let db: Database
+let workspaceId: string
 let agentId: string
 let projectId: string
 let identifier: string
@@ -38,11 +41,11 @@ const tab = { [CLIENT_ID_HEADER]: 'tab-1234abcd' }
 const json = async (response: Response) => response.json()
 
 beforeEach(async () => {
-  const db: Database = await createTestDb()
+  db = await createTestDb()
   await db.insert(users).values([ana, mia, bob].map(user => ({ ...user, passwordHash: 'x', emailVerifiedAt: new Date() })))
   const bus = createEventBus<Record<string, unknown>>()
   app = makeTestApp(db, { bus })
-  const workspaceId = (await json(await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } }))).workspace.id
+  workspaceId = (await json(await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } }))).workspace.id
   await db.insert(workspaceMembers).values({ workspaceId, userId: mia.id, role: 'member' })
   agentId = (await json(await callApi(app, 'POST', '/api/workspaces/acme/agents', { as: ana, body: { name: 'Claude' } }))).agent.id
   projectId = (await json(await callApi(app, 'POST', '/api/workspaces/acme/projects', { as: ana, body: { name: 'Launch' } }))).id
@@ -125,6 +128,21 @@ describe('sessions API (S5)', () => {
     expect((await json(await callApi(app, 'GET', base, { as: mia }))).map((s: { id: string }) => s.id)).toEqual([projectSession.id])
     expect((await callApi(app, 'GET', `${base}/${issueSession.id}`, { as: mia })).status).toBe(404)
     expect((await callApi(app, 'GET', `${base}/${projectSession.id}`, { as: mia })).status).toBe(200)
+  })
+
+  it('lists an idea-target session, for every member, with the idea\'s title as its label (M4 S1)', async () => {
+    const now = Date.now()
+    await createSessionRepository(db).create({
+      id: 'evaluation-1', workspaceId, agentId, createdBy: 'ana', targetKind: 'idea', targetLabel: 'Try htmx for the board', targetIssueId: null, targetIdeaId: 'idea-1',
+      teamId: null, projectId: null, tool: 'knbun', kind: 'evaluation', model: 'sonnet', createdAt: now, expiresAt: now + 100 * 365 * 86_400_000
+    }, 200, now)
+
+    for (const as of [ana, mia]) {
+      const listed = await json(await callApi(app, 'GET', base, { as }))
+      expect(listed).toEqual([expect.objectContaining({ id: 'evaluation-1', kind: 'evaluation', targetKind: 'idea', targetLabel: 'Try htmx for the board', issue: null, projectId: null, tool: 'knbun' })])
+    }
+    expect((await callApi(app, 'GET', `${base}/evaluation-1`, { as: mia })).status).toBe(200)
+    expect((await callApi(app, 'GET', `${base}/evaluation-1`, { as: bob })).status).toBe(404)
   })
 
   it('rejects a malformed body with 400', async () => {

@@ -3,6 +3,7 @@ import type { SQL } from 'drizzle-orm'
 import type { Db } from '#layers/core/server/db/client'
 // Relative imports on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
 import { users } from '../../../auth/server/db/schema'
+import { workspaces } from '../../../workspace/server/db/schema'
 import { documents, documentRevisions } from '../../../docs/server/db/schema'
 import { agentSessionActivities, agentSessions } from '../../../agents/server/db/schema'
 import { likePattern } from '../../../docs/shared/domain'
@@ -136,7 +137,7 @@ export function createIdeaRepository(db: Db): IdeaRepository {
           why: p.why,
           changes: parseJson(p.changes) as string[],
           axes: parseJson(p.axes) as IdeaProposal['axes'],
-          payload: parseJson(p.payload),
+          payload: parseJson(p.payload) as IdeaProposal['payload'],
           applied: parseJson(p.applied),
           applyError: p.applyError,
           rejectReason: p.rejectReason,
@@ -164,6 +165,87 @@ export function createIdeaRepository(db: Db): IdeaRepository {
         db.delete(ideas).where(eq(ideas.id, id))
       ])
       return deleted.rowsAffected === 1
+    },
+
+    async startInfo(id) {
+      const [row] = await db.select({
+        id: ideas.id,
+        workspaceId: ideas.workspaceId,
+        workspaceSlug: workspaces.slug,
+        title: ideas.title,
+        state: ideas.state,
+        round: ideas.round,
+        forcedProjectId: ideas.forcedProjectId,
+        createdBy: ideas.createdBy,
+        updatedAt: ideas.updatedAt
+      }).from(ideas).innerJoin(workspaces, eq(workspaces.id, ideas.workspaceId)).where(eq(ideas.id, id)).limit(1)
+      return row && { ...row, updatedAt: row.updatedAt.getTime() }
+    },
+
+    async claim(id, at) {
+      const [row] = await db.update(ideas)
+        .set({ state: 'evaluating', round: sql`${ideas.round} + 1`, evaluationNote: null, retryAt: null, updatedAt: new Date(at) })
+        .where(and(eq(ideas.id, id), eq(ideas.state, 'new')))
+        .returning({ round: ideas.round, forcedProjectId: ideas.forcedProjectId })
+      return row
+    },
+
+    async transition(id, from, to, { at, note, retryAt, archivedReason }) {
+      const rows = await db.update(ideas)
+        .set({
+          state: to,
+          updatedAt: new Date(at),
+          ...note !== undefined && { evaluationNote: note },
+          ...retryAt !== undefined && { retryAt },
+          ...archivedReason !== undefined && { archivedReason }
+        })
+        .where(and(eq(ideas.id, id), eq(ideas.state, from)))
+        .returning({ id: ideas.id })
+      return rows.length === 1
+    },
+
+    async setRetryAt(id, retryAt, at) {
+      const rows = await db.update(ideas).set({ retryAt, updatedAt: new Date(at) })
+        .where(and(eq(ideas.id, id), eq(ideas.state, 'new'))).returning({ id: ideas.id })
+      return rows.length === 1
+    },
+
+    async clearForcedProject(id) {
+      await db.update(ideas).set({ forcedProjectId: null }).where(eq(ideas.id, id))
+    },
+
+    async dueForRetry(now, limit) {
+      const rows = await db.select({ id: ideas.id }).from(ideas)
+        .where(and(eq(ideas.state, 'new'), sql`${ideas.retryAt} IS NOT NULL AND ${ideas.retryAt} <= ${now}`))
+        .orderBy(asc(ideas.retryAt), asc(sql`${ideas}.rowid`)).limit(limit)
+      return rows.map(row => row.id)
+    },
+
+    async staleEvaluating(before, limit) {
+      const rows = await db.select({ id: ideas.id }).from(ideas)
+        .where(and(eq(ideas.state, 'evaluating'), sql`${ideas.updatedAt} < ${before}`))
+        .orderBy(asc(ideas.updatedAt), asc(sql`${ideas}.rowid`)).limit(limit)
+      return rows.map(row => row.id)
+    },
+
+    async sessionsOf(id) {
+      return db.select({ id: agentSessions.id, state: agentSessions.state, runningSince: agentSessions.runningSince, createdAt: agentSessions.createdAt })
+        .from(agentSessions).where(and(eq(agentSessions.targetIdeaId, id), eq(agentSessions.kind, 'evaluation')))
+        .orderBy(desc(agentSessions.createdAt), desc(sql`${agentSessions}.rowid`))
+    },
+
+    async submitProposals(ideaId, { sessionId, answer, researchDocId, proposals, at }) {
+      // One batch (one transaction): the idea moves only while `evaluating`, and the proposals
+      // go in only if it did (`changes()` is that update's count until a proposal is inserted).
+      const [moved] = await db.batch([
+        db.run(sql`UPDATE ideas SET state = 'proposed', answer = ${answer}, research_doc_id = ${researchDocId}, updated_at = ${at}
+          WHERE id = ${ideaId} AND state = 'evaluating'`),
+        ...proposals.map(p => db.run(sql`INSERT INTO idea_proposals (id, idea_id, round, session_id, kind, state, why, changes, axes, payload, created_at)
+          SELECT ${p.id}, ${ideaId}, (SELECT round FROM ideas WHERE id = ${ideaId}), ${sessionId}, ${p.kind}, 'pending', ${p.why},
+            ${JSON.stringify(p.changes)}, ${JSON.stringify(p.axes)}, ${JSON.stringify(p.payload)}, ${at}
+          WHERE changes() = 1`))
+      ])
+      return moved.rowsAffected === 1
     }
   }
 }

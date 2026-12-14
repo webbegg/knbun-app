@@ -7,10 +7,11 @@ import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { issueSessionToken } from '#layers/auth/server/usecases/tokens'
-import { ideas } from '#layers/ideas/server/db/schema'
+import { ideaProposals, ideas } from '#layers/ideas/server/db/schema'
+import { createEventBus } from '#layers/core/server/realtime/bus'
 import { agentSessions } from '../db/schema'
 import { createSessionRepository } from '../infrastructure/session-repository'
-import { SERVER_SESSION_TOOLS } from '../../shared/sessions'
+import { EVALUATION_SESSION_TOOLS, SERVER_SESSION_TOOLS } from '../../shared/sessions'
 import { connectMcp } from './testing'
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
@@ -80,5 +81,271 @@ describe('capture_idea (M4 S2)', () => {
 
   it('is kept out of the server session tools', () => {
     expect(SERVER_SESSION_TOOLS).not.toContain('capture_idea')
+    expect(EVALUATION_SESSION_TOOLS).not.toContain('capture_idea')
+  })
+})
+
+const axes = {
+  fit: { level: 'high', reason: 'It matches the board work' },
+  evidence: { level: 'medium', reason: 'One talk and one repo' },
+  effort: { level: 'low', reason: 'About a day' },
+  reversibility: { level: 'high', reason: 'Easy to undo' }
+}
+const proposal = (kind: string, payload: unknown, overrides: Record<string, unknown> = {}) => ({
+  kind, why: 'It fits the plan', changes: ['One change'], axes, payload, ...overrides
+})
+const discardProposal = (overrides: Record<string, unknown> = {}) => proposal('discard', { reason: 'Out of scope for now' }, overrides)
+
+describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
+  let app: App
+  let db: Db
+  let workspaceId: string
+  let agentId: string
+  let projectId: string
+  let otherProjectId: string
+  let specId: string
+  let otherSpecId: string
+  let ideaId: string
+  let sessionId: string
+  let token: string
+  let events: Record<string, unknown>[]
+
+  const json = async (response: Response) => response.json()
+  const api = async (method: string, path: string, body?: object) => callApi(app, method, `/api/workspaces/acme${path}`, { as: ana, body })
+  const sessions = () => createSessionRepository(db)
+  const startedAt = () => Date.now() - 60_000
+
+  /** An open server session of `kind` for the agent, with its token. */
+  async function sessionOf(kind: 'evaluation' | 'chat', target: { idea?: string } = {}) {
+    const id = crypto.randomUUID()
+    const now = startedAt()
+    await sessions().create({
+      id, workspaceId, agentId, createdBy: 'ana',
+      targetKind: target.idea ? 'idea' : 'project', targetLabel: target.idea ? 'An idea' : 'Launch', targetIssueId: null, targetIdeaId: target.idea ?? null,
+      teamId: null, projectId: target.idea ? null : projectId, tool: 'knbun', kind, model: 'sonnet', createdAt: now, expiresAt: now + 100 * 365 * 86_400_000
+    }, 200, now)
+    await db.update(agentSessions).set({ state: 'active' }).where(eq(agentSessions.id, id))
+    return { id, token: await app.runtime.runPromise(issueSessionToken(agentId, id, Date.now() + 600_000)) }
+  }
+
+  async function newIdea(state = 'evaluating', round = 2, title = 'Local-first sync') {
+    const id = crypto.randomUUID()
+    await db.insert(ideas).values({ id, workspaceId, createdBy: 'ana', clientKey: crypto.randomUUID(), title, note: title, state: state as 'evaluating', round })
+    return id
+  }
+
+  /** The research document, written as the agent through the session's own `create_doc`. */
+  async function research(client: Awaited<ReturnType<typeof connectMcp>>, title = 'Research: local-first sync') {
+    const created = await client.call('create_doc', { title, body: 'Sources: https://example.com. Unknown: licence.', kind: 'research' })
+    expect(created.isError, created.text).toBe(false)
+    return created.json().id as string
+  }
+
+  const enrich = (overrides: Record<string, unknown> = {}) => proposal('enrich_project', {
+    projectId, documents: [{ documentId: specId, title: 'Board spec', kind: 'spec', body: 'Updated body' }, { documentId: null, title: 'Sync notes', kind: 'note', body: 'New note' }]
+  }, overrides)
+  const issues = (overrides: Record<string, unknown> = {}) => proposal('create_issues', { projectId, teamKey: 'acm', issues: [{ title: 'Prototype sync', description: 'Try it' }] }, overrides)
+  const newProject = (overrides: Record<string, unknown> = {}) => proposal('new_project', { name: 'Sync', description: 'Local-first sync', pitch: 'A pitch' }, overrides)
+
+  beforeEach(async () => {
+    db = await createTestDb()
+    await db.insert(users).values({ ...ana, passwordHash: 'x', emailVerifiedAt: new Date() })
+    events = []
+    const bus = createEventBus<Record<string, unknown>>()
+    app = makeTestApp(db, { bus: { ...bus, publish: (topic, event) => {
+      if (event.scope === 'ideas') events.push(event)
+      bus.publish(topic, event)
+    } } })
+    workspaceId = (await json(await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } }))).workspace.id
+    agentId = (await json(await api('POST', '/agents', { name: 'Claude' }))).agent.id
+    projectId = (await json(await api('POST', '/projects', { name: 'Launch' }))).id
+    otherProjectId = (await json(await api('POST', '/projects', { name: 'Other' }))).id
+    specId = (await json(await api('POST', '/docs', { title: 'Board spec', kind: 'spec', body: 'Old body', projectId }))).id
+    otherSpecId = (await json(await api('POST', '/docs', { title: 'Other spec', kind: 'spec', body: 'Other body', projectId: otherProjectId }))).id
+    // A team created after the agent: the agent is not in it.
+    expect((await api('POST', '/teams', { name: 'Secret', key: 'SEC' })).status).toBe(201)
+    ideaId = await newIdea()
+    ;({ id: sessionId, token } = await sessionOf('evaluation', { idea: ideaId }))
+  })
+  afterEach(() => app.dispose())
+
+  const submit = async (client: Awaited<ReturnType<typeof connectMcp>>, args: Record<string, unknown>) => client.call('submit_proposals', args)
+  const stored = async () => (await db.select().from(ideaProposals).where(eq(ideaProposals.ideaId, ideaId))).sort((a, b) => a.kind.localeCompare(b.kind))
+  const idea = async () => (await db.select().from(ideas).where(eq(ideas.id, ideaId)))[0]!
+
+  it('stores a valid submission as pending proposals of the idea\'s round, moving it to proposed with its answer and research', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    const result = await submit(client, {
+      researchDocumentId: docId,
+      answer: 'Yes: a local-first board fits Launch.',
+      proposals: [enrich(), issues(), newProject(), discardProposal({ why: 'Or leave it' })]
+    })
+    expect(result.isError, result.text).toBe(false)
+    expect(result.json()).toEqual({ submitted: 4, state: 'proposed' })
+
+    expect(await idea()).toMatchObject({ state: 'proposed', answer: 'Yes: a local-first board fits Launch.', researchDocId: docId, round: 2 })
+    const rows = await stored()
+    expect(rows.map(r => [r.kind, r.state, r.round, r.sessionId])).toEqual([
+      ['create_issues', 'pending', 2, sessionId], ['discard', 'pending', 2, sessionId], ['enrich_project', 'pending', 2, sessionId], ['new_project', 'pending', 2, sessionId]
+    ])
+    const enriched = JSON.parse(rows.find(r => r.kind === 'enrich_project')!.payload)
+    // The server records the existing document's current version as its base.
+    expect(enriched.documents).toEqual([
+      { documentId: specId, title: 'Board spec', kind: 'spec', body: 'Updated body', baseVersion: 1 },
+      { documentId: null, title: 'Sync notes', kind: 'note', body: 'New note', baseVersion: null }
+    ])
+    expect(JSON.parse(rows.find(r => r.kind === 'create_issues')!.payload).teamKey).toBe('ACM')
+    expect(JSON.parse(rows[0]!.axes)).toEqual(axes)
+    // The research document was not attached, so the tool attached it.
+    const attached = await createSessionRepository(db).artifacts(sessionId)
+    expect(attached).toEqual([expect.objectContaining({ kind: 'document', documentId: docId })])
+    expect(events.at(-1)).toMatchObject({ scope: 'ideas', ideaId })
+    // The idea reads back with its payloads under the shared schema.
+    const read = await json(await api('GET', `/ideas/${ideaId}`))
+    expect(read).toMatchObject({ state: 'proposed', researchDoc: { id: docId, title: 'Research: local-first sync' } })
+    expect(read.proposals).toHaveLength(4)
+  })
+
+  it('does not attach a research document twice', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    expect((await client.call('attach_artifact', { kind: 'document', document: docId })).isError).toBe(false)
+    expect((await submit(client, { researchDocumentId: docId, answer: 'Yes.', proposals: [discardProposal()] })).isError).toBe(false)
+    expect(await createSessionRepository(db).artifacts(sessionId)).toHaveLength(1)
+  })
+
+  it('refuses each schema bound, storing nothing', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    const long = (n: number) => 'x'.repeat(n)
+    const bad: [string, Record<string, unknown>, string][] = [
+      ['no proposals', { proposals: [] }, 'proposals'],
+      ['six proposals', { proposals: Array.from({ length: 6 }, () => issues()) }, 'at most 5'],
+      ['two discards', { proposals: [discardProposal(), discardProposal()] }, 'one can be a discard'],
+      ['an empty why', { proposals: [discardProposal({ why: '' })] }, 'why'],
+      ['a long why', { proposals: [discardProposal({ why: long(301) })] }, 'why'],
+      ['no changes', { proposals: [discardProposal({ changes: [] })] }, 'changes'],
+      ['seven changes', { proposals: [discardProposal({ changes: Array.from({ length: 7 }, () => 'c') })] }, 'changes'],
+      ['a long change', { proposals: [discardProposal({ changes: [long(201)] })] }, 'change'],
+      ['a level out of range', { proposals: [discardProposal({ axes: { ...axes, fit: { level: 'huge', reason: 'x' } } })] }, 'level'],
+      ['a long axis reason', { proposals: [discardProposal({ axes: { ...axes, effort: { level: 'low', reason: long(201) } } })] }, 'reason'],
+      ['a missing axis', { proposals: [discardProposal({ axes: { fit: axes.fit, evidence: axes.evidence, effort: axes.effort } })] }, 'reversibility'],
+      ['a long answer', { answer: long(301), proposals: [discardProposal()] }, 'answer'],
+      ['an unknown kind', { proposals: [proposal('rewrite', {})] }, 'proposals'],
+      ['a numeric score', { proposals: [discardProposal({ score: 8 })] }, 'score'],
+      ['a score in an axis', { proposals: [discardProposal({ axes: { ...axes, fit: { level: 'high', reason: 'x', score: 3 } } })] }, 'score'],
+      ['no documents', { proposals: [proposal('enrich_project', { projectId, documents: [] })] }, 'documents'],
+      ['four documents', { proposals: [proposal('enrich_project', { projectId, documents: Array.from({ length: 4 }, () => ({ documentId: null, title: 't', kind: 'note', body: 'b' })) })] }, 'documents'],
+      ['a guidance document', { proposals: [proposal('enrich_project', { projectId, documents: [{ documentId: null, title: 't', kind: 'guidance', body: 'b' }] })] }, 'proposals'],
+      ['a long document body', { proposals: [proposal('enrich_project', { projectId, documents: [{ documentId: null, title: 't', kind: 'note', body: long(50_001) }] })] }, 'body'],
+      ['no issues', { proposals: [proposal('create_issues', { projectId, teamKey: 'ACM', issues: [] })] }, 'issues'],
+      ['eleven issues', { proposals: [proposal('create_issues', { projectId, teamKey: 'ACM', issues: Array.from({ length: 11 }, () => ({ title: 't', description: '' })) })] }, 'issues'],
+      ['a long issue title', { proposals: [proposal('create_issues', { projectId, teamKey: 'ACM', issues: [{ title: long(201), description: '' }] })] }, 'title'],
+      ['a long issue description', { proposals: [proposal('create_issues', { projectId, teamKey: 'ACM', issues: [{ title: 't', description: long(10_001) }] })] }, 'description'],
+      ['an empty project name', { proposals: [newProject({ payload: { name: '', description: '', pitch: '' } })] }, 'name'],
+      ['a long project description', { proposals: [proposal('new_project', { name: 'n', description: long(501), pitch: '' })] }, 'description'],
+      ['a long pitch', { proposals: [proposal('new_project', { name: 'n', description: '', pitch: long(50_001) })] }, 'pitch'],
+      ['an empty discard reason', { proposals: [proposal('discard', { reason: '' })] }, 'reason'],
+      ['a long discard reason', { proposals: [proposal('discard', { reason: long(501) })] }, 'reason']
+    ]
+    for (const [name, overrides, mentions] of bad) {
+      const result = await submit(client, { researchDocumentId: docId, answer: 'Yes.', ...overrides })
+      expect(result.isError, name).toBe(true)
+      expect(result.text, name).toContain(mentions)
+    }
+    expect(await stored()).toEqual([])
+    expect((await idea()).state).toBe('evaluating')
+  })
+
+  it('refuses an unknown or invisible project, team or document, and a document of another project', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    const refused = async (proposals: unknown[], mentions: string) => {
+      const result = await submit(client, { researchDocumentId: docId, answer: 'Yes.', proposals })
+      expect(result.isError, mentions).toBe(true)
+      expect(result.text).toContain(mentions)
+    }
+    await refused([issues({ payload: { projectId: crypto.randomUUID(), teamKey: 'ACM', issues: [{ title: 't', description: '' }] } })], 'Project')
+    await refused([proposal('enrich_project', { projectId: crypto.randomUUID(), documents: [{ documentId: null, title: 't', kind: 'note', body: 'b' }] })], 'Project')
+    await refused([proposal('create_issues', { projectId, teamKey: 'NOPE', issues: [{ title: 't', description: '' }] })], 'Team NOPE')
+    // The agent is not in SEC: a team it cannot see.
+    await refused([proposal('create_issues', { projectId, teamKey: 'SEC', issues: [{ title: 't', description: '' }] })], 'Team SEC')
+    await refused([proposal('enrich_project', { projectId, documents: [{ documentId: crypto.randomUUID(), title: 't', kind: 'note', body: 'b' }] })], 'Document')
+    await refused([proposal('enrich_project', { projectId, documents: [{ documentId: otherSpecId, title: 't', kind: 'spec', body: 'b' }] })], 'does not belong to project')
+    expect(await stored()).toEqual([])
+    expect((await idea()).state).toBe('evaluating')
+  })
+
+  it('refuses a research document that is not a workspace-level research document the agent wrote in this evaluation', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const submitWith = async (researchDocumentId: string) => submit(client, { researchDocumentId, answer: 'Yes.', proposals: [discardProposal()] })
+    expect((await submitWith(crypto.randomUUID())).text).toContain('Document')
+    expect((await submitWith(specId)).text).toContain('workspace-level document of kind research')
+    const peopleDoc = (await json(await api('POST', '/docs', { title: 'Mine', kind: 'research', body: 'b' }))).id
+    expect((await submitWith(peopleDoc)).text).toContain('one you created in this evaluation')
+    // Written before the session started.
+    const docId = await research(client)
+    await db.update(agentSessions).set({ createdAt: Date.now() + 60_000 }).where(eq(agentSessions.id, sessionId))
+    expect((await submitWith(docId)).text).toContain('one you created in this evaluation')
+    expect(await stored()).toEqual([])
+  })
+
+  it('refuses a second submission, keeping the first', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    expect((await submit(client, { researchDocumentId: docId, answer: 'First.', proposals: [discardProposal()] })).isError).toBe(false)
+    const again = await submit(client, { researchDocumentId: docId, answer: 'Second.', proposals: [issues(), newProject()] })
+    expect(again.isError).toBe(true)
+    expect(await stored()).toHaveLength(1)
+    expect(await idea()).toMatchObject({ state: 'proposed', answer: 'First.' })
+  })
+
+  it('refuses an idea that is not evaluating', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    await db.update(ideas).set({ state: 'new' }).where(eq(ideas.id, ideaId))
+    expect((await submit(client, { researchDocumentId: docId, answer: 'Yes.', proposals: [discardProposal()] })).isError).toBe(true)
+    expect(await stored()).toEqual([])
+  })
+
+  it('refuses the idea tools in a chat session, an external session and a plain agent token', async () => {
+    const chat = await sessionOf('chat')
+    const external = (await json(await api('POST', '/sessions', { target: { project: projectId }, agentId, tool: 'claude-code' }))).token as string
+    const plain = (await json(await api('POST', `/agents/${agentId}/tokens`, { name: 'plain' }))).token as string
+    // A chat's token is kept to its own list by /mcp; the others reach the tool, which refuses them.
+    for (const [bearer, refusal] of [[chat.token, 'not available to knbun\'s own agent'], [external, 'only available inside'], [plain, 'only available inside']] as const) {
+      const client = await connectMcp(app.mcp, bearer)
+      for (const [name, args] of [
+        ['submit_proposals', { researchDocumentId: specId, answer: 'Yes.', proposals: [discardProposal()] }],
+        ['search_ideas', { query: 'sync' }]
+      ] as const) {
+        const result = await client.call(name, args)
+        expect(result.isError, name).toBe(true)
+        expect(result.text).toContain(refusal)
+      }
+    }
+    expect(await stored()).toEqual([])
+    expect((await idea()).state).toBe('evaluating')
+  })
+
+  it('refuses the idea tools in the evaluation session of another idea\'s agent', async () => {
+    // A session whose token belongs to another member than its agent.
+    const other = await json(await api('POST', '/agents', { name: 'Other agent' }))
+    const stray = await app.runtime.runPromise(issueSessionToken(other.agent.id, sessionId, Date.now() + 60_000))
+    const client = await connectMcp(app.mcp, stray)
+    expect((await client.call('search_ideas', { query: 'sync' })).isError).toBe(true)
+  })
+
+  it('searches the workspace\'s ideas by title, note and link, archived included, at most 20', async () => {
+    await db.update(ideas).set({ state: 'archived', answer: 'Not now.' }).where(eq(ideas.id, ideaId))
+    for (let i = 0; i < 25; i++) {
+      await db.insert(ideas).values({ id: crypto.randomUUID(), workspaceId, createdBy: 'ana', clientKey: crypto.randomUUID(), title: `Note ${i}`, note: `Note ${i} about gardening` })
+    }
+    const { token: evaluation } = await sessionOf('evaluation', { idea: await newIdea('proposed', 1, 'Searching idea') })
+    const client = await connectMcp(app.mcp, evaluation)
+    expect((await client.call('search_ideas', { query: 'local-first' })).json()).toEqual([{ id: ideaId, title: 'Local-first sync', state: 'archived', answer: 'Not now.' }])
+    expect((await client.call('search_ideas', { query: 'gardening' })).json()).toHaveLength(20)
+    expect((await client.call('search_ideas', { query: 'x'.repeat(101) })).isError).toBe(true)
   })
 })

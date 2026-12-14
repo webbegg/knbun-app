@@ -12,8 +12,8 @@ import {
   ACTIVITY_BODY_MAX, ARTIFACT_TITLE_MAX, ARTIFACT_URL_MAX, effectiveSessionState, isFinalSessionState, LAST_CALL_WRITE_EVERY_MS,
   nextSessionState, SESSION_TOKEN_TTL_MS, SUMMARY_MAX
 } from '../../shared/sessions'
-import type { ActivityKind, ArtifactKind, CreateSessionInput, Session, SessionDetail, SessionOutcome, SessionState } from '../../shared/sessions'
-import { AgentConfig, Agents, AgentSessions, SessionLimits } from '../domain/ports'
+import type { ActivityKind, ArtifactKind, CreateSessionInput, Session, SessionDetail, SessionOutcome, SessionState, SessionTargetKind } from '../../shared/sessions'
+import { AgentConfig, Agents, AgentSessions, EvaluationHooks, SessionLimits } from '../domain/ports'
 import { RunRegistry } from '../agent/run-registry'
 import type { SessionRecord } from '../domain/ports'
 
@@ -72,13 +72,16 @@ export const requireManager = Effect.fn(function* (actorId: string, slug: string
   return membership.workspace
 })
 
-/** Whether the actor sees the session: a project session everyone; an issue session its team's members. */
+/**
+ * Whether the actor sees the session: a project or an idea session (like ideas themselves,
+ * M4 S1) everyone; an issue session its team's members.
+ */
 const visibility = Effect.fn(function* (actorId: string, workspaceId: string) {
   const teamIds = new Set((yield* (yield* Workspaces).listTeamsWithStates(workspaceId, actorId)).map(t => t.id))
-  return (record: SessionRecord) => record.targetKind === 'project' || (record.teamId !== null && teamIds.has(record.teamId))
+  return (record: SessionRecord) => record.targetKind === 'project' || record.targetKind === 'idea' || (record.teamId !== null && teamIds.has(record.teamId))
 })
 
-export interface SessionTarget { kind: 'issue' | 'project', label: string, issueId: string | null, teamId: string | null, projectId: string | null }
+export interface SessionTarget { kind: SessionTargetKind, label: string, issueId: string | null, ideaId?: string | null, teamId: string | null, projectId: string | null }
 
 /** The session's target, which the actor and the acting agent must both see (not in the trash). */
 export const resolveTarget = Effect.fn(function* (actorId: string, slug: string, agent: { id: string, name: string }, input: CreateSessionInput['target']) {
@@ -177,13 +180,48 @@ export const memberName = Effect.fn(function* (workspaceId: string, actorId: str
 export const revokeSession = Effect.fn('sessions.revoke')(function* (actorId: string, slug: string, id: string) {
   yield* requireManager(actorId, slug)
   const { record, workspace } = yield* requireVisible(actorId, slug, id)
+  yield* revokeRecord(record, yield* memberName(workspace.id, actorId))
+})
+
+/**
+ * Revokes `record` as `actorName` (M4 S4): the state first, then a running run is aborted with
+ * `{ by: 'revoke', actorName }`, which reports its own end. An `evaluation` session with no
+ * run going is reported to the ideas layer here (`onRevokedIdle`). Also used when an idea is deleted.
+ */
+export const revokeRecord = Effect.fn('sessions.revokeRecord')(function* (record: SessionRecord, actorName: string) {
   const now = yield* Clock.currentTimeMillis
-  const reason = `Revoked by ${yield* memberName(workspace.id, actorId)}`
-  yield* applyEvent(record.id, { type: 'revoke', reason }, now)
+  yield* applyEvent(record.id, { type: 'revoke', reason: `Revoked by ${actorName}` }, now)
   if (record.tool === 'knbun') {
-    yield* (yield* RunRegistry).abort(record.id, reason)
+    const stopped = yield* (yield* RunRegistry).abort(record.id, { by: 'revoke', actorName })
     yield* removeSessionDir(record.id)
+    if (record.kind === 'evaluation' && !stopped) {
+      const latest = (yield* (yield* AgentSessions).find(record.id)) ?? record
+      yield* (yield* EvaluationHooks).onRevokedIdle(latest, actorName)
+    }
   }
+})
+
+/**
+ * Ends an open session as `error` or `complete` on the system's behalf (the evaluation
+ * lifecycle, M4 S4): its tokens and directory go with it. A session already final is left
+ * as it is; false then.
+ */
+export const closeSession = Effect.fn('sessions.close')(function* (sessionId: string, end: { state: 'error' | 'complete', summary: string, outcome: SessionOutcome }) {
+  const sessions = yield* AgentSessions
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const record = yield* sessions.find(sessionId)
+    if (!record || isFinalSessionState(record.state)) {
+      return false
+    }
+    const at = yield* Clock.currentTimeMillis
+    if (yield* sessions.transition(sessionId, record.state, { state: end.state, at, summary: end.summary, outcome: end.outcome, completed: true })) {
+      yield* revokeSessionTokens(sessionId)
+      yield* removeSessionDir(sessionId)
+      yield* announce(record)
+      return true
+    }
+  }
+  return false
 })
 
 /** Removes a chat's stable working directory once the session has ended (S5). */

@@ -15,7 +15,7 @@ import { apiTokens, users } from '#layers/auth/server/db/schema'
 import { issueSessionToken } from '#layers/auth/server/usecases/tokens'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { AGENT_REFUSALS } from '../../shared/agent-settings'
-import { SERVER_SESSION_TOOLS } from '../../shared/sessions'
+import { EVALUATION_SESSION_TOOLS, SERVER_SESSION_TOOLS } from '../../shared/sessions'
 import { agentRuns, agentSessionActivities, agentSessions } from '../db/schema'
 import { SessionLimits } from '../domain/ports'
 import type { AgentSettingsRecord } from '../domain/ports'
@@ -29,7 +29,8 @@ import type { RuntimeMessage, RuntimeOptions } from '../agent/runtime'
 import { seal } from '../agent/secret-box'
 import { defaultAgentSettings } from './agent-settings'
 import { postSessionActivity } from './sessions'
-import { completeChat, createServerSession, reconcileRuns, RUN_ENDS, sendMessage, stopRun, utcDayStart } from './runner'
+import { completeChat, createServerSession, describeEnding, reconcileRuns, RUN_ENDS, runOutcome, runTools, sendMessage, stopRun, utcDayStart } from './runner'
+import type { Ending } from './runner'
 
 // ---------------------------------------------------------------------------------------------
 // The path and host guard (S5 (3)); proven live against the SDK by S1(g) and (h).
@@ -717,5 +718,52 @@ describe('SessionRunner', () => {
       await settled(session.id)
     }
     expect(fetchCalls).toBe(1)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// How a run's `Ending` is reported to the evaluation hooks (M4 S4), and the per-kind tools.
+
+describe('runOutcome (M4 S4)', () => {
+  const settings = { maxTurns: 30, maxBudgetUsd: 1 }
+  const outcomeOf = (ending: Ending, session: { kind: 'chat' | 'research' | 'evaluation', state: 'active' | 'error', summary: string | null } = { kind: 'evaluation', state: 'active', summary: null }) =>
+    runOutcome(ending, describeEnding(ending, settings), session)
+  const done = (overrides: Partial<Extract<RuntimeMessage, { type: 'result' }>> = {}): Ending => ({ type: 'done', result: resultMessage(overrides) as Extract<RuntimeMessage, { type: 'result' }> })
+
+  it('maps a success to success', () => {
+    expect(outcomeOf(done())).toEqual({ type: 'success' })
+  })
+
+  it('maps a person\'s Stop or revoke, and the timeout, to aborted', () => {
+    expect(outcomeOf({ type: 'stopped', reason: 'Stopped by Ana', by: 'stop', actorName: 'Ana' })).toEqual({ type: 'aborted', by: 'stop', actorName: 'Ana' })
+    expect(outcomeOf({ type: 'stopped', reason: 'Revoked by Ana', by: 'revoke', actorName: 'Ana' })).toEqual({ type: 'aborted', by: 'revoke', actorName: 'Ana' })
+    expect(outcomeOf({ type: 'stopped', reason: 'Timed out after 10 minutes', by: 'timeout' })).toEqual({ type: 'aborted', by: 'timeout' })
+  })
+
+  it('maps the usage limit, every runtime error and the caps to error, with the plain reason', () => {
+    expect(outcomeOf({ type: 'stopped', reason: RUN_ENDS.usageLimit, by: 'usageLimit' })).toEqual({ type: 'error', reason: RUN_ENDS.usageLimit })
+    expect(outcomeOf({ type: 'failed', message: 'spawn failed' })).toEqual({ type: 'error', reason: 'The agent runtime failed: spawn failed' })
+    expect(outcomeOf({ type: 'done', result: undefined })).toEqual({ type: 'error', reason: RUN_ENDS.unexpected })
+    expect(outcomeOf(done({ subtype: 'error_max_turns', result: undefined }))).toEqual({ type: 'error', reason: 'Stopped at the turn limit (30 turns)' })
+    expect(outcomeOf(done({ subtype: 'error_max_budget_usd', result: undefined }))).toEqual({ type: 'error', reason: 'Stopped at the run budget ($1)' })
+  })
+
+  it('maps an end from outside to error, except an evaluation a revoke already ended: aborted by revoke', () => {
+    const outside: Ending = { type: 'stopped', reason: RUN_ENDS.endedOutside, by: 'endedOutside' }
+    expect(outcomeOf(outside)).toEqual({ type: 'error', reason: RUN_ENDS.endedOutside })
+    expect(outcomeOf(outside, { kind: 'chat', state: 'error', summary: 'Revoked by Ana' })).toEqual({ type: 'error', reason: RUN_ENDS.endedOutside })
+    expect(outcomeOf(outside, { kind: 'evaluation', state: 'error', summary: 'Revoked by Ana' })).toEqual({ type: 'aborted', by: 'revoke', actorName: 'Ana' })
+    expect(outcomeOf(outside, { kind: 'evaluation', state: 'error', summary: null })).toEqual({ type: 'aborted', by: 'revoke' })
+  })
+})
+
+describe('runTools (M4 D23)', () => {
+  it('gives an evaluation the idea tools and no code tools, and a chat or research session M3\'s list', () => {
+    const evaluation = runTools('evaluation', false)
+    expect(evaluation.tools).toEqual(['WebFetch', 'WebSearch'])
+    expect(evaluation.allowedTools).toEqual(['WebFetch', 'WebSearch', ...EVALUATION_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
+    expect(runTools('chat', true).tools).toEqual(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch'])
+    expect(runTools('research', false).allowedTools).toEqual(['WebFetch', 'WebSearch', ...SERVER_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
+    expect(runTools('chat', false).allowedTools).not.toContain('mcp__knbun__submit_proposals')
   })
 })

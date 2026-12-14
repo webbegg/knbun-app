@@ -8,7 +8,8 @@ import type { Tokens } from '#layers/auth/server/domain/ports'
 import { authenticateToken } from '#layers/auth/server/usecases/tokens'
 import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
 import { authorizeSessionCall } from '../usecases/sessions'
-import { SERVER_SESSION_TOOLS } from '../../shared/sessions'
+import { serverSessionTools } from '../../shared/sessions'
+import type { ServerSessionKind } from '../../shared/sessions'
 import { McpUser, mcpServerLayer } from './server'
 import type { McpToolServices } from './server'
 
@@ -175,13 +176,13 @@ export function sessionOwners(max: number, perUser: number) {
   }
 }
 
-const SERVER_TOOLS: ReadonlySet<string> = new Set(SERVER_SESSION_TOOLS)
-
 /**
- * For a server session's token: a `tools/call` of a tool outside `SERVER_SESSION_TOOLS`
- * answered as a tool error (nothing runs), or null to go on. A batch holding one is refused whole.
+ * For a server session's token: a `tools/call` of a tool outside the list for the session's
+ * `kind` (`serverSessionTools`: an evaluation also has the idea tools) answered as a tool
+ * error (nothing runs), or null to go on. A batch holding one is refused whole.
  */
-export async function outOfScopeCall(request: Request): Promise<Response | null> {
+export async function outOfScopeCall(request: Request, kind: ServerSessionKind): Promise<Response | null> {
+  const allowed: ReadonlySet<string> = new Set(serverSessionTools(kind))
   let body: unknown
   try {
     body = await request.clone().json()
@@ -194,7 +195,7 @@ export async function outOfScopeCall(request: Request): Promise<Response | null>
     return typeof name === 'string' ? name : null
   }
   const outside = (message: unknown) => typeof message === 'object' && message !== null
-    && (message as { method?: unknown }).method === 'tools/call' && !SERVER_TOOLS.has(toolName(message) ?? '')
+    && (message as { method?: unknown }).method === 'tools/call' && !allowed.has(toolName(message) ?? '')
   if (Array.isArray(body)) {
     return body.some(outside) ? jsonRpcError(403, 'A tool in this batch is not available to knbun\'s own agent') : null
   }
@@ -343,7 +344,7 @@ export function makeMcpHandler<E>(
       return jsonRpcError(429, 'Too many requests', retryAfter(allowed.retryAfterMs / 1000))
     }
     // A session token works only while its session is open; each call is recorded first (M2 S3, D14).
-    let serverSession = false
+    let serverSession: ServerSessionKind | null = null
     if (agentSession !== null) {
       const authorized = await runtime.runPromiseExit(authorizeSessionCall(agentSession).pipe(Effect.provide(liveUpdatesOn(null))))
       if (Exit.isFailure(authorized)) {
@@ -357,7 +358,7 @@ export function makeMcpHandler<E>(
         await runtime.runPromise(Effect.logError('[mcp] session check failed', authorized.cause))
         return jsonRpcError(500, 'Internal error')
       }
-      serverSession = authorized.value.kind !== 'external'
+      serverSession = authorized.value.kind === 'external' ? null : authorized.value.kind
     }
     const user = Context.make(McpUser, { userId, sessionId: agentSession })
     const request = await withBodyAtMost(received, maxBodyBytes)
@@ -369,8 +370,8 @@ export function makeMcpHandler<E>(
       return jsonRpcError(404, 'Session not found')
     }
     // knbun's own agent may call only its scoped tools (M3 D4), whatever its SDK allows.
-    if (serverSession) {
-      const refused = await outOfScopeCall(request)
+    if (serverSession !== null) {
+      const refused = await outOfScopeCall(request, serverSession)
       if (refused !== null) {
         return refused
       }
