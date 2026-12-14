@@ -24,6 +24,7 @@ const filledBars = computed(() => ({ 2: 3, 3: 2, 4: 1 } as Record<number, number
       />
     </template>
     <template v-else-if="priority === 1">
+      <!-- design: urgent square, the same orange as the at-risk colour in PROJECT_HEALTHS (shared data, D10) -->
       <rect
         x="1"
         y="1"

@@ -5,6 +5,7 @@ import type { ProjectStatus } from '#layers/workspace/shared/domain'
 // A project's status as a small icon, like Linear's: a dashed ring for backlog, an empty
 // ring when planned, a half-filled one in progress, pause bars, a check or a cross.
 const props = defineProps<{ status: ProjectStatus }>()
+// design: fallback is the canceled colour of PROJECT_STATUSES (shared data, D10)
 const color = computed(() => PROJECT_STATUSES.find(s => s.value === props.status)?.color ?? '#95a2b3')
 </script>
 
