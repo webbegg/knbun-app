@@ -84,7 +84,7 @@ function reset() {
       :key="group.key"
       role="row"
       :aria-label="group.label"
-      class="flex max-h-full w-80 shrink-0 flex-col rounded-lg transition-colors duration-100"
+      class="flex max-h-full w-80 shrink-0 flex-col rounded-lg transition-colors duration-(--kn-dur-quick) ease-snappy"
       :class="overKey === group.key ? 'bg-primary/10 ring-1 ring-primary/40' : 'bg-muted/40'"
       @dragover="onDragOver($event, group)"
       @dragleave="onDragLeave"

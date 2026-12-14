@@ -40,7 +40,7 @@ async function submit() {
   <UModal
     v-model:open="open"
     title="Change email"
-    :description="`You sign in with ${user?.email}.`"
+    :description="`You log in with ${user?.email}.`"
   >
     <template #body>
       <UAlert

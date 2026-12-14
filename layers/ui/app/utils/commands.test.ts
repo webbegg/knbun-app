@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildShortcutSheet, collectShortcuts, shortcutToKbds, sortGroups } from './commands'
+import { buildShortcutSheet, collectShortcuts, nextKeys, paletteItem, shortcutToKbds, sortGroups } from './commands'
 import type { CommandGroup, ShortcutHintGroup } from './commands'
 
 const group = (id: string, order: number, items: CommandGroup['items'] = []): CommandGroup => ({ id, label: id, order, items })
@@ -109,5 +109,50 @@ describe('buildShortcutSheet', () => {
     const sheet = buildShortcutSheet([group('empty', 1, [{ id: 'x', label: 'X' }])], [hints('none', 2, [])])
 
     expect(sheet).toEqual([])
+  })
+})
+
+describe('paletteItem', () => {
+  it('keeps today\'s shape for enabled commands and disabled ones without a reason', () => {
+    expect(paletteItem({ id: 'new', label: 'New issue', icon: 'i-lucide-plus', suffix: 'Team', shortcut: 'c' }))
+      .toEqual({ id: 'new', label: 'New issue', icon: 'i-lucide-plus', suffix: 'Team', disabled: undefined, kbds: ['C'] })
+    expect(paletteItem({ id: 'off', label: 'Off', suffix: 'Team', disabled: true }))
+      .toEqual({ id: 'off', label: 'Off', icon: undefined, suffix: 'Team', disabled: true, kbds: undefined })
+  })
+
+  it('shows the reason as the suffix of a disabled command', () => {
+    expect(paletteItem({ id: 'undo', label: 'Undo', suffix: 'Last change', shortcut: 'meta_z', disabled: true, disabledReason: 'Nothing to undo' }))
+      .toMatchObject({ disabled: true, suffix: 'Nothing to undo', kbds: ['meta', 'Z'] })
+  })
+
+  it('ignores the reason while the command is enabled', () => {
+    expect(paletteItem({ id: 'undo', label: 'Undo', suffix: 'Last change', disabledReason: 'Nothing to undo' }))
+      .toMatchObject({ suffix: 'Last change' })
+  })
+})
+
+describe('nextKeys', () => {
+  it('lists the enabled sequences after a first key, first claimant winning', () => {
+    const groups = [
+      group('later', 2, [
+        { id: 'docs', label: 'Go to docs', shortcut: 'g-d' },
+        { id: 'inbox-late', label: 'Inbox again', shortcut: 'g-i' }
+      ]),
+      group('nav', 1, [
+        { id: 'off', label: 'Go to trash', shortcut: 'g-i', disabled: true },
+        { id: 'inbox', label: 'Go to inbox', shortcut: 'g-i' },
+        { id: 'new', label: 'New issue', shortcut: 'c' },
+        { id: 'trash', label: 'Go to trash', shortcut: 'g-t', disabled: true }
+      ])
+    ]
+
+    expect(nextKeys(groups, 'g')).toEqual([
+      { key: 'I', label: 'Go to inbox' },
+      { key: 'D', label: 'Go to docs' }
+    ])
+  })
+
+  it('is empty when no sequence starts with the key', () => {
+    expect(nextKeys([group('nav', 1, [{ id: 'new', label: 'New issue', shortcut: 'c' }])], 'c')).toEqual([])
   })
 })

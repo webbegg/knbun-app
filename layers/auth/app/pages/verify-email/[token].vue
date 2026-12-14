@@ -52,7 +52,7 @@ onMounted(async () => {
         v-if="changedTo"
         class="break-words text-muted"
       >
-        You now sign in with {{ changedTo }}.
+        You now log in with {{ changedTo }}.
       </p>
       <UButton
         block
