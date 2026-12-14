@@ -67,6 +67,7 @@ function onKeydown(event: KeyboardEvent) {
     <UFormField
       v-if="!target"
       label="Project"
+      :description="projects.length === 0 ? 'Create a project first: knbun chats about a project and its repository.' : undefined"
     >
       <USelect
         v-model="projectId"

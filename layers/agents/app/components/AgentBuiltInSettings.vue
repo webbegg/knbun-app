@@ -31,9 +31,11 @@ const form = reactive({
   maxConcurrent: AGENT_CAPS.maxConcurrent.default as number,
   apiKey: ''
 })
-// The form follows the saved settings until edited; a save brings it back in line.
-watch(settings, (saved) => {
-  if (!saved) return
+// The form follows the saved settings while untouched; a refetch (on window focus, say)
+// never overwrites edits, and a save brings it back in line.
+const snapshot = () => JSON.stringify(form)
+let synced = snapshot()
+const sync = (saved: NonNullable<typeof settings.value>) => {
   Object.assign(form, {
     auth: saved.auth,
     model: saved.model,
@@ -45,6 +47,10 @@ watch(settings, (saved) => {
     maxConcurrent: saved.maxConcurrent,
     apiKey: ''
   })
+  synced = snapshot()
+}
+watch(settings, (saved) => {
+  if (saved && snapshot() === synced) sync(saved)
 }, { immediate: true })
 
 const authItems = computed(() => [
@@ -79,8 +85,7 @@ async function submit() {
       dailyBudgetUsd: form.dailyBudgetUsd,
       maxConcurrent: form.maxConcurrent,
       ...form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}
-    })
-    form.apiKey = ''
+    }).then(sync)
     toast.add({ title: 'Built-in agent saved', icon: 'i-lucide-check' })
   } catch (cause) {
     toast.add({ title: 'Could not save', description: errorMessage(cause), color: 'error', icon: 'i-lucide-circle-alert' })

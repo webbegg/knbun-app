@@ -169,6 +169,7 @@ async function revokeSession() {
 
         <SessionConversation
           v-if="isServer"
+          :key="session.id"
           :session="session"
           :can-manage="canManage"
         />

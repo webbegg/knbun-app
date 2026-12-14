@@ -23,12 +23,12 @@ const draft = ref('')
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 const canEnd = computed(() => props.canManage && props.session.kind === 'chat' && !props.session.running && !isFinalSessionState(props.session.state))
 
-// New entries scroll into view, as in any chat.
+// The latest entry is in view on opening, and new ones scroll in, as in any chat.
 const end = useTemplateRef<HTMLElement>('end')
-watch(() => props.session.activities.length, async () => {
+watch(() => props.session.activities.length, async (_, previous) => {
   await nextTick()
-  end.value?.scrollIntoView({ block: 'end', behavior: 'smooth' })
-})
+  end.value?.scrollIntoView({ block: 'end', behavior: previous === undefined ? 'auto' : 'smooth' })
+}, { immediate: true })
 
 function fail(title: string, cause: unknown) {
   const failure = cause as { data?: { statusMessage?: string }, statusMessage?: string }

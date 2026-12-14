@@ -39,9 +39,12 @@ export function composerState(
   return { visible, disabled: false, hint: null }
 }
 
-/** Enter sends, Shift+Enter adds a line; nothing while an IME is composing. */
-export function composerKey(event: { key: string, shiftKey: boolean, isComposing: boolean }): 'send' | 'newline' | null {
-  if (event.key !== 'Enter' || event.isComposing) return null
+/**
+ * Enter sends, Shift+Enter adds a line; nothing while an IME is composing. Safari reports the
+ * Enter that ends a composition with `isComposing` false but `keyCode` 229.
+ */
+export function composerKey(event: { key: string, shiftKey: boolean, isComposing: boolean, keyCode?: number }): 'send' | 'newline' | null {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return null
   return event.shiftKey ? 'newline' : 'send'
 }
 

@@ -35,6 +35,11 @@ describe('conversationItems', () => {
     const items = conversationItems([first, activity('action')])
     expect(items).toEqual([{ type: 'steps', key: `steps-${first.id}`, activities: expect.any(Array) }])
   })
+
+  it('starts new steps after an error or a question', () => {
+    const kinds = ['action', 'error', 'action', 'elicitation', 'action'] as const
+    expect(conversationItems(kinds.map(k => activity(k))).map(i => i.type)).toEqual(['steps', 'error', 'steps', 'question', 'steps'])
+  })
 })
 
 describe('composerState', () => {
@@ -66,12 +71,18 @@ describe('composerKey', () => {
     expect(composerKey({ key: 'Enter', shiftKey: false, isComposing: true })).toBeNull()
     expect(composerKey({ key: 'a', shiftKey: false, isComposing: false })).toBeNull()
   })
+
+  it('leaves the Enter that ends a Safari IME composition alone (keyCode 229)', () => {
+    expect(composerKey({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 229 })).toBeNull()
+  })
 })
 
 describe('formatCost', () => {
   it('shows dollars to the cent, and tiny costs as under a cent', () => {
     expect(formatCost(0)).toBe('$0.00')
     expect(formatCost(0.0012)).toBe('<$0.01')
+    expect(formatCost(0.0049)).toBe('<$0.01')
+    expect(formatCost(0.005)).toBe('$0.01')
     expect(formatCost(0.0234)).toBe('$0.02')
     expect(formatCost(1.5)).toBe('$1.50')
   })
