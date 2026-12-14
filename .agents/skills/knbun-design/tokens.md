@@ -6,12 +6,12 @@ Use tokens through Tailwind and Nuxt UI classes (`bg-canvas`, `text-muted`, `bor
 
 ## Type and easing (`@theme static`)
 
-- `--font-sans`: Inter, the text face for everything.
-- `--font-mono`: JetBrains Mono, for identifiers and numbers (`font-mono`).
+- `--font-sans`: the text face for everything.
+- `--font-mono`: the monospace face, for identifiers and numbers (`font-mono`).
 - `--text-micro`: the smallest text (counts in badges, keycaps).
-- `--text-mini`: chips and secondary metadata (12px).
-- `--text-small`: the default UI size: rows, menus, body (13px).
-- `--text-regular`: the palette input and larger reading text (15px).
+- `--text-mini`: chips and secondary metadata.
+- `--text-small`: the default UI size: rows, menus, body.
+- `--text-regular`: the palette input and larger reading text.
 - `--color-sidebar`: the sidebar shell surface, used as `bg-sidebar`.
 - `--color-canvas`: the main content surface, used as `bg-canvas`.
 - `--ease-snappy`: the one easing curve, used as `ease-snappy`.

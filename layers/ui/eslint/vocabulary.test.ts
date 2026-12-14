@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { parseVocabulary } from './knbun-design.mjs'
-import { lintAs } from './lint'
+import { LOAD_TIMEOUT_MS, lintAs, warmUp } from './lint'
 
 const RULE = 'knbun-design/vocabulary'
 const VUE = 'layers/x/app/components/A.vue'
 const TS = 'layers/x/app/utils/a.ts'
 const settings = { knbunVocabulary: [{ never: 'ticket', say: 'issue' }, { never: 'sign in', say: 'log in' }] }
+
+beforeAll(() => warmUp(settings), LOAD_TIMEOUT_MS)
 
 const vue = (template: string, script = '') =>
   `<script setup lang="ts">\n${script}\n</script>\n\n<template>\n${template}\n</template>\n`
@@ -13,7 +16,7 @@ const vue = (template: string, script = '') =>
 const reported = async (filePath: string, code: string) =>
   (await lintAs(filePath, code, RULE, settings)).map(message => message.message)
 
-const SAY_ISSUE = 'Say "issue", not "ticket" (.agents/skills/knbun-design/vocabulary.md)'
+const SAY_ISSUE = 'Say issue'
 
 describe('knbun-design/vocabulary', { timeout: 30_000 }, () => {
   it('reports text nodes, wording attributes and wording properties', async () => {
@@ -24,7 +27,7 @@ describe('knbun-design/vocabulary', { timeout: 30_000 }, () => {
     expect(await reported(TS, 'export const c = { label: \'Open ticket\' }\n')).toEqual([SAY_ISSUE])
     expect(await reported(TS, 'export const c = { disabledReason: `No ticket focused` }\n')).toEqual([SAY_ISSUE])
     expect(await reported(TS, 'export const c = { description: \'You sign  in with it\' }\n'))
-      .toEqual(['Say "log in", not "sign in" (.agents/skills/knbun-design/vocabulary.md)'])
+      .toEqual(['Say log in'])
   })
 
   it('leaves classes, icons, ids, routes, comments and other words alone', async () => {
@@ -60,5 +63,11 @@ describe('knbun-design/vocabulary', { timeout: 30_000 }, () => {
   it('parses the table in vocabulary.md', () => {
     expect(parseVocabulary('| Never say | Say |\n| --- | --- |\n| ticket | issue |\n| sign in | log in |\n'))
       .toEqual([{ never: 'ticket', say: 'issue' }, { never: 'sign in', say: 'log in' }])
+  })
+
+  it('reads rows from the real vocabulary.md, and refuses a table it cannot read', () => {
+    const rows = parseVocabulary(readFileSync('.agents/skills/knbun-design/vocabulary.md', 'utf8'))
+    expect(rows).toEqual(expect.arrayContaining([{ never: 'ticket', say: 'issue' }, { never: 'sign in', say: 'log in' }]))
+    expect(() => parseVocabulary('- ticket: issue\n')).toThrow(/no rows/)
   })
 })

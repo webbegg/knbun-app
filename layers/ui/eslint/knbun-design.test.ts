@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { lintAs } from './lint'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { LOAD_TIMEOUT_MS, lintAs, warmUp } from './lint'
+
+beforeAll(() => warmUp(), LOAD_TIMEOUT_MS)
 
 const RULE = 'knbun-design/no-raw-design-values'
 const TOKEN = 'Use a token from layers/ui/app/assets/css/main.css'
@@ -31,6 +33,8 @@ describe('knbun-design/no-raw-design-values', { timeout: 30_000 }, () => {
   it('leaves tokens, anchors and words alone', async () => {
     expect(await reported(VUE, vue('  <div class="bg-canvas text-muted" />'))).toEqual([])
     expect(await reported(TS, 'export const a = [\'#main-content\', \'Issue #12\', \'#settings\']\n')).toEqual([])
+    expect(await reported(TS, 'export const a = { label: \'Commit #cafe\', title: \'Issue #123\', text: \'Fixed #bad\' }\n')).toEqual([])
+    expect(await reported(TS, 'export const c = \'border: 1px solid #fff\'\n')).toEqual([TOKEN])
   })
 
   it('reports motion off the tokens', async () => {
@@ -43,6 +47,12 @@ describe('knbun-design/no-raw-design-values', { timeout: 30_000 }, () => {
     expect(await reported(TS, 'export const c = \'duration-[250ms] ease-[cubic-bezier(0,0,1,1)]\'\n')).toEqual([MOTION])
     expect(await reported(TS, 'export const c = \'ease-linear\'\n')).toEqual([MOTION])
     expect(await reported(TS, 'export const c = { label: \'A smooth transition\' }\n')).toEqual([])
+    expect(await reported(VUE, vue('  <UButton description="smooth transition" />'))).toEqual([])
+    expect(await reported(TS, 'export const f = (el: HTMLElement) => el.style.setProperty(\'transition\', \'none\')\n')).toEqual([])
+    expect(await reported(VUE, vue('  <div class="transition-colors duration-100! ease-snappy" />'))).toEqual([MOTION])
+    expect(await reported(VUE, vue('  <div class="!duration-500" />'))).toEqual([MOTION])
+    expect(await reported(VUE, vue('  <div class="transition duration-(--kn-dur-slow) ease-snappy" />'))).toEqual([MOTION])
+    expect(await reported(VUE, vue('  <div class="[&:hover]:duration-200" />'))).toEqual([MOTION])
     expect(await reported(VUE, vue('  <div class="w-[12.5rem] py-2.5 transition-colors" />'))).toEqual([MOTION])
   })
 

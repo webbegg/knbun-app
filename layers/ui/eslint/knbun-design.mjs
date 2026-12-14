@@ -6,22 +6,60 @@ import { fileURLToPath } from 'node:url'
 
 const VOCABULARY_FILE = fileURLToPath(new URL('../../../.agents/skills/knbun-design/vocabulary.md', import.meta.url))
 
-const HEX = /(?:^|[\s"'`([,:])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])/i
+const HEX = /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])/gi
+
+/**
+ * True when the text holds a hex colour: the whole string, or a hex right after `[ ( , : = " '`,
+ * or after a space in CSS-like text (`border: 1px solid #fff`). Prose such as "Issue #123" is not a colour.
+ */
+export function hasHexColour(text) {
+  for (const match of text.matchAll(HEX)) {
+    const before = text.slice(0, match.index)
+    const previous = before.at(-1)
+    if (previous === undefined || '[(,:="\''.includes(previous) || (/\s/.test(previous) && /[:(]/.test(before))) {
+      return true
+    }
+  }
+  return false
+}
+
 const ARBITRARY_COLOUR = /[\w-]-\[(?:#|(?:rgba?|hsla?|lch|oklch|lab|oklab|hwb)\()/i
 
 const TRANSITIONS = new Set(['transition', 'transition-colors', 'transition-opacity', 'transition-transform', 'transition-all'])
-const OFF_TOKEN_MOTION = /^(?:duration-\[|ease-\[|duration-\d+$|ease-(?!snappy$))/
-const TOKEN_DURATION = /^duration-\(--kn-dur-[\w-]+\)$/
+const TOKEN_DURATION = /^duration-\(--kn-dur-(?:quick|surface|fade)\)$/
+const OFF_TOKEN_MOTION = /^(?:duration-\[|ease-\[|duration-\d+$|duration-\(|ease-(?!snappy$))/
+// A class token: lowercase utilities, variants, arbitrary values and the `!` important marker.
+const CLASS_TOKEN = /^!?[a-z0-9_\-:/.[\]()%#,'"=&>*@+]+!?$/
 
-/** True when a class string animates without the motion tokens (S4 of the ui-polish plan). */
+/** The utility of a class token without its variants (`hover:`, `[&:hover]:`) or important marker. */
+function utility(token) {
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < token.length; i++) {
+    const char = token[i]
+    if (char === '[' || char === '(') {
+      depth++
+    } else if (char === ']' || char === ')') {
+      depth--
+    } else if (char === ':' && depth === 0) {
+      start = i + 1
+    }
+  }
+  return token.slice(start).replace(/^!|!$/g, '')
+}
+
+/**
+ * True when a class string animates without the motion tokens (S4 of the ui-polish plan).
+ * Only strings made of class tokens with at least one hyphenated utility count, so prose
+ * ("smooth transition") and CSS property names (`'transition'`) are not checked.
+ */
 export function offTokenMotion(text) {
   const tokens = text.trim().split(/\s+/)
-  // Class strings are lowercase outside arbitrary values; prose ("A smooth transition") is not checked.
-  if (tokens.some(token => /[A-Z]|[.,!?]$/.test(token.replace(/\[[^\]]*\]|\([^)]*\)/g, '')))) {
+  if (!tokens.every(token => CLASS_TOKEN.test(token)) || !tokens.some(token => token.includes('-'))) {
     return false
   }
-  const classes = tokens.map(token => token.replace(/^(?:[\w-]+:)+/, ''))
-  if (classes.some(name => OFF_TOKEN_MOTION.test(name))) {
+  const classes = tokens.map(utility)
+  if (classes.some(name => OFF_TOKEN_MOTION.test(name) && !TOKEN_DURATION.test(name))) {
     return true
   }
   return classes.some(name => TRANSITIONS.has(name))
@@ -33,11 +71,15 @@ const WORDING_PROPERTIES = new Set(['label', 'description', 'title', 'text', 'me
 
 /** Parses the "Never say | Say" table of vocabulary.md into `{ never, say }` rows. */
 export function parseVocabulary(markdown) {
-  return markdown.split('\n')
+  const rows = markdown.split('\n')
     .filter(line => line.trim().startsWith('|'))
     .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()))
     .filter(cells => cells.length >= 2 && !/^-+$/.test(cells[0]) && cells[0].toLowerCase() !== 'never say')
     .map(([never, say]) => ({ never, say }))
+  if (rows.length === 0) {
+    throw new Error('knbun-design: no rows in the vocabulary table (.agents/skills/knbun-design/vocabulary.md)')
+  }
+  return rows
 }
 
 let fileVocabulary
@@ -113,7 +155,7 @@ const noRawDesignValues = {
   },
   create(context) {
     const check = (node, text) => {
-      const messageId = HEX.test(text) || ARBITRARY_COLOUR.test(text) ? 'token' : offTokenMotion(text) ? 'motion' : undefined
+      const messageId = hasHexColour(text) || ARBITRARY_COLOUR.test(text) ? 'token' : offTokenMotion(text) ? 'motion' : undefined
       if (messageId && !waived(context, node, 'design')) {
         context.report({ node, messageId })
       }
@@ -136,7 +178,7 @@ const vocabulary = {
     type: 'suggestion',
     docs: { description: 'Use the words of .agents/skills/knbun-design/vocabulary.md in UI wording' },
     schema: [],
-    messages: { say: 'Say "{{say}}", not "{{never}}" (.agents/skills/knbun-design/vocabulary.md)' }
+    messages: { say: 'Say {{say}}' }
   },
   create(context) {
     const table = (context.settings?.knbunVocabulary ?? vocabularyFromFile()).map(row => ({ ...row, pattern: termPattern(row.never) }))

@@ -19,7 +19,7 @@ function onKeydown(event: KeyboardEvent) {
   }
   const wasShown = !!first.value
   hide()
-  if (wasShown || event.metaKey || event.ctrlKey || event.altKey || event.key.length !== 1) {
+  if (wasShown || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key.length !== 1) {
     return
   }
   const active = document.activeElement
