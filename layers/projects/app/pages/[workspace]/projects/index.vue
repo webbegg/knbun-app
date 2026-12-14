@@ -162,7 +162,7 @@ registerCommands('projects:page', () => ({
           :key="project.id"
           role="row"
           :to="`/${slug}/project/${project.id}`"
-          class="flex h-11 items-center gap-3 border-b border-muted px-6 text-small transition-colors hover:bg-elevated/60"
+          class="flex h-11 items-center gap-3 border-b border-muted px-6 text-small transition-colors duration-(--kn-dur-quick) ease-snappy hover:bg-elevated/60"
         >
           <span
             role="cell"

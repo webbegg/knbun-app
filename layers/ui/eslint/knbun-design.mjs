@@ -9,6 +9,25 @@ const VOCABULARY_FILE = fileURLToPath(new URL('../../../.agents/skills/knbun-des
 const HEX = /(?:^|[\s"'`([,:])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])/i
 const ARBITRARY_COLOUR = /[\w-]-\[(?:#|(?:rgba?|hsla?|lch|oklch|lab|oklab|hwb)\()/i
 
+const TRANSITIONS = new Set(['transition', 'transition-colors', 'transition-opacity', 'transition-transform', 'transition-all'])
+const OFF_TOKEN_MOTION = /^(?:duration-\[|ease-\[|duration-\d+$|ease-(?!snappy$))/
+const TOKEN_DURATION = /^duration-\(--kn-dur-[\w-]+\)$/
+
+/** True when a class string animates without the motion tokens (S4 of the ui-polish plan). */
+export function offTokenMotion(text) {
+  const tokens = text.trim().split(/\s+/)
+  // Class strings are lowercase outside arbitrary values; prose ("A smooth transition") is not checked.
+  if (tokens.some(token => /[A-Z]|[.,!?]$/.test(token.replace(/\[[^\]]*\]|\([^)]*\)/g, '')))) {
+    return false
+  }
+  const classes = tokens.map(token => token.replace(/^(?:[\w-]+:)+/, ''))
+  if (classes.some(name => OFF_TOKEN_MOTION.test(name))) {
+    return true
+  }
+  return classes.some(name => TRANSITIONS.has(name))
+    && !(classes.some(name => TOKEN_DURATION.test(name)) && classes.includes('ease-snappy'))
+}
+
 const WORDING_ATTRIBUTES = new Set(['label', 'title', 'description', 'placeholder', 'aria-label', 'text', 'suffix'])
 const WORDING_PROPERTIES = new Set(['label', 'description', 'title', 'text', 'message', 'suffix', 'placeholder', 'disabledReason'])
 
@@ -87,12 +106,16 @@ const noRawDesignValues = {
     type: 'problem',
     docs: { description: 'Use design tokens instead of raw colours in app code' },
     schema: [],
-    messages: { token: 'Use a token from layers/ui/app/assets/css/main.css' }
+    messages: {
+      token: 'Use a token from layers/ui/app/assets/css/main.css',
+      motion: 'Use duration-(--kn-dur-quick|surface|fade) and ease-snappy'
+    }
   },
   create(context) {
     const check = (node, text) => {
-      if ((HEX.test(text) || ARBITRARY_COLOUR.test(text)) && !waived(context, node, 'design')) {
-        context.report({ node, messageId: 'token' })
+      const messageId = HEX.test(text) || ARBITRARY_COLOUR.test(text) ? 'token' : offTokenMotion(text) ? 'motion' : undefined
+      if (messageId && !waived(context, node, 'design')) {
+        context.report({ node, messageId })
       }
     }
     const literal = (node) => {

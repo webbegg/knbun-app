@@ -17,7 +17,7 @@ const { slug } = useCurrentWorkspace()
     >
       <NuxtLink
         :to="`/${slug}/doc/${node.doc.id}`"
-        class="flex h-8 items-center gap-2 rounded-md px-2 text-small transition-colors hover:bg-elevated/60"
+        class="flex h-8 items-center gap-2 rounded-md px-2 text-small transition-colors duration-(--kn-dur-quick) ease-snappy hover:bg-elevated/60"
       >
         <DocKindIcon :kind="node.doc.kind" />
         <span class="truncate text-highlighted">{{ node.doc.title }}</span>

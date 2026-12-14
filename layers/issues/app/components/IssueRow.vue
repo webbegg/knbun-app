@@ -34,7 +34,7 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
     :aria-selected="selected"
     :data-focused="focused || undefined"
     :data-issue-id="issue.id"
-    class="group relative flex h-11 cursor-default items-center gap-2 border-b border-muted pe-4 ps-3 text-small transition-colors duration-100"
+    class="group relative flex h-11 cursor-default items-center gap-2 border-b border-muted pe-4 ps-3 text-small transition-colors duration-(--kn-dur-quick) ease-snappy"
     :class="[
       selected ? 'bg-primary/10' : focused ? 'bg-elevated' : 'hover:bg-elevated/60',
       isDraft && 'opacity-60'
@@ -52,7 +52,7 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
       :model-value="selected"
       size="sm"
       :aria-label="`Select ${issue.identifier}`"
-      class="transition-opacity"
+      class="transition-opacity duration-(--kn-dur-quick) ease-snappy"
       :class="selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
       @click.stop
       @update:model-value="emit('toggleSelect')"

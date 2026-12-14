@@ -302,8 +302,8 @@ defineShortcuts(computed(() => overlayOpen.value
       <Transition
         enter-from-class="translate-y-2 opacity-0"
         leave-to-class="translate-y-2 opacity-0"
-        enter-active-class="transition duration-100"
-        leave-active-class="transition duration-100"
+        enter-active-class="transition duration-(--kn-dur-quick) ease-snappy"
+        leave-active-class="transition duration-(--kn-dur-quick) ease-snappy"
       >
         <div
           v-if="selectedCount > 0 && !readOnly"

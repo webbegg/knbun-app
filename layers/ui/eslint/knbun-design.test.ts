@@ -3,6 +3,7 @@ import { lintAs } from './lint'
 
 const RULE = 'knbun-design/no-raw-design-values'
 const TOKEN = 'Use a token from layers/ui/app/assets/css/main.css'
+const MOTION = 'Use duration-(--kn-dur-quick|surface|fade) and ease-snappy'
 const VUE = 'layers/x/app/components/A.vue'
 const TS = 'layers/x/app/utils/a.ts'
 
@@ -30,6 +31,19 @@ describe('knbun-design/no-raw-design-values', { timeout: 30_000 }, () => {
   it('leaves tokens, anchors and words alone', async () => {
     expect(await reported(VUE, vue('  <div class="bg-canvas text-muted" />'))).toEqual([])
     expect(await reported(TS, 'export const a = [\'#main-content\', \'Issue #12\', \'#settings\']\n')).toEqual([])
+  })
+
+  it('reports motion off the tokens', async () => {
+    expect(await reported(VUE, vue('  <div class="transition-colors duration-(--kn-dur-quick) ease-snappy hover:bg-muted" />'))).toEqual([])
+    expect(await reported(VUE, vue('  <Transition enter-active-class="transition duration-(--kn-dur-surface) ease-snappy" />'))).toEqual([])
+    expect(await reported(VUE, vue('  <div class="transition-colors" />'))).toEqual([MOTION])
+    expect(await reported(VUE, vue('  <div class="transition-colors duration-(--kn-dur-quick)" />'))).toEqual([MOTION])
+    expect(await reported(VUE, vue('  <div class="transition-opacity duration-(--kn-dur-quick) ease-in-out" />'))).toEqual([MOTION])
+    expect(await reported(VUE, vue('  <div class="duration-100" />'))).toEqual([MOTION])
+    expect(await reported(TS, 'export const c = \'duration-[250ms] ease-[cubic-bezier(0,0,1,1)]\'\n')).toEqual([MOTION])
+    expect(await reported(TS, 'export const c = \'ease-linear\'\n')).toEqual([MOTION])
+    expect(await reported(TS, 'export const c = { label: \'A smooth transition\' }\n')).toEqual([])
+    expect(await reported(VUE, vue('  <div class="w-[12.5rem] py-2.5 transition-colors" />'))).toEqual([MOTION])
   })
 
   it('skips test files', async () => {

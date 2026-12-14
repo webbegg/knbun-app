@@ -35,7 +35,7 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
     :data-issue-id="issue.id"
     :data-focused="focused || undefined"
     :draggable="!isDraft"
-    class="group flex cursor-default flex-col gap-2 rounded-lg bg-elevated px-3 py-2.5 text-small shadow-[inset_0_0_0_1px_var(--ui-border)] transition duration-100"
+    class="group flex cursor-default flex-col gap-2 rounded-lg bg-elevated px-3 py-2.5 text-small shadow-[inset_0_0_0_1px_var(--ui-border)] transition duration-(--kn-dur-quick) ease-snappy"
     :class="[
       selected ? 'bg-primary/10 shadow-[inset_0_0_0_1px_var(--ui-primary)]' : focused ? 'bg-accented/60 shadow-[inset_0_0_0_1px_var(--ui-text-dimmed)]' : '',
       dragging && 'opacity-40',

@@ -15,6 +15,11 @@ Use tokens through Tailwind and Nuxt UI classes (`bg-canvas`, `text-muted`, `bor
 - `--color-sidebar`: the sidebar shell surface, used as `bg-sidebar`.
 - `--color-canvas`: the main content surface, used as `bg-canvas`.
 - `--ease-snappy`: the one easing curve, used as `ease-snappy`.
+- `--kn-dur-quick`: hover and focus feedback, used as `duration-(--kn-dur-quick)`.
+- `--kn-dur-surface`: a surface appearing or leaving (menus, panels), used as `duration-(--kn-dur-surface)`.
+- `--kn-dur-fade`: slow fades, used as `duration-(--kn-dur-fade)`.
+
+All three drop to `0ms` when the system asks for reduced motion. See `motion.md`.
 
 ## Surfaces (light and dark)
 

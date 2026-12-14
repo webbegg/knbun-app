@@ -47,6 +47,26 @@ describe('design skill', () => {
   })
 })
 
+describe('motion tokens', () => {
+  const css = read(join(root, 'layers/ui/app/assets/css/main.css'))
+  const durations = ['--kn-dur-quick', '--kn-dur-surface', '--kn-dur-fade']
+
+  it('declares the three durations', () => {
+    for (const token of durations) {
+      expect(css).toMatch(new RegExp(`${token}:\\s*\\d+ms;`))
+    }
+  })
+
+  it('sets every duration to 0ms when motion is reduced', () => {
+    const start = css.indexOf('@media (prefers-reduced-motion: reduce)')
+    expect(start).toBeGreaterThan(-1)
+    const block = css.slice(start, css.indexOf('}\n', css.indexOf('}', start) + 1))
+    for (const token of durations) {
+      expect(block).toContain(`${token}: 0ms;`)
+    }
+  })
+})
+
 describe('skill parsing helpers', () => {
   it('reads index entries, sources and custom properties', () => {
     expect(indexedFiles('- `a.md`: x\n- `components/b.md`: y\nnot - `c.md`')).toEqual(['a.md', 'components/b.md'])

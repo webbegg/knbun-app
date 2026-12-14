@@ -22,6 +22,11 @@
   --color-canvas: var(--kn-bg-canvas);
 
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Motion: hover and focus feedback, surfaces appearing, slow fades. Use as duration-(--kn-dur-quick). */
+  --kn-dur-quick: 120ms;
+  --kn-dur-surface: 200ms;
+  --kn-dur-fade: 300ms;
 }
 
 @layer theme {
@@ -73,6 +78,16 @@
 
     /* Lifted a touch from the button fill so primary text stays readable on dark. */
     --ui-primary: lch(56% 55 288.4);
+  }
+}
+
+@layer theme {
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --kn-dur-quick: 0ms;
+      --kn-dur-surface: 0ms;
+      --kn-dur-fade: 0ms;
+    }
   }
 }
 

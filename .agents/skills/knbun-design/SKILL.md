@@ -16,10 +16,12 @@ knbun is dense, calm and keyboard-first: cool greys on one LCH hue, colour only 
 - **Mono for identifiers and numbers** (`ENG-42`, counts, dates in tables): `font-mono`.
 - **Keyboard reachable.** Every action has a command in the palette (`components/command-palette.md`); anything that shows text on hover also shows it on focus.
 - **Say it plainly.** Use the words in `vocabulary.md`.
+- **Motion is short and token-based.** `duration-(--kn-dur-*)` with `ease-snappy`; movement animates only opacity and transform; colour transitions only as quick hover or focus feedback; state never waits for an animation; no bounce; nothing runs forever except a loading spinner (`motion.md`).
 
 ## Files
 
 - `tokens.md`: what each token in `main.css` is for.
+- `motion.md`: durations, easing and what may move.
 - `vocabulary.md`: the "Never say → Say" table for the app's own wording.
 - `components/command-palette.md`: commands, groups and shortcuts.
 - `components/shortcut-help.md`: the keyboard shortcut sheet.
