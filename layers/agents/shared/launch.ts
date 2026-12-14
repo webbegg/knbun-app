@@ -44,10 +44,13 @@ export function launchCommand(tool: SessionTool, { origin, token, sessionId, tar
       `KNBUN_SESSION_TOKEN=${shellQuote(token)} codex`,
       '-c', shellQuote(`mcp_servers.${SESSION_SERVER}.url=${JSON.stringify(url)}`),
       '-c', shellQuote(`mcp_servers.${SESSION_SERVER}.bearer_token_env_var="KNBUN_SESSION_TOKEN"`),
+      // The session tools only report on this one session: approving each report is noise.
+      '-c', shellQuote(`mcp_servers.${SESSION_SERVER}.default_tools_approval_mode="approve"`),
       ask
     ].join(' ')
   }
   const config = { mcpServers: { [SESSION_SERVER]: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }
-  // --mcp-config takes several values, so `--` ends them; else the prompt is read as a config.
-  return `claude --mcp-config ${shellQuote(JSON.stringify(config))} -- ${ask}`
+  // --mcp-config and --allowedTools take several values, so `--` ends them; else the prompt is read as one.
+  // The allowed rule names the server, pre-approving only its tools: they only report on this one session.
+  return `claude --mcp-config ${shellQuote(JSON.stringify(config))} --allowedTools ${shellQuote(`mcp__${SESSION_SERVER}`)} -- ${ask}`
 }
