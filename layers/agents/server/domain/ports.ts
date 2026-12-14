@@ -84,7 +84,7 @@ export interface SessionRepository {
    */
   create(session: NewSession, max: number, now: number): Promise<boolean>
   find(id: string): Promise<SessionRecord | undefined>
-  /** The workspace's sessions, latest activity or state change first, optionally of one project. */
+  /** The workspace's sessions, newest activity first (or when opened, without one), optionally of one project. */
   listInWorkspace(workspaceId: string, filter: { projectId?: string }): Promise<SessionRecord[]>
   /** Applies `patch` only if the session is still in state `from`. Returns whether it did. */
   transition(id: string, from: SessionState, patch: SessionPatch): Promise<boolean>

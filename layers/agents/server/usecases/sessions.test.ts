@@ -171,15 +171,34 @@ describe('agent sessions (S2, S3, S5)', () => {
     expect((await stored(session.id)).summary).toMatch(/^(first|second)$/)
   })
 
-  it('never records an activity after a concurrent completion', async () => {
-    const { session } = await open()
-    await Promise.allSettled([
-      run(postSessionActivity(session.id, { kind: 'thought', body: 'racing' })),
-      run(completeSession(session.id, { summary: 'done' }))
-    ])
-    const detail = await run(getSession('ana', 'acme', session.id))
-    expect(detail.state).toBe('complete')
-    expect(detail.activities.every(a => a.createdAt <= detail.completedAt!)).toBe(true)
+  it('records a racing activity only if its call succeeded, and always ends complete', async () => {
+    for (let i = 0; i < 5; i++) {
+      const { session } = await open()
+      const [activity] = await Promise.allSettled([
+        run(postSessionActivity(session.id, { kind: 'thought', body: 'racing' })),
+        run(completeSession(session.id, { summary: 'done' }))
+      ])
+      const detail = await run(getSession('ana', 'acme', session.id))
+      expect(detail.state).toBe('complete')
+      expect(detail.activities).toHaveLength(activity.status === 'fulfilled' ? 1 : 0)
+    }
+  })
+
+  it('lists by newest activity, and writing a session stale doesn\'t move it', async () => {
+    const a = (await open()).session
+    const b = (await open({ project: projectId })).session
+    await run(postSessionActivity(a.id, { kind: 'thought', body: 'a' }))
+    await run(postSessionActivity(b.id, { kind: 'thought', body: 'b' }))
+    now += 3 * 3_600_000
+    await run(postSessionActivity(b.id, { kind: 'thought', body: 'b again' }))
+    now += STALE_IDLE_MS - 3 * 3_600_000 + 1
+    const order = async () => (await run(listSessions('ana', 'acme', {}))).map(s => `${s.id === a.id ? 'a' : 'b'}:${s.state}`)
+    expect(await order()).toEqual(['b:active', 'a:stale'])
+    now += 1000
+    expect(await order()).toEqual(['b:active', 'a:stale'])
+    // A plain call or the first call is not an activity: it doesn't reorder.
+    await run(authorizeSessionCall(b.id))
+    expect(await order()).toEqual(['b:active', 'a:stale'])
   })
 
   it('refuses a write from a state that has moved: transition false, addActivity moved, nothing inserted', async () => {

@@ -82,8 +82,9 @@ export function createSessionRepository(db: Db): SessionRepository {
     async listInWorkspace(workspaceId, { projectId }) {
       const rows = await select()
         .where(projectId === undefined ? eq(s.workspaceId, workspaceId) : and(eq(s.workspaceId, workspaceId), eq(s.projectId, projectId)))
-        // updated_at moves with every activity and state change, not with plain calls.
-        .orderBy(desc(s.updatedAt), desc(s.createdAt))
+        // Newest activity first (a session without one by when it was opened): no state change
+        // or plain call moves a session, so the order is stable between two reads.
+        .orderBy(desc(sql`COALESCE((SELECT max(a.created_at) FROM agent_session_activities a WHERE a.session_id = ${s.id}), ${s.createdAt})`), desc(s.createdAt))
       return rows.map(toRecord)
     },
 

@@ -1,4 +1,4 @@
-import { Clock, Effect } from 'effect'
+import { Cause, Clock, Effect } from 'effect'
 import { Conflict, Forbidden, Invalid, NotFound, Unauthorized } from '#layers/core/shared/errors'
 import { issueSessionToken, revokeSessionTokens } from '#layers/auth/server/usecases/tokens'
 import { getIssue } from '#layers/issues/server/usecases/issues'
@@ -46,7 +46,9 @@ const settleStale = Effect.fn('sessions.settleStale')(function* (record: Session
  * is logged and left for the next read rather than failing the read.
  */
 const settleQuietly = (record: SessionRecord, now: number) => settleStale(record, now).pipe(
-  Effect.catchCause(cause => Effect.logWarning('[sessions] could not write a stale session', cause))
+  Effect.catchCause(cause => Cause.hasInterruptsOnly(cause)
+    ? Effect.failCause(cause)
+    : Effect.logWarning(`[sessions] could not write session ${record.id} stale`, cause))
 )
 
 const requireMembership = Effect.fn(function* (actorId: string, slug: string) {

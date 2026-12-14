@@ -7,6 +7,7 @@ import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { agentSessions } from '../db/schema'
+import { createRateLimiter } from '#layers/core/server/http/rate-limit'
 import { serveBriefing } from './briefing-route'
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
@@ -62,6 +63,24 @@ describe('GET /agent/briefing (S8)', () => {
     expect(statuses[30]).toBe(429)
     // A valid token from the same address still gets in.
     expect((await get(`?issue=${identifier}`, bearer(agentToken))).status).toBe(200)
+  })
+
+  it('counts requests against the user\'s /mcp budget, answering 429 with retry-after', async () => {
+    // One limiter per name, as the app's registry keeps them; the request budget lowered to 2.
+    const limiters = new Map<string, ReturnType<typeof createRateLimiter>>()
+    const limited = makeTestApp(db, {
+      rateLimiter: (name, options) => limiters.get(name)
+        ?? limiters.set(name, createRateLimiter(name === 'mcp-requests' ? { max: 2, windowMs: 60_000 } : options)).get(name)!
+    })
+    try {
+      const request = () => serveBriefing(limited.runtime, new Request(`http://localhost/agent/briefing?issue=${identifier}`, { headers: bearer(agentToken) }))
+      expect([(await request()).status, (await request()).status]).toEqual([200, 200])
+      const refused = await request()
+      expect(refused.status).toBe(429)
+      expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0)
+    } finally {
+      await limited.dispose()
+    }
   })
 
   it('names the session tools for a session token, and refuses an ended or stale session with 401', async () => {
