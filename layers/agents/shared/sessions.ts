@@ -54,9 +54,15 @@ export const SERVER_SESSION_TOOLS = [
  */
 export const EVALUATION_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals', 'revise_proposal', 'settle_proposal'] as const
 
+/**
+ * A research session (M3 S6) also gets `propose_description` (M5 S5): on an issue, it may
+ * propose a better description, which only a person's accept writes.
+ */
+export const RESEARCH_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'propose_description'] as const
+
 /** The knbun tools a server session of `kind` may call: the runner's allowlist and /mcp's scope both read it. */
 export function serverSessionTools(kind: ServerSessionKind): readonly string[] {
-  return kind === 'evaluation' ? EVALUATION_SESSION_TOOLS : SERVER_SESSION_TOOLS
+  return kind === 'evaluation' ? EVALUATION_SESSION_TOOLS : kind === 'research' ? RESEARCH_SESSION_TOOLS : SERVER_SESSION_TOOLS
 }
 
 /**

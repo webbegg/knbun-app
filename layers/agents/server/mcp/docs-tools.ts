@@ -114,14 +114,15 @@ export const DocsToolsLive = DocsTools.toLayer(Effect.gen(function* () {
         projectId: args.project === undefined ? undefined : vocab.project(args.project),
         parentId: args.parent?.trim()
       })
+      const kind = sessionId === null ? undefined : (yield* (yield* AgentSessions).find(sessionId))?.kind
       // An idea's evaluation writes only its research document, at the workspace level (M4 D23).
-      const evaluation = sessionId !== null && (yield* (yield* AgentSessions).find(sessionId))?.kind === 'evaluation'
-      if (evaluation && (data.kind !== 'research' || (data.projectId ?? null) !== null)) {
+      if (kind === 'evaluation' && (data.kind !== 'research' || (data.projectId ?? null) !== null)) {
         return yield* new Invalid({ message: 'In an idea\'s evaluation you may create only a research document at the workspace level (no project)' })
       }
       const created = yield* createDoc(userId, slug, data)
-      if (evaluation) {
-        // Attached at once: the document belongs to this evaluation, and no other may submit it (backlog A1).
+      if (sessionId !== null && (kind === 'evaluation' || kind === 'research')) {
+        // Attached at once: the document belongs to this session, and no other may submit or
+        // propose with it (backlog A1, M5 S5).
         yield* attachSessionArtifact(sessionId, userId, slug, { kind: 'document', document: created.id, title: created.title })
       }
       return created

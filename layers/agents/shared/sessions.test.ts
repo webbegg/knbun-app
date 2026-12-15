@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ACTIVITY_KINDS, AGENT_ACTIVITY_KINDS, effectiveSessionState, EVALUATION_SESSION_TOOLS, EXTERNAL_SESSION_TOOLS, nextSessionState, SERVER_SESSION_TOOLS, serverSessionTools, SESSION_KINDS, SESSION_STATES, SESSION_TOOLS, STALE_IDLE_MS, STALE_PENDING_MS } from './sessions'
+import { ACTIVITY_KINDS, AGENT_ACTIVITY_KINDS, effectiveSessionState, EVALUATION_SESSION_TOOLS, EXTERNAL_SESSION_TOOLS, nextSessionState, RESEARCH_SESSION_TOOLS, SERVER_SESSION_TOOLS, serverSessionTools, SESSION_KINDS, SESSION_STATES, SESSION_TOOLS, STALE_IDLE_MS, STALE_PENDING_MS } from './sessions'
 import type { SessionEvent, SessionState } from './sessions'
 
 const events: SessionEvent[] = [
@@ -153,7 +153,9 @@ describe('the evaluation kind (M4 S4, D23)', () => {
     expect(EVALUATION_SESSION_TOOLS).not.toContain('capture_idea')
     expect(serverSessionTools('evaluation')).toBe(EVALUATION_SESSION_TOOLS)
     expect(serverSessionTools('chat')).toBe(SERVER_SESSION_TOOLS)
-    expect(serverSessionTools('research')).toBe(SERVER_SESSION_TOOLS)
+    // A research session also proposes issue descriptions (M5 S5).
+    expect(serverSessionTools('research')).toBe(RESEARCH_SESSION_TOOLS)
+    expect(RESEARCH_SESSION_TOOLS).toEqual([...SERVER_SESSION_TOOLS, 'propose_description'])
   })
 
   it('stays open after a run, whatever its outcome, and is never stale by the clock', () => {

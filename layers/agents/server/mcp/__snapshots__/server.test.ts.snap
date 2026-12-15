@@ -978,5 +978,42 @@ A reply never creates a new proposal; if the person wants a new direction, say s
     "name": "settle_proposal",
     "title": "Settle a proposal after a reply",
   },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Propose an issue description",
+    },
+    "description": "Proposes a new description for the issue this research session is about. Nothing changes until a person accepts it. Only inside a research session on an issue; a newer proposal replaces a pending one.
+researchDocumentId: the research document you wrote with create_doc in this session (create_doc attached it). description: the whole new description in Markdown, at most 10000 characters, keeping what was right. why: one sentence, at most 300 characters, on what it adds.
+Refused if the issue changed since this session started: then say so in your summary instead.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "description": {
+          "description": "The whole proposed description, in Markdown",
+          "type": "string",
+        },
+        "researchDocumentId": {
+          "description": "The id of your research document",
+          "type": "string",
+        },
+        "why": {
+          "description": "What it adds, in one sentence",
+          "type": "string",
+        },
+      },
+      "required": [
+        "researchDocumentId",
+        "description",
+        "why",
+      ],
+      "type": "object",
+    },
+    "name": "propose_description",
+    "title": "Propose an issue description",
+  },
 ]
 `;
