@@ -16,6 +16,9 @@ export const membershipTopic = (workspaceId: string, userId: string) => `members
 /** Changes to what the whole workspace shares (labels, projects). Every member's stream listens. */
 export const workspaceTopic = (workspaceId: string) => `workspace:${workspaceId}`
 
+/** Changes to a team's issues. Its members' streams listen. */
+export const teamTopic = (teamId: string) => `team:${teamId}`
+
 /**
  * Something shared by the whole workspace changed (labels, projects): subscribers refetch
  * the workspace's data. `issues` when issues changed with it, e.g. a label or project was
