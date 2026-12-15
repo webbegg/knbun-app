@@ -266,6 +266,18 @@ describe('ideaQueue: whose notes they are (R1-001)', () => {
     expect(store.view.state.items.map(i => i.note)).toEqual(['another'])
   })
 
+  it('lets a signed-in user delete a note from a queue with no owner, adopting it; never while signed out', () => {
+    const slug = freshSlug()
+    stored(slug, undefined, ['old note', 'older note'])
+    user = null
+    const store = ideaQueue(slug)
+    store.remove('key-1')
+    expect(store.view.state.items).toHaveLength(2)
+    user = { id: 'user-a' }
+    store.remove('key-1')
+    expect(JSON.parse(data.get(queueKey(slug))!)).toMatchObject({ owner: 'user-a', items: [{ note: 'older note' }] })
+  })
+
   it('lets another account delete a foreign note one by one, unread', () => {
     const slug = freshSlug()
     stored(slug, 'user-a', ['private', 'also private'])

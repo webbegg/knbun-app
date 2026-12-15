@@ -319,12 +319,12 @@ describe('captureQueue: owner (R1-001)', () => {
     expect(ownedByOther(withOwner(emptyQueue(), 'user-a'), 'user-b')).toBe(false)
   })
 
-  it('tells how a session may see the notes: its own, another account\'s, or locked while signed out or unclaimed', () => {
+  it('tells how a session may see the notes: its own, another account\'s, or locked while signed out; an unclaimed queue is the signed-in user\'s', () => {
     const mine = withOwner(queueOf(1), 'user-a')
     expect(queueAccess(mine, 'user-a')).toBe('own')
     expect(queueAccess(mine, 'user-b')).toBe('otherAccount')
     expect(queueAccess(mine, null)).toBe('locked')
-    expect(queueAccess(queueOf(1), 'user-a')).toBe('locked')
+    expect(queueAccess(queueOf(1), 'user-a')).toBe('own')
     expect(queueAccess(queueOf(1), null)).toBe('locked')
     expect(queueAccess(emptyQueue(), null)).toBe('own')
     expect(queueAccess(withOwner(emptyQueue(), 'user-a'), 'user-b')).toBe('own')

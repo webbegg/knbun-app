@@ -91,13 +91,16 @@ export const ownedByOther = (state: QueueState, userId: string | null): boolean 
 
 /**
  * How this session may see the notes. `own`: read, edit, send and delete them. `otherAccount`:
- * another signed-in account's notes, counted and deletable unread. `locked`: signed out, or not yet
- * claimed by anyone; they may be the person's own, so they are hidden and kept, never deleted.
+ * another signed-in account's notes, counted and deletable unread. `locked`: signed out; they may be
+ * the person's own, so they are hidden and kept, never deleted. A queue with no owner is the
+ * signed-in user's: the store adopts it for them on its next read.
  */
 export type QueueAccess = 'own' | 'otherAccount' | 'locked'
 
 export const queueAccess = (state: QueueState, userId: string | null): QueueAccess =>
-  !isForeign(state, userId) ? 'own' : ownedByOther(state, userId) ? 'otherAccount' : 'locked'
+  state.items.length === 0 || (userId !== null && (state.owner === undefined || state.owner === userId))
+    ? 'own'
+    : userId === null ? 'locked' : 'otherAccount'
 
 /**
  * This tab's queue joined with what storage now holds, for the first write after storage refused
