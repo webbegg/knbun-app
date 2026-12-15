@@ -54,7 +54,7 @@ watch(settings, (saved) => {
 }, { immediate: true })
 
 const authItems = computed(() => [
-  { value: 'subscription', label: 'This computer\'s Claude login', description: 'Runs with the Claude account signed in on the machine knbun runs on.' },
+  { value: 'subscription', label: 'This computer\'s Claude account', description: 'Runs with the Claude account logged in on the machine knbun runs on.' },
   {
     value: 'apiKey',
     label: 'API key',
@@ -95,7 +95,7 @@ async function submit() {
 async function forgetKey() {
   try {
     await removeKey.mutateAsync()
-    toast.add({ title: 'API key removed', description: 'knbun uses this computer\'s Claude login again.', icon: 'i-lucide-key-round' })
+    toast.add({ title: 'API key removed', description: 'knbun uses this computer\'s Claude account again.', icon: 'i-lucide-key-round' })
   } catch (cause) {
     toast.add({ title: 'Could not remove the key', description: errorMessage(cause), color: 'error', icon: 'i-lucide-circle-alert' })
   }
@@ -153,7 +153,7 @@ const caps = [
         :disabled="!canEdit"
         class="space-y-4"
       >
-        <UFormField label="Sign in with">
+        <UFormField label="Log in with">
           <URadioGroup
             v-model="form.auth"
             :items="authItems"
@@ -241,7 +241,7 @@ const caps = [
           :icon="testResult.ok ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'"
           :title="testResult.ok ? 'knbun reached Claude' : 'The test failed'"
           :description="testResult.ok
-            ? `Signed in with ${testResult.apiKeySource === 'none' ? 'this computer\'s Claude login' : testResult.apiKeySource}. Cost ${formatCost(testResult.costUsd)}.`
+            ? `Logged in with ${testResult.apiKeySource === 'none' ? 'this computer\'s Claude account' : testResult.apiKeySource}. Cost ${formatCost(testResult.costUsd)}.`
             : testResult.error ?? undefined"
         />
       </div>

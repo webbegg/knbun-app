@@ -42,8 +42,8 @@ describe('knbun-design/vocabulary', { timeout: 30_000 }, () => {
     expect(await reported(TS, 'export const c = { id: \'ticket\', to: \'/ticket\' }\n')).toEqual([])
   })
 
-  it('skips agents app files and test files', async () => {
-    expect(await reported('layers/agents/app/components/A.vue', vue('  <p>Ticket</p>'))).toEqual([])
+  it('checks agents app files like any other app file (backlog D5), and skips test files', async () => {
+    expect(await reported('layers/agents/app/components/A.vue', vue('  <p>Ticket</p>'))).toEqual(['Say issue'])
     expect(await reported('layers/x/app/a.test.ts', 'export const c = { label: \'Ticket\' }\n')).toEqual([])
   })
 
