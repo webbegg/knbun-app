@@ -1,4 +1,4 @@
-import { Clock, Effect } from 'effect'
+import { Clock, Effect, Schedule } from 'effect'
 import { Conflict, NotFound } from '#layers/core/shared/errors'
 import { teamTopic } from '#layers/core/shared/realtime'
 import { getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
@@ -9,7 +9,7 @@ import type { IssueHookEvent } from '#layers/issues/server/domain/ports'
 import { addComment, getIssue, listTeamIssues, updateIssue } from '#layers/issues/server/usecases/issues'
 import { PRIORITIES } from '#layers/issues/shared/domain'
 import type { Issue } from '#layers/issues/shared/types'
-import { DecisionModel } from '#layers/agents/server/usecases/decision-model'
+import { AGENT_BUSY, DecisionModel } from '#layers/agents/server/usecases/decision-model'
 import type { DecisionInput } from '#layers/agents/server/usecases/decision-model'
 import { oneLine } from '#layers/agents/shared/briefing'
 import type { SuggestionField } from '../../shared/domain'
@@ -20,6 +20,9 @@ import { ReadinessWork } from '../infrastructure/readiness-work'
 
 /** Triage passes a workspace may make in an hour (M5 S6, D6); more issues get none. */
 export const TRIAGE_PER_HOUR = 60
+/** How often, and how far apart, a triage question waits for a free agent slot. */
+export const TRIAGE_BUSY_RETRIES = 10
+const TRIAGE_BUSY_WAIT = '1 second'
 /** At most this many open issues of the team go to the model as possible duplicates (D11). */
 export const DUPLICATE_CANDIDATES_MAX = 10
 const HOUR = 60 * 60 * 1000
@@ -78,9 +81,16 @@ export const triageIssue = Effect.fn('readiness.triage')(function* (event: Issue
     return
   }
   const context = `${found.title}\n\n${found.description}`
+  // A busy agent (its slots taken by other checks) is waited for, a few times, instead of
+  // dropping the question: nothing else would ever ask it again.
+  const suggest = (input: DecisionInput) => DecisionModel.suggest(input).pipe(
+    Effect.flatMap(result => 'abstained' in result && result.abstained === AGENT_BUSY ? Effect.fail('busy' as const) : Effect.succeed(result)),
+    Effect.retry({ times: TRIAGE_BUSY_RETRIES, schedule: Schedule.spaced(TRIAGE_BUSY_WAIT) }),
+    Effect.catch(() => Effect.succeed({ abstained: AGENT_BUSY }))
+  )
   const ask = (field: SuggestionField, options: DecisionInput['options'], max: number) => options.length === 0
     ? Effect.succeed([] as { id: string, reason: string }[])
-    : Effect.map(DecisionModel.suggest({ workspaceId: info.workspaceId, question: TRIAGE_QUESTIONS[field], options, context, max }), result => 'picks' in result ? result.picks : [])
+    : Effect.map(suggest({ workspaceId: info.workspaceId, question: TRIAGE_QUESTIONS[field], options, context, max }), result => 'picks' in result ? result.picks : [])
 
   const stored: { field: SuggestionField, value: unknown, reason: string }[] = []
   if (found.projectId === null) {

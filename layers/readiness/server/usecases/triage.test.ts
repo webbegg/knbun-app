@@ -16,6 +16,7 @@ import { resultMessage, scriptedRuntime } from '#layers/agents/server/agent/runt
 import type { RunScript, ScriptedRuntime } from '#layers/agents/server/agent/runtime-testing'
 import type { RuntimeOptions } from '#layers/agents/server/agent/runtime'
 import { defaultAgentSettings } from '#layers/agents/server/usecases/agent-settings'
+import { AgentSlots } from '#layers/agents/server/agent/slots'
 import { READINESS_FIELDS } from '../../shared/readiness'
 import { issueTriageSuggestions } from '../db/schema'
 import { ReadinessWork } from '../infrastructure/readiness-work'
@@ -200,6 +201,17 @@ describe('triage suggestions (M5 S6)', () => {
     expect((await decide(issue.identifier, priority.id, 'accept')).status).toBe(409)
     expect((await suggestions(issue.identifier, eve)).status).toBe(404)
   })
+
+  it('waits for a free agent slot instead of dropping its questions (found in the T6 manual check)', async () => {
+    answers = { project: prompt => picks([{ id: optionFor(prompt, 'Launch')!, reason: 'Fits' }]) }
+    // Both slots are busy (another issue's scoring, another triage) when the issue is created; one frees up soon.
+    const slots = await app.runtime.runPromise(Effect.map(Effect.service(AgentSlots), s => [s.take(workspaceId, 2)!, s.take(workspaceId, 2)!]))
+    setTimeout(() => slots[0]!(), 300)
+    const issue = await create('Add search')
+    await idle()
+    slots[1]!()
+    expect((await suggestions(issue.identifier)).body.map(s => s.field)).toContain('project')
+  }, 15_000)
 
   it('stops at the workspace\'s hourly limit for triage', async () => {
     const work = await app.runtime.runPromise(Effect.service(ReadinessWork))
