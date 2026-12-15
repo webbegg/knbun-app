@@ -128,6 +128,7 @@ const ALLOW: ToolDecision = { allow: true }
 const DENY_EDIT = 'Only files inside the working copy can be changed'
 const DENY_CHANGE = 'This session can\'t change files or run commands'
 const DENY_UNSANDBOXED = 'Commands run only inside the sandbox, which is off'
+const DENY_SANDBOX_OFF = 'Commands run only inside the sandbox; it can\'t be turned off'
 const DENY_BACKGROUND = 'Commands run in the foreground only; nothing keeps running between them'
 
 /**
@@ -145,7 +146,9 @@ export function toolGuard(cwd: string, coding: { edits: boolean, sandboxed: bool
         return typeof args.file_path === 'string' && pathInside(cwd, args.file_path, { pattern: false }) ? ALLOW : deny(DENY_EDIT)
       case 'Bash':
         if (!coding.edits) return deny(DENY_CHANGE)
+        // Never unsandboxed, even when asked (the SDK refuses it too: allowUnsandboxedCommands: false).
         if (!coding.sandboxed) return deny(DENY_UNSANDBOXED)
+        if (args.dangerouslyDisableSandbox) return deny(DENY_SANDBOX_OFF)
         // Nothing keeps running between tool calls, where it could swap a path this guard has
         // just checked for a symlink before Edit or Write uses it.
         return args.run_in_background ? deny(DENY_BACKGROUND) : ALLOW

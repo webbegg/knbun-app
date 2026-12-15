@@ -29,7 +29,7 @@ import type { RuntimeMessage, RuntimeOptions } from '../agent/runtime'
 import { seal } from '../agent/secret-box'
 import { defaultAgentSettings } from './agent-settings'
 import { postSessionActivity } from './sessions'
-import { completeChat, createServerSession, describeEnding, reconcileRuns, RUN_ENDS, runOutcome, runTools, sendMessage, stopRun, utcDayStart } from './runner'
+import { codingSandbox, completeChat, createServerSession, databaseFiles, describeEnding, reconcileRuns, RUN_ENDS, runOutcome, runTools, sendMessage, stopRun, utcDayStart } from './runner'
 import type { Ending } from './runner'
 
 // ---------------------------------------------------------------------------------------------
@@ -114,6 +114,9 @@ describe('path guard', () => {
     expect(await coding('Bash', { command: 'npm test' })).toEqual({ allow: true })
     // Nothing left running between calls, where it could swap a checked path for a symlink (review).
     expect((await coding('Bash', { command: 'npm run dev', run_in_background: true })).allow).toBe(false)
+    // Never unsandboxed: the SDK's allowUnsandboxedCommands: false enforces it too (defence in depth).
+    expect((await coding('Bash', { command: 'npm test', dangerouslyDisableSandbox: true })).allow).toBe(false)
+    expect(await coding('Bash', { command: 'npm test', dangerouslyDisableSandbox: false })).toEqual({ allow: true })
     expect((await toolGuard(cwd, { edits: true, sandboxed: false })('Bash', { command: 'npm test' })).allow).toBe(false)
     // Other sessions change nothing and run nothing.
     for (const [tool, input] of [['Edit', { file_path: 'src/a.ts' }], ['Write', { file_path: 'src/a.ts' }], ['Bash', { command: 'ls' }], ['NotebookEdit', { notebook_path: 'a.ipynb' }]] as const) {
@@ -804,5 +807,23 @@ describe('runTools (M4 D23)', () => {
     expect(coding.tools).toEqual(['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'])
     expect(coding.allowedTools).toEqual([...coding.tools, ...CODING_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
     expect(coding.allowedTools).not.toContain('mcp__knbun__create_doc')
+  })
+})
+
+describe('the database files a coding run may not read (M6 review R1-001)', () => {
+  it('names a local database file and its journals, wherever NUXT_DB_URL puts it', () => {
+    expect(databaseFiles('file:/srv/knbun/data.db')).toEqual(['/srv/knbun/data.db', '/srv/knbun/data.db-wal', '/srv/knbun/data.db-shm', '/srv/knbun/data.db-journal'])
+    expect(databaseFiles('file:.data/knbun.db')[0]).toBe(join(process.cwd(), '.data/knbun.db'))
+    expect(databaseFiles('file:///srv/knbun/data.db?mode=rwc')[0]).toBe('/srv/knbun/data.db')
+  })
+
+  it('names nothing for a remote database', () => {
+    expect(databaseFiles('libsql://knbun.turso.io')).toEqual([])
+    expect(databaseFiles(undefined)).toEqual([])
+  })
+
+  it('keeps a coding run\'s commands off them', () => {
+    const sandbox = codingSandbox({ cwd: '/w', sessionDir: '/s/1', tmpDir: '/t/1', sessionsDir: '/s', denyRead: [], allowedHosts: [], databaseUrl: 'file:/srv/knbun/data.db' })
+    expect(sandbox.denyRead).toEqual(expect.arrayContaining(['/srv/knbun/data.db', '/srv/knbun/data.db-wal']))
   })
 })

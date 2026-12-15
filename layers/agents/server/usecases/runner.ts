@@ -1,5 +1,6 @@
 import { chmod, lstat, mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Cause, Clock, Duration, Effect, Exit, Stream } from 'effect'
 import { Conflict, RateLimited } from '#layers/core/shared/errors'
 import { issueSessionToken, revokeSessionTokens } from '#layers/auth/server/usecases/tokens'
@@ -200,6 +201,13 @@ export function runTools(kind: ServerSessionKind, withCheckout: boolean) {
  */
 export const CODING_DENY_READ = ['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude'] as const
 
+/** A local database's file and its journals (`NUXT_DB_URL` may put it outside knbun's directory); none for a remote one. */
+export function databaseFiles(url: string | undefined): string[] {
+  if (url === undefined || !url.startsWith('file:')) return []
+  const path = url.startsWith('file://') ? fileURLToPath(url.split('?')[0]!) : resolve(url.slice('file:'.length).split('?')[0]!)
+  return [path, `${path}-wal`, `${path}-shm`, `${path}-journal`]
+}
+
 /**
  * A coding run's environment (M6 S3, spike item 3): M3's allowlist (no `SSH_AUTH_SOCK`, no
  * tokens), the real `HOME` (Claude Code's login lives there; the sandbox masks its credentials),
@@ -224,12 +232,12 @@ const codingRunEnv = Effect.fn(function* (sessionId: string, sessionDir: string,
  * temp directories included) or
  * knbun's own app directory (its `.env` and data), other than those two; only the allowed hosts.
  */
-export function codingSandbox(options: { cwd: string, sessionDir: string, tmpDir: string, sessionsDir: string, denyRead: readonly string[], allowedHosts: readonly string[] }): RuntimeSandbox {
+export function codingSandbox(options: { cwd: string, sessionDir: string, tmpDir: string, sessionsDir: string, denyRead: readonly string[], allowedHosts: readonly string[], databaseUrl?: string }): RuntimeSandbox {
   const own = [options.cwd, options.sessionDir, options.tmpDir]
   return {
     allowWrite: own,
     allowRead: own,
-    denyRead: [...new Set([...CODING_DENY_READ, ...options.denyRead, options.sessionsDir, process.cwd(), CODING_TMP_ROOT])],
+    denyRead: [...new Set([...CODING_DENY_READ, ...options.denyRead, options.sessionsDir, process.cwd(), CODING_TMP_ROOT, ...databaseFiles(options.databaseUrl)])],
     allowedDomains: [...options.allowedHosts]
   }
 }
@@ -457,7 +465,7 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
       pendingSetup = copy.success.setup
       const coding = yield* codingRunEnv(id, join(config.sessionsDir, id), env)
       env = coding.env
-      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, tmpDir: coding.tmpDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts })
+      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, tmpDir: coding.tmpDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts, databaseUrl: config.env.NUXT_DB_URL })
     } else if (kind === 'evaluation') {
       // An evaluation reads untrusted pages and has web egress: no project code to leak (M4 D9).
       code = { reason: 'idea evaluations have no checkout, by design; compare with the briefing and the documents' }
