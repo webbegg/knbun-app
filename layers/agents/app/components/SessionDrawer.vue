@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { isFinalSessionState } from '#layers/agents/shared/sessions'
 import type { SessionArtifact } from '#layers/agents/shared/sessions'
+import { sessionPanels } from '#layers/agents/app/utils/session-extensions'
 
 /** One session (M2 S9): its state, the question it waits on, summary, activity and artifacts; revoke for owners and admins. */
 const sessionId = defineModel<string | null>('sessionId', { required: true })
@@ -38,6 +39,17 @@ const isServer = computed(() => session.value?.tool === 'knbun')
 const canManage = computed(() => shell.value !== undefined && shell.value.role !== 'member')
 const question = computed(() => !isServer.value && session.value?.state === 'awaitingInput' ? session.value.lastActivity : null)
 const projectName = computed(() => shell.value?.projects.find(p => p.id === session.value?.projectId)?.name)
+/** Tabs other layers add beside the conversation (a coding session's Changes, M6 S6). */
+const panels = computed(() => isServer.value && session.value ? sessionPanels(session.value.kind) : [])
+const tab = ref('conversation')
+watch(sessionId, () => {
+  tab.value = 'conversation'
+})
+const tabs = computed(() => [
+  { label: 'Conversation', value: 'conversation', icon: 'i-lucide-messages-square' },
+  ...panels.value.map(panel => ({ label: panel.label, value: panel.id, icon: panel.icon }))
+])
+const activePanel = computed(() => panels.value.find(panel => panel.id === tab.value))
 
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -167,8 +179,24 @@ async function revokeSession() {
           </ul>
         </section>
 
+        <UTabs
+          v-if="panels.length"
+          v-model="tab"
+          :items="tabs"
+          :content="false"
+          variant="link"
+          size="sm"
+        />
+
+        <component
+          :is="activePanel.component"
+          v-if="activePanel"
+          :key="`${session.id}-${activePanel.id}`"
+          :session="session"
+          :can-manage="canManage"
+        />
         <SessionConversation
-          v-if="isServer"
+          v-else-if="isServer"
           :key="session.id"
           :session="session"
           :can-manage="canManage"

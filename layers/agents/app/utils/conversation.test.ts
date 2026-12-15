@@ -59,6 +59,14 @@ describe('composerState', () => {
     }
   })
 
+  it('shows the composer on a coding session too, which works rather than answers (M6 S6)', () => {
+    const coding = { ...chat, kind: 'coding' as const }
+    expect(composerState(coding, true)).toEqual({ visible: true, disabled: false, hint: null })
+    expect(composerState(coding, false).visible).toBe(false)
+    expect(composerState({ ...coding, running: true }, true)).toEqual({ visible: true, disabled: true, hint: 'knbun is working…' })
+    expect(composerState({ ...coding, state: 'complete' }, true)).toEqual({ visible: true, disabled: true, hint: 'This coding session has ended' })
+  })
+
   it('takes a message that answers a question', () => {
     expect(composerState({ ...chat, state: 'awaitingInput' }, true)).toEqual({ visible: true, disabled: false, hint: 'knbun asked you something: your message answers it' })
   })

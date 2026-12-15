@@ -112,6 +112,8 @@ describe('path guard', () => {
       }
     }
     expect(await coding('Bash', { command: 'npm test' })).toEqual({ allow: true })
+    // Nothing left running between calls, where it could swap a checked path for a symlink (review).
+    expect((await coding('Bash', { command: 'npm run dev', run_in_background: true })).allow).toBe(false)
     expect((await toolGuard(cwd, { edits: true, sandboxed: false })('Bash', { command: 'npm test' })).allow).toBe(false)
     // Other sessions change nothing and run nothing.
     for (const [tool, input] of [['Edit', { file_path: 'src/a.ts' }], ['Write', { file_path: 'src/a.ts' }], ['Bash', { command: 'ls' }], ['NotebookEdit', { notebook_path: 'a.ipynb' }]] as const) {

@@ -27,14 +27,15 @@ export function conversationItems(activities: readonly SessionActivity[]): Conve
   return items
 }
 
-/** Whether the chat composer shows, takes a message, and what it says when it doesn't. */
+/** Whether the composer shows (chats, and coding sessions: M6 S6), takes a message, and what it says when it doesn't. */
 export function composerState(
   session: { tool: SessionTool, kind: SessionKind, state: SessionState, running: boolean },
   canManage: boolean
 ): { visible: boolean, disabled: boolean, hint: string | null } {
-  const visible = canManage && session.tool === 'knbun' && session.kind === 'chat'
-  if (isFinalSessionState(session.state)) return { visible, disabled: true, hint: 'This chat has ended' }
-  if (session.running) return { visible, disabled: true, hint: 'knbun is answering…' }
+  const coding = session.kind === 'coding'
+  const visible = canManage && session.tool === 'knbun' && (session.kind === 'chat' || coding)
+  if (isFinalSessionState(session.state)) return { visible, disabled: true, hint: coding ? 'This coding session has ended' : 'This chat has ended' }
+  if (session.running) return { visible, disabled: true, hint: coding ? 'knbun is working…' : 'knbun is answering…' }
   if (session.state === 'awaitingInput') return { visible, disabled: false, hint: 'knbun asked you something: your message answers it' }
   return { visible, disabled: false, hint: null }
 }

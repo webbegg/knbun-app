@@ -97,6 +97,64 @@ PY
 } >> "$out" 2>&1
 `
 
+// M6 T4's manual run: a real coding session on a real GitHub repository (KNBUN_LIVE_PR_REPO, e.g.
+// https://github.com/acme/sandbox.git, with a `sum` bug and `knbun.json` test), reviewed through
+// the diff endpoint, then Open PR with the workstation's own git and gh: a real draft PR.
+const PR_REPO = process.env.KNBUN_LIVE_PR_REPO ?? ''
+
+describe.skipIf(!LIVE || PR_REPO === '')('a live coding session to a draft PR (M6 T4)', () => {
+  it('fixes the bug, shows the diff, and opens a draft PR as the person', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'knbun-live-pr-')))
+    const db = await createTestDb()
+    await db.insert(users).values({ ...ana, passwordHash: 'x', emailVerifiedAt: new Date() })
+    const app = makeTestApp(db, {
+      agent: {
+        secret: 'an-agent-secret-that-is-long-enough-0123', runtime: liveAgentRuntime({ claudePath: '' }),
+        sessionsDir: join(root, 'sessions'), reposDir: join(root, 'repos'), env: process.env, minuteMs: 60_000,
+        fetch: async () => new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer realm="knbun"' } })
+      }
+    })
+    let sessionId = ''
+    try {
+      const api = (method: string, path: string, body?: object) => callApi(app, method, `/api/workspaces/acme${path}`, { as: ana, body })
+      const created = await (await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } })).json()
+      const agentId = (await (await api('POST', '/agents', { name: 'Coder' })).json()).agent.id
+      const projectId = ((await (await api('POST', '/projects', { name: 'Sandbox' })).json()) as { id: string }).id
+      await api('PATCH', `/projects/${projectId}`, { repoUrl: PR_REPO })
+      const issue = (await (await api('POST', `/teams/${created.team.key}/issues`, {
+        title: 'sum() ignores negative numbers',
+        description: '`sum([2, -1])` returns 2; it should return 1. Fix `src/sum.js` and add a test for negative numbers in `test/sum.test.js`.',
+        projectId
+      })).json()) as { identifier: string }
+      await app.runtime.runPromise(Effect.flatMap(Effect.service(ReadinessWork), work => work.settled()))
+      await createAgentSettingsRepository(db).save({ ...defaultAgentSettings(created.workspace.id), agentId, model: 'haiku', maxTurns: 20, maxBudgetUsd: 0.5, timeoutMinutes: 8, updatedAt: Date.now(), updatedBy: 'ana' })
+
+      const started = await api('POST', `/issues/${issue.identifier}/coding`, { confirmNotReady: true })
+      expect(started.status, await started.clone().text()).toBe(200)
+      sessionId = ((await started.json()) as { session: { id: string } }).session.id
+      await app.runtime.runPromise(Effect.flatMap(Effect.service(RunRegistry), registry => registry.settled(sessionId)))
+      const activities = await db.select().from(agentSessionActivities).where(eq(agentSessionActivities.sessionId, sessionId))
+      console.info(`[live-pr] activities:\n${activities.map(a => `  ${a.kind}: ${a.body.slice(0, 400).replace(/\n/g, '\n    ')}`).join('\n')}`)
+
+      const diff = await (await api('GET', `/coding/${sessionId}/diff`)).json() as { files: Array<{ path: string, status: string, patch: string | null }>, totals: object }
+      console.info(`[live-pr] diff: ${JSON.stringify(diff.totals)}\n${diff.files.map(f => `--- ${f.status} ${f.path}\n${f.patch ?? ''}`).join('\n')}`)
+      expect(diff.files.map(f => f.path)).toContain('src/sum.js')
+
+      const opened = await api('POST', `/coding/${sessionId}/pr`, {})
+      const body = await opened.text()
+      console.info(`[live-pr] Open PR: ${opened.status} ${body}`)
+      expect(opened.status, body).toBe(200)
+      expect(JSON.parse(body).prUrl).toMatch(/^https:\/\/github\.com\/.+\/pull\/\d+$/)
+      const [session] = await db.select().from(agentSessions).where(eq(agentSessions.id, sessionId))
+      console.info(`[live-pr] session ${session!.state}, cost $${session!.costUsd}`)
+    } finally {
+      await app.dispose()
+      rmSync(root, { recursive: true, force: true })
+      if (sessionId) rmSync(`/tmp/knbun-coding/${sessionId}`, { recursive: true, force: true })
+    }
+  }, 600_000)
+})
+
 describe.skipIf(!LIVE)('a live coding session through knbun (M6 T2)', () => {
   let db: Db
   let app: App
