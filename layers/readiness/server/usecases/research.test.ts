@@ -217,6 +217,21 @@ describe('research below the gate (M5 S5)', () => {
     expect((await issueOf(issue.identifier)).description).toBe('Someone else')
   })
 
+  it('checks the issue again at once after an accept, past the hourly limit (found in the T4 manual check)', async () => {
+    const issue = await heldIssue()
+    const { client } = await started(issue.identifier)
+    await propose(client, { researchDocumentId: await writeDoc(client) })
+    const pending = (await proposal(issue.identifier))!
+    answer = () => scored(2)
+
+    expect((await accept(issue.identifier, pending.id)).status).toBe(200)
+    await idle()
+
+    // Checked within the hour already: only the accept's own check could score it now.
+    const response = await api('GET', `/issues/${issue.identifier}/readiness`)
+    expect(await response.json()).toMatchObject({ state: 'scored', verdict: 'ready', outOfDate: false })
+  })
+
   it('rejects with an optional reason, leaving the issue as it is', async () => {
     const issue = await heldIssue()
     const { client } = await started(issue.identifier)

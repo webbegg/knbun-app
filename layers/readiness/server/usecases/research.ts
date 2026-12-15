@@ -15,6 +15,7 @@ import { ProposeDescriptionPayload } from '../../shared/api'
 import type { DescriptionProposalView } from '../../shared/api'
 import { Readiness } from '../domain/ports'
 import type { DescriptionProposalRecord, IssueForScoring } from '../domain/ports'
+import { inBackground, scoreReadiness } from './scoring'
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 const refuse = (message: string) => new Invalid({ message })
@@ -133,6 +134,10 @@ export const acceptDescription = Effect.fn('readiness.accept')(function* (actorI
   if (!(yield* (yield* Readiness).decideProposal(proposal.id, { state, decidedBy: actorId, at }))) {
     return yield* new Conflict({ message: 'This proposal was already decided', reason: 'ProposalDecided' })
   }
+  // A person approved new text: check it now, as "Check readiness" does, past the hourly limit
+  // that the automatic check of this edit would otherwise wait on.
+  yield* (yield* Readiness).markPending(issue.id, at)
+  yield* inBackground(`scoring ${issue.identifier}`, scoreReadiness(issue.id, { asked: true }))
   return viewOf({ ...proposal, state, description })
 })
 
