@@ -18,11 +18,13 @@ import { createAgentSettingsRepository } from '#layers/agents/server/infrastruct
 import { RunRegistry } from '#layers/agents/server/agent/run-registry'
 import { resultMessage, scriptedRuntime } from '#layers/agents/server/agent/runtime-testing'
 import type { RunScript, ScriptedRuntime } from '#layers/agents/server/agent/runtime-testing'
+import type { RuntimeOptions } from '#layers/agents/server/agent/runtime'
 import { defaultAgentSettings } from '#layers/agents/server/usecases/agent-settings'
 import { CODING_SESSION_TOOLS } from '#layers/agents/shared/sessions'
 import { READINESS_FIELDS } from '#layers/readiness/shared/readiness'
 import { ReadinessWork } from '#layers/readiness/server/infrastructure/readiness-work'
 import { codingSessions } from '../db/schema'
+import { DEFAULT_ALLOWED_HOSTS } from '../domain/knbun-json'
 import { missingPrograms } from '../infrastructure/sandbox-check'
 import { sweepWorkingCopies } from './coding'
 
@@ -52,7 +54,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
   let teamKey: string
   let projectId: string
   let answer: () => RunScript
-  let coding: (options: { prompt: string }) => RunScript
+  let coding: (options: RuntimeOptions) => RunScript
   let sandbox: { ok: true } | { ok: false, reason: string }
 
   const api = (method: string, path: string, body?: object, as = ana) => callApi(app, method, `/api/workspaces/acme${path}`, { as, body })
@@ -115,7 +117,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
       agent: {
         secret: SECRET, runtime: runtime.layer, sessionsDir: join(root, 'sessions'), reposDir: join(root, 'repos'),
         repoTransport: { remote: () => bare, allowProtocol: 'file' },
-        env: { PATH: '/usr/bin:/bin', HOME: '/home/knbun', LANG: 'C.UTF-8', TMPDIR: '/tmp' }, minuteMs: 60_000,
+        env: { PATH: '/usr/bin:/bin', HOME: '/home/knbun', LANG: 'C.UTF-8', TMPDIR: '/tmp', SSH_AUTH_SOCK: '/run/ssh.sock', GH_TOKEN: 'gho_secret' }, minuteMs: 60_000,
         fetch: async () => new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer realm="knbun"' } })
       },
       coding: { sandboxCheck: { check: async () => sandbox } }
@@ -209,12 +211,41 @@ describe('starting a coding session (M6 S1, S2)', () => {
 
     const [call] = codingCalls()
     expect(call!.cwd).toBe(row.path)
-    expect(call!.tools).not.toContain('WebFetch')
+    expect(call!.tools).toEqual(['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'])
     expect(call!.allowedTools).toEqual([...call!.tools, ...CODING_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
+
+    // S3: commands run sandboxed, writing only the working copy and the session's own directory.
+    const sessionDir = join(root, 'sessions', session.id)
+    expect(call!.sandbox).toEqual({
+      allowWrite: [row.path, sessionDir],
+      allowRead: [row.path, sessionDir],
+      denyRead: expect.arrayContaining(['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude', join(root, 'repos'), join(root, 'sessions'), process.cwd()]),
+      allowedDomains: [...DEFAULT_ALLOWED_HOSTS, 'registry.yarnpkg.com']
+    })
+    expect(call!.env).toEqual({
+      PATH: '/usr/bin:/bin', HOME: '/home/knbun', LANG: 'C.UTF-8',
+      TMPDIR: join(sessionDir, 'tmp'), npm_config_cache: join(sessionDir, 'npm'), XDG_CACHE_HOME: join(sessionDir, 'cache')
+    })
+    expect(existsSync(join(sessionDir, 'tmp'))).toBe(true)
+    expect((await call!.preToolUse!('Write', { file_path: join(root, 'outside.txt') })).allow).toBe(false)
+    expect((await call!.preToolUse!('Edit', { file_path: join(row.path, 'README.md') })).allow).toBe(true)
+    expect((await call!.preToolUse!('Bash', { command: 'pnpm test' })).allow).toBe(true)
     expect(call!.prompt).toContain(identifier)
     expect(call!.prompt).toContain('Keep the old endpoint working')
     expect(call!.systemPrompt).toContain('pnpm test')
     expect(call!.systemPrompt).toMatch(/<untrusted-data>[\s\S]*Users cannot find old issues[\s\S]*<\/untrusted-data>/)
+  })
+
+  it('records the working copy\'s changes after each run (M6 S3)', async () => {
+    coding = (options) => {
+      writeFileSync(join(options.cwd, 'search.ts'), 'export const search = 1\n')
+      writeFileSync(join(options.cwd, 'README.md'), '# app\nnow with search\n')
+      return [{ type: 'init', sessionId: 'sdk-1', apiKeySource: 'none' }, ...prose('Added search') as never[]]
+    }
+    const { identifier } = await issue()
+    const session = await started(identifier)
+    const actions = (await db.select().from(agentSessionActivities).where(eq(agentSessionActivities.sessionId, session.id))).filter(a => a.kind === 'action')
+    expect(actions.map(a => a.body)).toContain('Changes so far: 2 files, +2 −0')
   })
 
   it('keeps one open coding session per issue (CodingRunning); a revoke removes its working copy and branch, and coding can start again', async () => {

@@ -13,7 +13,7 @@ import type { CreateServerSessionInput, RunOutcome, ServerSessionKind, SessionAc
 import { AgentConfig, AgentRuns, Agents, AgentSessions, AgentSettingsStore, CodingWorkspace, EvaluationHooks, McpUrlCheck, SessionLimits } from '../domain/ports'
 import type { AgentSettingsRecord, SessionRecord } from '../domain/ports'
 import { AgentRuntime, runtimeEnv } from '../agent/runtime'
-import type { RuntimeMessage, RuntimeOptions } from '../agent/runtime'
+import type { RuntimeMessage, RuntimeOptions, RuntimeSandbox } from '../agent/runtime'
 import { AgentSlots } from '../agent/slots'
 import type { Release } from '../agent/slots'
 import { RunRegistry } from '../agent/run-registry'
@@ -155,7 +155,7 @@ export function systemPromptFor(options: {
 }): string {
   const code = 'cwd' in options.code
     ? options.kind === 'coding'
-      ? `Your own working copy of the project is your working directory (${options.code.cwd}): read it with Read, Grep and Glob. Work only inside it.`
+      ? `Your own working copy of the project is your working directory (${options.code.cwd}). Read it with Read, Grep and Glob, change it with Edit and Write, and run commands with Bash. Work only inside it: commands run in a sandbox that writes nowhere else, reads no credentials, and reaches only the package registries and the project's allowed hosts. git can't reach a remote, and needn't.`
       : `The project's code is checked out in your working directory (${options.code.cwd}): read it with Read, Grep and Glob. It is read-only; you cannot run commands or change files.`
     : `You have no project code to read: ${options.code.reason}.`
   const task = options.kind === 'evaluation'
@@ -190,8 +190,40 @@ export function promptWithHistory(history: readonly SessionActivity[], prompt: s
  * A coding session has no web tools (M6 D9).
  */
 export function runTools(kind: ServerSessionKind, withCheckout: boolean) {
-  const builtIns = [...withCheckout ? ['Read', 'Grep', 'Glob'] : [], ...kind === 'coding' ? [] : ['WebFetch', 'WebSearch']]
+  const builtIns = [...withCheckout ? ['Read', 'Grep', 'Glob'] : [], ...kind === 'coding' ? ['Edit', 'Write', 'Bash'] : ['WebFetch', 'WebSearch']]
   return { tools: builtIns, allowedTools: [...builtIns, ...serverSessionTools(kind).map(name => `mcp__knbun__${name}`)] }
+}
+
+/**
+ * What a coding run's commands may never read (M6 S3, spike): the home directory's credentials
+ * and Claude Code's own files. The standard credential preset masks more.
+ */
+export const CODING_DENY_READ = ['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude'] as const
+
+/**
+ * A coding run's environment (M6 S3, spike item 3): M3's allowlist (no `SSH_AUTH_SOCK`, no
+ * tokens), the real `HOME` (Claude Code's login lives there; the sandbox masks its credentials),
+ * and the writable temp and cache directories in the session's own directory.
+ */
+const codingRunEnv = Effect.fn(function* (sessionDir: string, base: Record<string, string>) {
+  const dirs = { TMPDIR: join(sessionDir, 'tmp'), npm_config_cache: join(sessionDir, 'npm'), XDG_CACHE_HOME: join(sessionDir, 'cache') }
+  yield* Effect.promise(() => Promise.all(Object.values(dirs).map(dir => mkdir(dir, { recursive: true }))))
+  return { sessionDir, env: { ...base, ...dirs } }
+})
+
+/**
+ * The sandbox of a coding run (M6 S3): writes only in the working copy and the session's
+ * directory; no reads of credentials, knbun's repositories, other sessions' directories or
+ * knbun's own app directory (its `.env` and data), other than those two; only the allowed hosts.
+ */
+export function codingSandbox(options: { cwd: string, sessionDir: string, sessionsDir: string, denyRead: readonly string[], allowedHosts: readonly string[] }): RuntimeSandbox {
+  const own = [options.cwd, options.sessionDir]
+  return {
+    allowWrite: own,
+    allowRead: own,
+    denyRead: [...new Set([...CODING_DENY_READ, ...options.denyRead, options.sessionsDir, process.cwd()])],
+    allowedDomains: [...options.allowedHosts]
+  }
 }
 
 /** Why a run was stopped: a person's Stop or revoke, the timeout, or what cut it off from inside. */
@@ -312,6 +344,8 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
     let cwd: string
     let checkout = false
     let testCommands: readonly string[] | undefined
+    let env = runtimeEnv(prepared.apiKey, config.env)
+    let sandbox: RuntimeSandbox | undefined
     if (kind === 'coding') {
       // The session's own working copy (M6 S2), from the coding layer; without it the run does not start.
       const copy = yield* Effect.result((yield* CodingWorkspace).forRun(record))
@@ -321,6 +355,9 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
       cwd = copy.success.cwd
       code = { cwd }
       testCommands = copy.success.testCommands
+      const coding = yield* codingRunEnv(join(config.sessionsDir, id), env)
+      env = coding.env
+      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts })
     } else if (kind === 'evaluation') {
       // An evaluation reads untrusted pages and has web egress: no project code to leak (M4 D9).
       code = { reason: 'idea evaluations have no checkout, by design; compare with the briefing and the documents' }
@@ -361,9 +398,10 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
       mcpServers: { knbun: { type: 'http', url: prepared.mcpUrl, headers: { Authorization: `Bearer ${token}` } } },
       maxTurns: settings.maxTurns,
       maxBudgetUsd: settings.maxBudgetUsd,
-      env: runtimeEnv(prepared.apiKey, config.env),
+      env,
       ...kind !== 'research' && record.sdkSessionId !== null ? { resume: record.sdkSessionId } : {},
-      preToolUse: toolGuard(cwd)
+      preToolUse: kind === 'coding' ? toolGuard(cwd, { edits: true, sandboxed: sandbox !== undefined }) : toolGuard(cwd),
+      ...sandbox === undefined ? {} : { sandbox }
     }
 
     const consume = (runOptions: RuntimeOptions) => Effect.gen(function* () {
@@ -420,6 +458,13 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
 
     if (checkout && (yield* (yield* RepoCheckouts).ensureClean(cwd).pipe(Effect.catch(() => Effect.succeed(true))))) {
       yield* sessions.forceActivity(id, { id: crypto.randomUUID(), kind: 'error', body: RUN_ENDS.dirty, createdAt: yield* Clock.currentTimeMillis })
+    }
+    if (kind === 'coding') {
+      // What the run left in the working copy (M6 S3).
+      const changes = yield* (yield* CodingWorkspace).changes(record)
+      if (changes !== null) {
+        yield* sessions.forceActivity(id, { id: crypto.randomUUID(), kind: 'action', body: changes, createdAt: yield* Clock.currentTimeMillis })
+      }
     }
     return outcome
   })).pipe(

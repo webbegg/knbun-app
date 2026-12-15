@@ -102,6 +102,23 @@ describe('path guard', () => {
     }
   })
 
+  it('lets Edit and Write change files only inside the working directory, and Bash run only when sandboxed (M6 S3)', async () => {
+    const coding = toolGuard(cwd, { edits: true, sandboxed: true })
+    for (const tool of ['Edit', 'Write'] as const) {
+      expect(await coding(tool, { file_path: join(cwd, 'src', 'a.ts') }), tool).toEqual({ allow: true })
+      expect(await coding(tool, { file_path: 'src/new.ts' }), tool).toEqual({ allow: true })
+      for (const path of [join(outside, 'secret.txt'), '/tmp/x', 'escape-dir/x.txt', join(cwd, 'escape.txt'), '../outside/x', '~/.bashrc', undefined]) {
+        expect((await coding(tool, { file_path: path })).allow, `${tool} ${path}`).toBe(false)
+      }
+    }
+    expect(await coding('Bash', { command: 'npm test' })).toEqual({ allow: true })
+    expect((await toolGuard(cwd, { edits: true, sandboxed: false })('Bash', { command: 'npm test' })).allow).toBe(false)
+    // Other sessions change nothing and run nothing.
+    for (const [tool, input] of [['Edit', { file_path: 'src/a.ts' }], ['Write', { file_path: 'src/a.ts' }], ['Bash', { command: 'ls' }], ['NotebookEdit', { notebook_path: 'a.ipynb' }]] as const) {
+      expect((await toolGuard(cwd)(tool, input)).allow, tool).toBe(false)
+    }
+  })
+
   it('denies a path that is not a string', () => {
     expect(pathInside(cwd, 42, { pattern: false })).toBe(false)
   })
@@ -770,9 +787,7 @@ describe('runTools (M4 D23)', () => {
 
   it('gives a coding session its working copy\'s code tools and no web tools (M6 D9)', () => {
     const coding = runTools('coding', true)
-    expect(coding.tools).not.toContain('WebFetch')
-    expect(coding.tools).not.toContain('WebSearch')
-    expect(coding.tools).toEqual(expect.arrayContaining(['Read', 'Grep', 'Glob']))
+    expect(coding.tools).toEqual(['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'])
     expect(coding.allowedTools).toEqual([...coding.tools, ...CODING_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
     expect(coding.allowedTools).not.toContain('mcp__knbun__create_doc')
   })

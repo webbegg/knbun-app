@@ -24,6 +24,22 @@ export interface RuntimeOptions {
   readonly resume?: string
   /** Asked before every tool call, even a pre-approved one; a denial wins (S5 path guard). */
   readonly preToolUse?: (tool: string, input: unknown) => Promise<ToolDecision>
+  /**
+   * A coding run's sandbox (M6 S3, D2): Bash runs only inside it, or the run does not start.
+   * Paths may start with `~/`.
+   */
+  readonly sandbox?: RuntimeSandbox
+}
+
+export interface RuntimeSandbox {
+  /** The only places a command may write. */
+  readonly allowWrite: readonly string[]
+  /** What a command may not read (credentials, knbun's own data)... */
+  readonly denyRead: readonly string[]
+  /** ...except these, inside them. */
+  readonly allowRead: readonly string[]
+  /** The only hosts a command may reach. */
+  readonly allowedDomains: readonly string[]
 }
 
 export type ToolDecision = { readonly allow: true } | { readonly allow: false, readonly reason: string }

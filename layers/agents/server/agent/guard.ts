@@ -111,11 +111,28 @@ export function hostDenied(url: unknown): boolean {
 const deny = (reason: string): ToolDecision => ({ allow: false, reason })
 const ALLOW: ToolDecision = { allow: true }
 
-/** The runner's guard over `cwd`: `Read`/`Grep`/`Glob` paths and `WebFetch` hosts. */
-export function toolGuard(cwd: string) {
+const DENY_EDIT = 'Only files inside the working copy can be changed'
+const DENY_CHANGE = 'This session can\'t change files or run commands'
+const DENY_UNSANDBOXED = 'Commands run only inside the sandbox, which is off'
+
+/**
+ * The runner's guard over `cwd`: `Read`/`Grep`/`Glob` paths and `WebFetch` hosts. A coding run
+ * (M6 S3) also has `edits`: `Edit` and `Write` only inside `cwd` (the SDK's sandbox wraps Bash,
+ * not them), and `Bash` only while `sandboxed`. Every other session changes nothing and runs nothing.
+ */
+export function toolGuard(cwd: string, coding: { edits: boolean, sandboxed: boolean } = { edits: false, sandboxed: false }) {
   return async (tool: string, input: unknown): Promise<ToolDecision> => {
     const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>
     switch (tool) {
+      case 'Edit':
+      case 'Write':
+        if (!coding.edits) return deny(DENY_CHANGE)
+        return typeof args.file_path === 'string' && pathInside(cwd, args.file_path, { pattern: false }) ? ALLOW : deny(DENY_EDIT)
+      case 'Bash':
+        if (!coding.edits) return deny(DENY_CHANGE)
+        return coding.sandboxed ? ALLOW : deny(DENY_UNSANDBOXED)
+      case 'NotebookEdit':
+        return deny(DENY_CHANGE)
       case 'Read':
         return pathInside(cwd, args.file_path, { pattern: false }) ? ALLOW : deny(DENY_PATH)
       case 'Grep':

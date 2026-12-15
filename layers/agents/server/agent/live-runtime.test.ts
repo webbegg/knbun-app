@@ -30,6 +30,19 @@ describe('sdkOptions', () => {
     expect(sdkOptions(base, abort)).not.toHaveProperty('resume')
   })
 
+  it('runs a coding run\'s commands in the SDK\'s sandbox, never unsandboxed, its settings off the command line (M6 S3, D2)', () => {
+    const sandbox = { allowWrite: ['/work'], denyRead: ['~/.ssh', '/repos'], allowRead: ['/work'], allowedDomains: ['registry.npmjs.org'] }
+    const options = sdkOptions({ ...base, sandbox }, new AbortController())
+    expect(options.sandbox).toEqual({
+      enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false,
+      filesystem: { allowWrite: ['/work'], denyRead: ['~/.ssh', '/repos'], allowRead: ['/work'] },
+      credentials: { preset: 'standard' },
+      network: { allowedDomains: ['registry.npmjs.org'], strictAllowlist: true, allowLocalBinding: false }
+    })
+    expect(options.settingsDelivery).toBe('initialize')
+    expect(sdkOptions(base, new AbortController())).not.toHaveProperty('sandbox')
+  })
+
   it('turns the guard into a blocking PreToolUse hook whose denial carries the reason', async () => {
     const options = sdkOptions({ ...base, preToolUse: async tool => tool === 'Read' ? { allow: false, reason: 'outside' } : { allow: true } }, new AbortController())
     const [matcher] = options.hooks!.PreToolUse!

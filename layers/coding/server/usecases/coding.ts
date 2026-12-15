@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { Cause, Clock, Effect } from 'effect'
 import { Conflict, NotFound } from '#layers/core/shared/errors'
 import { getIssue } from '#layers/issues/server/usecases/issues'
@@ -11,7 +12,7 @@ import { startServerSession } from '#layers/agents/server/usecases/runner'
 import { requireManager, resolveTarget } from '#layers/agents/server/usecases/sessions'
 import { isFinalSessionState } from '#layers/agents/shared/sessions'
 import type { StartCodingInput } from '../../shared/api'
-import { parseKnbunJson } from '../domain/knbun-json'
+import { allowedHosts, parseKnbunJson } from '../domain/knbun-json'
 import { CodingSessions, SandboxCheck } from '../domain/ports'
 import type { CodingSessionRecord } from '../domain/ports'
 import { WorkingCopies } from '../infrastructure/working-copies'
@@ -68,7 +69,16 @@ export const workingCopyForRun = Effect.fn('coding.forRun')(function* (sessionId
   if (!existsSync(row.path)) {
     return yield* new CodingUnavailable({ reason: 'This coding session\'s working copy is gone' })
   }
-  return { cwd: row.path, testCommands: row.config.test } satisfies CodingRun
+  // knbun's repositories: `<reposDir>/<workspace>/<project>` is the checkout.
+  return { cwd: row.path, testCommands: row.config.test, allowedHosts: allowedHosts(row.config), denyRead: [dirname(dirname(row.checkoutPath))] } satisfies CodingRun
+})
+
+/** The working copy's changes against its base, as one line, after a run (M6 S3). */
+export const workingCopyChanges = Effect.fn('coding.changes')(function* (sessionId: string) {
+  const row = yield* (yield* CodingSessions).find(sessionId)
+  if (!row || row.endedAt !== null) return null
+  const summary = yield* (yield* WorkingCopies).summary(row.checkoutPath, { path: row.path, branch: row.branch, base: row.baseCommit })
+  return `Changes so far: ${summary.files} file${summary.files === 1 ? '' : 's'}, +${summary.insertions} −${summary.deletions}`
 })
 
 /** The first prompt: the issue (its description is in the fenced briefing), then the person's own words. */
