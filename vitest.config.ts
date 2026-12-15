@@ -24,6 +24,9 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['layers/**/*.test.ts']
+    include: ['layers/**/*.test.ts'],
+    // A stray `.only` fails in CI (GitHub Actions sets CI), and runs locally while debugging.
+    // This is Vitest's default, stated so a change of default cannot drop the guard.
+    allowOnly: !process.env.CI
   }
 })
