@@ -4,6 +4,8 @@ import { readFile, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { Cause, Context, Data, Effect, Layer } from 'effect'
 import { gitEnv, PRODUCTION_PROTOCOLS } from '#layers/agents/server/repos/checkouts'
+import { DIFF_FILES_MAX, PATCH_MAX } from '../../shared/api'
+import type { CodingDiffFile } from '../../shared/api'
 
 /** Why a working copy could not be made or read; the coding session then does not start. */
 export class WorkingCopyFailed extends Data.TaggedError('WorkingCopyFailed')<{ readonly reason: string }> {}
@@ -20,6 +22,14 @@ export interface ChangeSummary {
   readonly insertions: number
   readonly deletions: number
 }
+
+export interface WorkingCopyDiff {
+  readonly files: CodingDiffFile[]
+  readonly totals: ChangeSummary
+}
+
+/** knbun's commit of the changes (M6 S5, D8): `committed` also when an earlier attempt made it. */
+export type CommitResult = { type: 'committed' } | { type: 'nothing' } | { type: 'nested', paths: string[] }
 
 /** A larger `knbun.json` is not read (M6 S4). */
 export const KNBUN_JSON_MAX = 16_384
@@ -40,6 +50,15 @@ export interface WorkingCopiesShape {
   readonly readKnbunJson: (path: string) => Effect.Effect<string | null, WorkingCopyFailed>
   /** What changed against the base, untracked files included. */
   readonly summary: (checkoutPath: string, copy: WorkingCopy) => Effect.Effect<ChangeSummary, WorkingCopyFailed>
+  /** Each changed file against the base, untracked ones included, with its patch unless binary or too large (M6 S5). */
+  readonly diff: (checkoutPath: string, copy: WorkingCopy) => Effect.Effect<WorkingCopyDiff, WorkingCopyFailed>
+  /**
+   * Commits every change on the copy's branch as `author` (author and committer), no hooks run.
+   * A repository the agent made inside the copy is never committed: `nested` then, nothing done.
+   */
+  readonly commit: (checkoutPath: string, copy: WorkingCopy, commit: { title: string, body: string, author: { name: string, email: string } }) => Effect.Effect<CommitResult, WorkingCopyFailed>
+  /** The worktree's own git directory in the checkout, which the sandbox can't write. */
+  readonly gitDir: (checkoutPath: string, copy: WorkingCopy) => string
   /** Removes the working copy and its branch; one already gone is fine. */
   readonly remove: (checkoutPath: string, copy: WorkingCopy) => Effect.Effect<void>
 }
@@ -58,12 +77,13 @@ function gitMessage(error: unknown): string {
 export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingCopiesShape {
   const env = gitEnv(PRODUCTION_PROTOCOLS)
   const timeout = config.timeoutMs ?? GIT_TIMEOUT_MS
-  const git = (cwd: string, args: string[]) => new Promise<string>((resolve, reject) => {
-    execFile('git', [...GIT_CONFIG, ...args], { cwd, env, timeout, killSignal: 'SIGKILL', maxBuffer: 10 * 1024 * 1024 }, (error, stdout) => {
+  const git = (cwd: string, args: string[], options: { maxBuffer?: number, env?: Record<string, string>, raw?: boolean } = {}) => new Promise<string>((resolve, reject) => {
+    execFile('git', [...GIT_CONFIG, ...args], { cwd, env: { ...env, ...options.env }, timeout, killSignal: 'SIGKILL', maxBuffer: options.maxBuffer ?? 10 * 1024 * 1024 }, (error, stdout) => {
       if (error) reject(error)
-      else resolve(stdout.trim())
+      else resolve(options.raw ? stdout : stdout.trim())
     })
   })
+  const gitDirOf = (checkoutPath: string, copy: WorkingCopy) => join(checkoutPath, '.git', 'worktrees', basename(copy.path))
   const failed = (what: string) => (error: unknown) => new WorkingCopyFailed({ reason: `${what}: ${gitMessage(error)}` })
 
   /**
@@ -73,12 +93,15 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
    * (`-c` settings reach the git processes it starts too).
    */
   const worktreeGit = async (checkoutPath: string, copy: WorkingCopy) => {
-    const gitDir = join(checkoutPath, '.git', 'worktrees', basename(copy.path))
+    const gitDir = gitDirOf(checkoutPath, copy)
     if (!existsSync(join(gitDir, 'HEAD'))) {
       throw new Error('the working copy\'s git directory is missing')
     }
-    return (args: string[]) => git(copy.path, ['-c', 'core.fsmonitor=false', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args])
+    // Pathspecs are literal (a file the agent named `*` is one file); no diff driver, external
+    // diff or text conversion runs on the agent's files.
+    return (args: string[], options?: Parameters<typeof git>[2]) => git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], options)
   }
+  const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '-M']
 
   return {
     create: (checkoutPath, { sessionId, identifier }) => Effect.tryPromise({
@@ -123,6 +146,74 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
       },
       catch: failed('Could not read the changes')
     }),
+
+    diff: (checkoutPath, copy) => Effect.tryPromise({
+      try: async () => {
+        const inCopy = await worktreeGit(checkoutPath, copy)
+        await inCopy(['add', '-A', '--intent-to-add'])
+        const statuses = (await inCopy(['diff', ...DIFF, '-z', '--name-status', copy.base], { raw: true })).split('\0')
+        const counts = (await inCopy(['diff', ...DIFF, '-z', '--numstat', copy.base], { raw: true })).split('\0')
+        const files: Array<{ -readonly [K in keyof CodingDiffFile]: CodingDiffFile[K] }> = []
+        for (let i = 0; i < statuses.length - 1;) {
+          const code = statuses[i++]!
+          const renamed = code.startsWith('R')
+          const oldPath = renamed ? statuses[i++]! : null
+          const path = statuses[i++]!
+          const status = renamed ? 'renamed' : code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified'
+          files.push({ path, oldPath, status, insertions: 0, deletions: 0, binary: false, patch: null, tooLarge: false })
+        }
+        const byPath = new Map(files.map(file => [file.path, file]))
+        // `added\tdeleted\tpath`, or for a rename `added\tdeleted\t` then the old and new paths.
+        for (let i = 0; i < counts.length - 1;) {
+          const [added = '0', removed = '0', path = ''] = counts[i++]!.split('\t')
+          const target = path === '' ? (i++, counts[i++]!) : path
+          const file = byPath.get(target)
+          if (!file) continue
+          Object.assign(file, added === '-' ? { binary: true } : { insertions: Number(added) || 0, deletions: Number(removed) || 0 })
+        }
+        for (const [index, file] of files.entries()) {
+          if (file.binary) continue
+          if (index >= DIFF_FILES_MAX) {
+            file.tooLarge = true
+            continue
+          }
+          try {
+            file.patch = await inCopy(['diff', ...DIFF, copy.base, '--', ...file.oldPath === null ? [] : [file.oldPath], file.path], { maxBuffer: PATCH_MAX, raw: true })
+          } catch (error) {
+            if ((error as { code?: unknown }).code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error
+            file.tooLarge = true
+          }
+        }
+        const totals = files.reduce((sum, f) => ({ files: sum.files + 1, insertions: sum.insertions + f.insertions, deletions: sum.deletions + f.deletions }), { files: 0, insertions: 0, deletions: 0 })
+        return { files, totals }
+      },
+      catch: failed('Could not read the changes')
+    }),
+
+    commit: (checkoutPath, copy, { title, body, author }) => Effect.tryPromise({
+      try: async (): Promise<CommitResult> => {
+        const inCopy = await worktreeGit(checkoutPath, copy)
+        await inCopy(['add', '-A'])
+        // A repository inside the copy is staged as a link to its commit: its content would not
+        // be in the PR, and its own git config is never to be trusted. Refused, the index left as it was.
+        const gitlinks = (tree: string) => new Set(tree.split('\0').filter(line => line.startsWith('160000 ')).map(line => line.slice(line.indexOf('\t') + 1)))
+        const inBase = gitlinks(await inCopy(['ls-tree', '-r', '-z', copy.base], { raw: true }))
+        const nested = [...gitlinks(await inCopy(['ls-files', '-s', '-z'], { raw: true }))].filter(path => !inBase.has(path))
+        if (nested.length > 0) {
+          await inCopy(['reset', '-q'])
+          return { type: 'nested', paths: nested.sort() }
+        }
+        if ((await inCopy(['diff', '--cached', '--name-only', '-z', '--no-ext-diff', 'HEAD'], { raw: true })) === '') {
+          return (await inCopy(['rev-parse', 'HEAD'])) === copy.base ? { type: 'nothing' } : { type: 'committed' }
+        }
+        const who = { GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name, GIT_COMMITTER_EMAIL: author.email }
+        await inCopy(['-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', title, ...body.trim() ? ['-m', body] : []], { env: who })
+        return { type: 'committed' }
+      },
+      catch: failed('Could not commit the changes')
+    }),
+
+    gitDir: gitDirOf,
 
     remove: (checkoutPath, copy) => Effect.promise(async () => {
       if (existsSync(checkoutPath)) {

@@ -29,6 +29,10 @@ export function createCodingSessionRepository(db: Db): CodingSessionRepository {
       await db.update(c).set({ setupAt: at }).where(eq(c.sessionId, sessionId))
     },
 
+    async setPrUrl(sessionId, prUrl) {
+      await db.update(c).set({ prUrl }).where(eq(c.sessionId, sessionId))
+    },
+
     async markEnded(sessionId, at) {
       const rows = await db.update(c).set({ endedAt: at }).where(and(eq(c.sessionId, sessionId), isNull(c.endedAt))).returning({ id: c.sessionId })
       return rows.length === 1

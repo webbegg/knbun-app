@@ -90,6 +90,62 @@ describe('working copies', () => {
     expect(await Effect.runPromise(copies().summary(checkoutPath, copy))).toEqual({ files: 2, insertions: 3, deletions: 0 })
   })
 
+  async function freshCopy() {
+    return withCheckout(async checkout => ({
+      copy: await Effect.runPromise(copies().create(checkout.path, { sessionId: 'abc123ff', identifier: 'ENG-1' })),
+      checkoutPath: checkout.path
+    }))
+  }
+
+  it('shows each changed file with its status and patch: added, modified, deleted, renamed, binary, too large (M6 S5)', async () => {
+    push({ 'old-name.txt': 'one\ntwo\nthree\nfour\n', 'gone.txt': 'bye\n' })
+    const { copy, checkoutPath } = await freshCopy()
+    expect(await Effect.runPromise(copies().diff(checkoutPath, copy))).toEqual({ files: [], totals: { files: 0, insertions: 0, deletions: 0 } })
+    writeFileSync(join(copy.path, 'README.md'), 'hello\nworld\n')
+    writeFileSync(join(copy.path, 'new file.txt'), 'a\nb\n')
+    rmSync(join(copy.path, 'gone.txt'))
+    execFileSync('mv', [join(copy.path, 'old-name.txt'), join(copy.path, 'new-name.txt')])
+    writeFileSync(join(copy.path, 'image.bin'), Buffer.from([0, 1, 2, 0, 255, 0]))
+    writeFileSync(join(copy.path, 'huge.txt'), 'x\n'.repeat(60_000))
+    const diff = await Effect.runPromise(copies().diff(checkoutPath, copy))
+    const byPath = Object.fromEntries(diff.files.map(f => [f.path, f]))
+    expect(Object.keys(byPath).sort()).toEqual(['README.md', 'gone.txt', 'huge.txt', 'image.bin', 'new file.txt', 'new-name.txt'])
+    expect(byPath['README.md']).toMatchObject({ status: 'modified', oldPath: null, insertions: 1, deletions: 0, binary: false, tooLarge: false })
+    expect(byPath['README.md']!.patch).toContain('+world')
+    expect(byPath['new file.txt']).toMatchObject({ status: 'added', insertions: 2 })
+    expect(byPath['new file.txt']!.patch).toContain('+b')
+    expect(byPath['gone.txt']).toMatchObject({ status: 'deleted', deletions: 1 })
+    expect(byPath['new-name.txt']).toMatchObject({ status: 'renamed', oldPath: 'old-name.txt', insertions: 0, deletions: 0 })
+    expect(byPath['image.bin']).toMatchObject({ status: 'added', binary: true, patch: null })
+    expect(byPath['huge.txt']).toMatchObject({ status: 'added', tooLarge: true, patch: null, insertions: 60_000 })
+    expect(diff.totals).toEqual({ files: 6, insertions: 1 + 2 + 60_000, deletions: 1 })
+  })
+
+  it('commits every change as the person, with no hooks, and reports nothing to commit or a nested repository (M6 S5)', async () => {
+    const { copy, checkoutPath } = await freshCopy()
+    const author = { name: 'Ana', email: 'ana@example.com' }
+    expect(await Effect.runPromise(copies().commit(checkoutPath, copy, { title: 'ENG-1: Add search', body: 'Done.', author }))).toEqual({ type: 'nothing' })
+
+    writeFileSync(join(copy.path, 'README.md'), 'hello\nworld\n')
+    writeFileSync(join(copy.path, 'new.txt'), 'a\n')
+    expect(await Effect.runPromise(copies().commit(checkoutPath, copy, { title: 'ENG-1: Add search', body: 'Done.', author }))).toEqual({ type: 'committed' })
+    expect(git(copy.path, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s|%b')).toBe('Ana <ana@example.com>|Ana <ana@example.com>|ENG-1: Add search|Done.')
+    expect(git(copy.path, 'rev-parse', 'HEAD~1')).toBe(copy.base)
+    expect(git(copy.path, 'status', '--porcelain')).toBe('')
+    // Asked again (a push that failed is retried), the commit is already there.
+    expect(await Effect.runPromise(copies().commit(checkoutPath, copy, { title: 'x', body: '', author }))).toEqual({ type: 'committed' })
+    expect(git(copy.path, 'rev-list', '--count', `${copy.base}..HEAD`)).toBe('1')
+    // The diff still shows what the PR carries.
+    expect((await Effect.runPromise(copies().diff(checkoutPath, copy))).totals.files).toBe(2)
+
+    git(root, 'init', '-q', join(copy.path, 'vendor'))
+    writeFileSync(join(copy.path, 'vendor', 'a.txt'), 'a\n')
+    git(join(copy.path, 'vendor'), '-c', 'user.name=x', '-c', 'user.email=x@x', 'add', '-A')
+    git(join(copy.path, 'vendor'), '-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-q', '-m', 'x')
+    expect(await Effect.runPromise(copies().commit(checkoutPath, copy, { title: 'x', body: '', author }))).toEqual({ type: 'nested', paths: ['vendor'] })
+    expect(git(copy.path, 'rev-list', '--count', `${copy.base}..HEAD`)).toBe('1')
+  })
+
   it('reads the changes through the worktree\'s own git directory, never a .git file the agent rewrote (M6 L6)', async () => {
     const { copy, checkoutPath } = await withCheckout(async checkout => ({
       copy: await Effect.runPromise(copies().create(checkout.path, { sessionId: 'abc123ff', identifier: 'ENG-1' })),

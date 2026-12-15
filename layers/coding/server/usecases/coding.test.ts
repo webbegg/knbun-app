@@ -7,12 +7,13 @@ import { Effect } from 'effect'
 import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
-import { callApi, makeTestApp } from '#layers/core/server/testing'
+import { callApi, makeTestApp, TEST_APP_URL } from '#layers/core/server/testing'
 import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { teamMembers, workspaceMembers } from '#layers/workspace/server/db/schema'
-import { agentSessionActivities, agentSessions } from '#layers/agents/server/db/schema'
+import { agentSessionActivities, agentSessionArtifacts, agentSessions } from '#layers/agents/server/db/schema'
+import { issueComments } from '#layers/issues/server/db/schema'
 import type { AgentSettingsRecord } from '#layers/agents/server/domain/ports'
 import { createAgentSettingsRepository } from '#layers/agents/server/infrastructure/agent-settings-repository'
 import { RunRegistry } from '#layers/agents/server/agent/run-registry'
@@ -24,6 +25,7 @@ import { CODING_SESSION_TOOLS } from '#layers/agents/shared/sessions'
 import { READINESS_FIELDS } from '#layers/readiness/shared/readiness'
 import { ReadinessWork } from '#layers/readiness/server/infrastructure/readiness-work'
 import { codingSessions } from '../db/schema'
+import { CodeHostFailed } from '../domain/ports'
 import { DEFAULT_ALLOWED_HOSTS } from '../domain/knbun-json'
 import { missingPrograms } from '../infrastructure/sandbox-check'
 import { sweepWorkingCopies } from './coding'
@@ -42,6 +44,31 @@ const prose = (text: string): RunScript => [{ type: 'assistant', content: [{ typ
 const scored = (score: 0 | 1 | 2, overrides: Record<string, 0 | 1 | 2> = {}) =>
   prose(JSON.stringify(Object.fromEntries(READINESS_FIELDS.map(f => [f, { score: overrides[f] ?? score, reason: `About ${f}` }]))))
 
+/** A code host that records what knbun asked of it (M6 S5); the branch's commit is read at push time. */
+function fakeCodeHost() {
+  const host = {
+    pushes: [] as Array<{ gitDir: string, branch: string, repoUrl: string, commit: string }>,
+    commits: [] as string[],
+    opened: [] as Array<{ repoUrl: string, branch: string, title: string, body: string }>,
+    fail: null as 'push' | 'pr' | null,
+    port: {
+      push: (input: { gitDir: string, branch: string, repoUrl: string }) => host.fail === 'push'
+        ? Effect.fail(new CodeHostFailed({ reason: 'Could not push: permission denied' }))
+        : Effect.sync(() => {
+            host.pushes.push({ ...input, commit: git(input.gitDir, `--git-dir=${input.gitDir}`, 'rev-parse', input.branch) })
+            host.commits.push(git(input.gitDir, `--git-dir=${input.gitDir}`, 'log', '-1', '--format=%an <%ae>|%s|%b', input.branch))
+          }),
+      openPr: (input: { repoUrl: string, branch: string, title: string, body: string }) => host.fail === 'pr'
+        ? Effect.fail(new CodeHostFailed({ reason: 'gh could not open the PR: rate limited' }))
+        : Effect.sync(() => {
+            host.opened.push(input)
+            return 'https://github.com/acme/app/pull/7'
+          })
+    }
+  }
+  return host
+}
+
 describe('starting a coding session (M6 S1, S2)', () => {
   let db: Db
   let app: App
@@ -56,6 +83,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
   let answer: () => RunScript
   let coding: (options: RuntimeOptions) => RunScript
   let sandbox: { ok: true } | { ok: false, reason: string }
+  let host: ReturnType<typeof fakeCodeHost>
 
   const api = (method: string, path: string, body?: object, as = ana) => callApi(app, method, `/api/workspaces/acme${path}`, { as, body })
   const saveSettings = (overrides: Partial<AgentSettingsRecord> = {}) =>
@@ -111,6 +139,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
     answer = () => scored(2)
     coding = () => [{ type: 'init', sessionId: 'sdk-1', apiKeySource: 'none' }, ...prose('Changed the search') as never[]]
     sandbox = { ok: true }
+    host = fakeCodeHost()
     await db.insert(users).values([ana, mia, eve].map(u => ({ ...u, passwordHash: 'x', emailVerifiedAt: new Date() })))
     runtime = scriptedRuntime(options => options.model === 'haiku' ? answer() : coding(options))
     app = makeTestApp(db, {
@@ -120,7 +149,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
         env: { PATH: '/usr/bin:/bin', HOME: '/home/knbun', LANG: 'C.UTF-8', TMPDIR: '/tmp', SSH_AUTH_SOCK: '/run/ssh.sock', GH_TOKEN: 'gho_secret' }, minuteMs: 60_000,
         fetch: async () => new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer realm="knbun"' } })
       },
-      coding: { sandboxCheck: { check: async () => sandbox } }
+      coding: { sandboxCheck: { check: async () => sandbox }, codeHost: host.port }
     })
     const created = await (await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } })).json()
     workspaceId = created.workspace.id
@@ -383,6 +412,132 @@ describe('starting a coding session (M6 S1, S2)', () => {
     await app.runtime.runPromise(sweepWorkingCopies)
     expect(existsSync(row.path)).toBe(false)
     expect((await rowOf(session.id))!.endedAt).not.toBeNull()
+  })
+
+  describe('review, Open PR and Discard (M6 S5)', () => {
+    const pr = (id: string, body: object = {}, as = ana) => api('POST', `/coding/${id}/pr`, body, as)
+    const diff = (id: string, as = ana) => api('GET', `/coding/${id}/diff`, undefined, as)
+
+    it('shows the working copy\'s changes to members who can see the session, and nothing once it ended', async () => {
+      push({ 'knbun.json': JSON.stringify({ test: ['npm test'] }) })
+      const { identifier } = await issue()
+      const session = await started(identifier)
+      const row = (await rowOf(session.id))!
+      writeFileSync(join(row.path, 'search.ts'), 'export const search = 1\n')
+      writeFileSync(join(row.path, 'README.md'), '# app\nsearch\n')
+      const response = await diff(session.id)
+      expect(response.status, await response.clone().text()).toBe(200)
+      const body = await response.json()
+      expect(body).toMatchObject({ sessionId: session.id, branch: row.branch, baseCommit: row.baseCommit, open: true, prUrl: null, testCommands: ['npm test'], totals: { files: 2, insertions: 2, deletions: 0 } })
+      expect(body.files.map((f: { path: string, status: string }) => `${f.status} ${f.path}`).sort()).toEqual(['added search.ts', 'modified README.md'])
+      expect((await diff(session.id, mia)).status).toBe(200)
+      expect((await diff(session.id, eve)).status).toBe(404)
+
+      expect((await api('POST', `/coding/${session.id}/discard`)).status).toBe(200)
+      expect(await (await diff(session.id)).json()).toMatchObject({ open: false, files: [], totals: { files: 0 } })
+    })
+
+    it('commits as the person, pushes, opens a draft PR, links it on the issue and session, and ends the session', async () => {
+      push({ 'knbun.json': JSON.stringify({ test: ['npm test', 'npm run lint'] }) })
+      const { identifier } = await issue({ title: 'Add search' })
+      const session = await started(identifier)
+      const row = (await rowOf(session.id))!
+      writeFileSync(join(row.path, 'search.ts'), 'export const search = 1\n')
+
+      const response = await pr(session.id, { title: 'Search for old issues', body: 'Please review the ranking.' })
+      expect(response.status, await response.clone().text()).toBe(200)
+      expect(await response.json()).toEqual({ prUrl: 'https://github.com/acme/app/pull/7' })
+
+      expect(host.pushes).toEqual([{ gitDir: join(checkoutPath(), '.git', 'worktrees', session.id), branch: row.branch, repoUrl: REPO_URL, commit: expect.stringMatching(/^[0-9a-f]{40}$/) }])
+      expect(host.commits[0]).toBe(`Ana <ana@example.com>|${identifier}: Add search|Changed the search`)
+      expect(host.opened).toHaveLength(1)
+      expect(host.opened[0]).toMatchObject({ repoUrl: REPO_URL, branch: row.branch, title: 'Search for old issues' })
+      expect(host.opened[0]!.body).toContain('Please review the ranking.')
+      expect(host.opened[0]!.body).toContain(`${TEST_APP_URL}/acme/issue/${identifier}`)
+      expect(host.opened[0]!.body).toContain('`npm test`')
+      expect(host.opened[0]!.body).toContain('`npm run lint`')
+
+      const [stored] = await db.select().from(agentSessions).where(eq(agentSessions.id, session.id))
+      expect(stored).toMatchObject({ state: 'complete', outcome: 'success', summary: 'Draft PR opened: https://github.com/acme/app/pull/7' })
+      const artifacts = await db.select().from(agentSessionArtifacts).where(eq(agentSessionArtifacts.sessionId, session.id))
+      expect(artifacts.map(a => [a.kind, a.url])).toEqual([['pr', 'https://github.com/acme/app/pull/7']])
+      const comments = await db.select().from(issueComments)
+      expect(comments.map(c => [c.authorId, c.body])).toEqual([['ana', 'Draft PR opened: https://github.com/acme/app/pull/7']])
+      expect((await rowOf(session.id))!).toMatchObject({ prUrl: 'https://github.com/acme/app/pull/7' })
+      expect(existsSync(row.path)).toBe(false)
+      expect(await (await diff(session.id)).json()).toMatchObject({ open: false, prUrl: 'https://github.com/acme/app/pull/7' })
+
+      const again = await pr(session.id)
+      expect(again.status).toBe(409)
+      expect(await again.json()).toMatchObject({ data: { reason: 'CodingEnded' } })
+    })
+
+    it('is for owners and admins, and refuses nothing to commit, a run going, or a nested repository', async () => {
+      const { identifier } = await issue()
+      const session = await started(identifier)
+      const row = (await rowOf(session.id))!
+      expect((await pr(session.id, {}, mia)).status).toBe(403)
+      expect((await api('POST', `/coding/${session.id}/discard`, undefined, mia)).status).toBe(403)
+      expect((await pr(session.id, {}, eve)).status).toBe(404)
+
+      const nothing = await pr(session.id)
+      expect(nothing.status).toBe(409)
+      expect(await nothing.json()).toMatchObject({ data: { reason: 'NothingToCommit' } })
+
+      writeFileSync(join(row.path, 'search.ts'), 'x\n')
+      await db.update(agentSessions).set({ runningSince: Date.now() }).where(eq(agentSessions.id, session.id))
+      const running = await pr(session.id)
+      expect(running.status).toBe(409)
+      expect(await running.json()).toMatchObject({ data: { reason: 'CodingRunning' } })
+      const discardRunning = await api('POST', `/coding/${session.id}/discard`)
+      expect(discardRunning.status).toBe(409)
+      await db.update(agentSessions).set({ runningSince: null }).where(eq(agentSessions.id, session.id))
+
+      git(root, 'init', '-q', join(row.path, 'vendor'))
+      writeFileSync(join(row.path, 'vendor', 'a.txt'), 'a\n')
+      git(join(row.path, 'vendor'), 'add', '-A')
+      git(join(row.path, 'vendor'), '-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-q', '-m', 'x')
+      const nested = await pr(session.id)
+      expect(nested.status).toBe(409)
+      expect(await nested.json()).toMatchObject({ data: { reason: 'NestedRepository' }, message: expect.stringContaining('vendor') })
+      expect(host.pushes).toHaveLength(0)
+    })
+
+    it('keeps the session open when the push or the PR fails, and a retry commits nothing twice', async () => {
+      const { identifier } = await issue()
+      const session = await started(identifier)
+      const row = (await rowOf(session.id))!
+      writeFileSync(join(row.path, 'search.ts'), 'x\n')
+      host.fail = 'push'
+      const pushFailed = await pr(session.id)
+      expect(pushFailed.status).toBe(409)
+      expect(await pushFailed.json()).toMatchObject({ data: { reason: 'PushFailed' }, message: expect.stringContaining('denied') })
+      host.fail = 'pr'
+      const prFailed = await pr(session.id)
+      expect(prFailed.status).toBe(409)
+      expect(await prFailed.json()).toMatchObject({ data: { reason: 'PrFailed' } })
+      expect((await db.select().from(agentSessions).where(eq(agentSessions.id, session.id)))[0]!.state).not.toBe('complete')
+      host.fail = null
+      expect((await pr(session.id)).status).toBe(200)
+      expect(new Set(host.pushes.map(p => p.commit)).size).toBe(1)
+    })
+
+    it('Discard ends the session and removes its working copy and branch', async () => {
+      const { identifier } = await issue()
+      const session = await started(identifier)
+      const row = (await rowOf(session.id))!
+      writeFileSync(join(row.path, 'search.ts'), 'x\n')
+      const response = await api('POST', `/coding/${session.id}/discard`)
+      expect(response.status, await response.clone().text()).toBe(200)
+      expect(await response.json()).toEqual({ discarded: true })
+      const [stored] = await db.select().from(agentSessions).where(eq(agentSessions.id, session.id))
+      expect(stored).toMatchObject({ state: 'complete', outcome: 'failed', summary: 'Discarded by Ana' })
+      expect(existsSync(row.path)).toBe(false)
+      expect(git(checkoutPath(), 'branch', '--list', row.branch)).toBe('')
+      const again = await api('POST', `/coding/${session.id}/discard`)
+      expect(again.status).toBe(409)
+      expect(await again.json()).toMatchObject({ data: { reason: 'CodingEnded' } })
+    })
   })
 })
 

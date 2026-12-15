@@ -1,4 +1,5 @@
-import { Context } from 'effect'
+import { Context, Data } from 'effect'
+import type { Effect } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { SessionState } from '#layers/agents/shared/sessions'
 import type { KnbunConfig } from './knbun-json'
@@ -45,7 +46,23 @@ export interface CodingSessionRepository {
   markSetupDone(sessionId: string, at: number): Promise<void>
   /** Marks the working copy removed; false when it already was. */
   markEnded(sessionId: string, at: number): Promise<boolean>
+  /** Records the draft PR knbun opened from the session (M6 S5). */
+  setPrUrl(sessionId: string, prUrl: string): Promise<void>
 }
+
+/** Why the push or the PR failed, in git's or gh's own words; the session stays open to try again. */
+export class CodeHostFailed extends Data.TaggedError('CodeHostFailed')<{ readonly reason: string }> {}
+
+/**
+ * Where knbun pushes a coding session's branch and opens its draft PR (M6 S5, D1): knbun itself,
+ * with the workstation's git and gh credentials, never an agent process. A fake in tests.
+ */
+export class CodeHost extends Context.Service<CodeHost, {
+  /** Pushes `branch` from the worktree's git directory to the project's repository. */
+  readonly push: (input: { gitDir: string, branch: string, repoUrl: string }) => Effect.Effect<void, CodeHostFailed>
+  /** Opens a draft PR from `branch` into the repository's default branch; its URL. */
+  readonly openPr: (input: { repoUrl: string, branch: string, title: string, body: string }) => Effect.Effect<string, CodeHostFailed>
+}>()('knbun/coding/CodeHost') {}
 
 export class CodingSessions extends Context.Service<CodingSessions, Effectful<CodingSessionRepository>>()('knbun/coding/CodingSessions') {}
 
