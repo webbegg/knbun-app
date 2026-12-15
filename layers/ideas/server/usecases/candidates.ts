@@ -7,7 +7,6 @@ import { AGENT_REFUSALS } from '#layers/agents/shared/agent-settings'
 import { oneLine } from '#layers/agents/shared/briefing'
 import { Ideas } from '../domain/ports'
 import type { IdeaStart } from '../domain/ports'
-import { IdeaWork } from '../infrastructure/idea-work'
 
 /** At most this many candidates go to the agent without the decision model. */
 export const CANDIDATES_WITHOUT_MODEL = 3
@@ -53,14 +52,16 @@ export const chooseCandidates = Effect.fn('ideas.candidates')(function* (idea: I
   return [...forced, ...recent.slice(0, Math.max(0, CANDIDATES_FALLBACK - forced.length))]
 })
 
-/** The candidates an idea's evaluation started with; chosen again (without a forced project) after a restart. */
+/**
+ * The candidates an idea's evaluation started with, as stored on the idea, so a restart keeps
+ * them (backlog A2). Chosen again, and stored, only when none were (an evaluation opened before
+ * they were stored).
+ */
 export const candidatesOf = Effect.fn('ideas.candidatesOf')(function* (idea: IdeaStart) {
-  const work = yield* IdeaWork
-  const known = work.candidates.get(idea.id)
-  if (known !== undefined) {
-    return known
+  if (idea.candidateProjectIds !== null) {
+    return idea.candidateProjectIds
   }
-  const chosen = yield* chooseCandidates(idea, null)
-  work.candidates.set(idea.id, chosen)
+  const chosen = yield* chooseCandidates(idea, idea.forcedProjectId)
+  yield* (yield* Ideas).setCandidates(idea.id, chosen)
   return chosen
 })

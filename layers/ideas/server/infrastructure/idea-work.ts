@@ -11,8 +11,6 @@ export class IdeaWork extends Context.Service<IdeaWork, {
   readonly fork: (work: Effect.Effect<void>) => Effect.Effect<void>
   /** Waits until the work forked so far has finished, for tests. */
   readonly settled: () => Effect.Effect<void>
-  /** The candidate projects chosen when an idea's evaluation started, so every run of it sees the same briefing. */
-  readonly candidates: Map<string, readonly string[]>
   /** Ideas with a proposal being accepted or rejected right now: a second decision on any proposal of one is refused (S6). */
   readonly deciding: Set<string>
   /** Runs `effect` once the workspace's earlier keeps (guidance, S10) are done, so keeps of one workspace run one at a time. */
@@ -32,7 +30,6 @@ export class IdeaWork extends Context.Service<IdeaWork, {
         yield* Effect.forkIn(Effect.ensuring(Fiber.await(fiber), Effect.sync(() => running.delete(fiber))), scope)
       }),
       settled: () => Effect.suspend(() => Effect.forEach([...running], fiber => Fiber.await(fiber), { discard: true })),
-      candidates: new Map(),
       deciding: new Set(),
       keeping: (workspaceId, effect) => {
         const lock = keeps.get(workspaceId) ?? Semaphore.makeUnsafe(1)

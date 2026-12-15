@@ -28,6 +28,7 @@ import { IdeaWork } from '../infrastructure/idea-work'
 import { RETRY_AFTER_START_MS } from '../../shared/evaluation-outcome'
 import { retryEvaluations } from './evaluation'
 import { reopenSuggestedIdea } from './resurface'
+import { ideaBriefing } from './idea-briefing'
 
 // Resurfacing (M4 S11) through the whole app: a project created or a spec updated asks the
 // decision model, in the background, which archived ideas relate to it; the project page's
@@ -430,6 +431,24 @@ describe('resurfacing archived ideas (S11)', () => {
       expect(await suggestions()).toEqual([])
       expect(await stored()).toEqual([{ projectId: launchId, ideaId: htmx, dismissedAt: expect.any(Number) }])
       expect(announced).toContain(htmx)
+    })
+
+    it('keeps the candidates the evaluation started with, the forced project included, across a restart (backlog A2)', async () => {
+      await crowd()
+      const htmx = await store('archived')
+      await suggest(launchId, htmx)
+      expect((await reopen(launchId, htmx)).status).toBe(200)
+      await until(() => evaluationCalls().length === 1)
+      const started = briefed(evaluationCalls()[0]!)
+      expect(started).toContain(launchId)
+
+      // The process restarts: a new app over the same database, nothing kept in memory.
+      const before = app
+      build()
+      await before.dispose()
+      const briefing = await run(ideaBriefing(htmx, { agentId, slug: 'acme' })) as string
+
+      expect([...briefing.matchAll(/\(project id: ([^,]+),/g)].map(m => m[1]!).sort()).toEqual([...started].sort())
     })
 
     it('leaves the idea new with the note "Reopened for <project>" and the project forced until its start', async () => {

@@ -61,10 +61,9 @@ export const startEvaluation = Effect.fn('ideas.startEvaluation')(function* (ide
     return 'skipped' as const
   }
   yield* announceIdea(idea.workspaceId, ideaId)
-  const work = yield* IdeaWork
   const started = yield* Effect.exit(Effect.gen(function* () {
-    const candidates = yield* chooseCandidates(idea, claimed.forcedProjectId)
-    work.candidates.set(ideaId, candidates)
+    // Stored before the session starts, so its first run's briefing, and any later one, reads them.
+    yield* ideas.setCandidates(ideaId, yield* chooseCandidates(idea, claimed.forcedProjectId))
     yield* startServerSession({ id: idea.workspaceId, slug: idea.workspaceSlug }, createdBy, {
       kind: 'evaluation',
       prompt: EVALUATION_PROMPT,
@@ -82,7 +81,7 @@ export const startEvaluation = Effect.fn('ideas.startEvaluation')(function* (ide
   if (Cause.hasInterruptsOnly(started.cause)) {
     return yield* Effect.failCause(started.cause)
   }
-  work.candidates.delete(ideaId)
+  yield* ideas.setCandidates(ideaId, null)
   // Whatever the session start created is already ended as error (`startServerSession` undoes it).
   yield* applyEvaluationEvent(ideaId, { type: 'startFailed', ...startFailureOf(Cause.squash(started.cause)) })
   return 'failed' as const

@@ -46,6 +46,11 @@ const toSummary = ({ creatorId, creatorName, createdAt, updatedAt, ...row }: Sum
 
 const parseJson = (value: string | null): unknown => value === null ? null : JSON.parse(value)
 
+/** A stored id list; anything that is not an array of strings reads as none (chosen again). */
+const parseIds = (value: string | null): string[] | null => {
+  const parsed = parseJson(value)
+  return Array.isArray(parsed) && parsed.every(id => typeof id === 'string') ? parsed : null
+}
 const parseApplied = (value: string | null): StoredApplied | null => parseJson(value) as StoredApplied | null
 const storedApplied = (items: readonly AppliedItem[], edited: boolean) => JSON.stringify({ edited, items: [...items] } satisfies StoredApplied)
 
@@ -207,9 +212,10 @@ export function createIdeaRepository(db: Db): IdeaRepository {
         forcedProjectId: ideas.forcedProjectId,
         createdBy: ideas.createdBy,
         updatedAt: ideas.updatedAt,
-        replyingProposalId: ideas.replyingProposalId
+        replyingProposalId: ideas.replyingProposalId,
+        candidateProjectIds: ideas.candidateProjectIds
       }).from(ideas).innerJoin(workspaces, eq(workspaces.id, ideas.workspaceId)).where(eq(ideas.id, id)).limit(1)
-      return row && { ...row, updatedAt: row.updatedAt.getTime() }
+      return row && { ...row, updatedAt: row.updatedAt.getTime(), candidateProjectIds: parseIds(row.candidateProjectIds) }
     },
 
     async claim(id, at) {
@@ -243,6 +249,10 @@ export function createIdeaRepository(db: Db): IdeaRepository {
 
     async clearForcedProject(id) {
       await db.update(ideas).set({ forcedProjectId: null }).where(eq(ideas.id, id))
+    },
+
+    async setCandidates(id, projectIds) {
+      await db.update(ideas).set({ candidateProjectIds: projectIds === null ? null : JSON.stringify(projectIds) }).where(eq(ideas.id, id))
     },
 
     async dueForRetry(now, limit) {

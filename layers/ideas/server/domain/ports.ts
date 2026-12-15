@@ -39,6 +39,8 @@ export interface IdeaStart {
   updatedAt: number
   /** The proposal a reply run is about right now (S9). */
   replyingProposalId: string | null
+  /** The candidate projects the open evaluation started with; null when none was stored. */
+  candidateProjectIds: readonly string[] | null
 }
 
 /** One of an idea's sessions, newest first. */
@@ -157,6 +159,8 @@ export interface IdeaRepository {
   /** Sets `retry_at` of a `new` idea. */
   setRetryAt(id: string, retryAt: number | null, at: number): Promise<boolean>
   clearForcedProject(id: string): Promise<void>
+  /** Stores the candidates the open evaluation started with, or forgets them (null) when it is over (backlog A2). */
+  setCandidates(id: string, projectIds: readonly string[] | null): Promise<void>
   /** `new` ideas whose `retry_at` has passed, oldest due first. */
   dueForRetry(now: number, limit: number): Promise<string[]>
   /** Ideas `evaluating` since before `before` (by `updated_at`), the sweeper's candidates. */

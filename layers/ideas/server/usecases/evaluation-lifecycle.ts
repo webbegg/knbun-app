@@ -6,7 +6,6 @@ import { evaluationOutcome, resolveRetryAt } from '../../shared/evaluation-outco
 import type { EvaluationEvent, EvaluationOutcome } from '../../shared/evaluation-outcome'
 import { nextIdeaState, noChangeMade } from '../../shared/ideas'
 import { Ideas } from '../domain/ports'
-import { IdeaWork } from '../infrastructure/idea-work'
 import { announceIdea } from './common'
 
 /** The summary a session closed by the lifecycle keeps: the idea's note, else a plain default. */
@@ -76,7 +75,7 @@ export const applyEvaluationEvent = Effect.fn('ideas.evaluationEvent')(function*
   }
   if (outcome.idea !== null || event.type === 'ideaClosed' || event.type === 'deleted') {
     // The evaluation is over: its candidates are forgotten (the next start chooses again).
-    ;(yield* IdeaWork).candidates.delete(ideaId)
+    yield* ideas.setCandidates(ideaId, null)
   }
   if (outcome.idea !== null) {
     const to = nextIdeaState(idea.state, outcome.idea)
