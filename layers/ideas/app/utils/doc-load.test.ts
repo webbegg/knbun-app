@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { DOC_FAILED_MESSAGE, DOC_GONE_MESSAGE, docLoad } from './doc-load'
+import { DOC_FAILED_MESSAGE, DOC_GONE_MESSAGE, decisionReady, docLoad, shownVersion } from './doc-load'
+import type { DocLoad } from './doc-load'
 
 const notFound = { statusCode: 404, statusMessage: 'Not Found' }
 
@@ -33,5 +34,35 @@ describe('docLoad: what a proposal\'s document fetch means for Accept (R3-002)',
   it('has plain messages for both outcomes', () => {
     expect(DOC_GONE_MESSAGE).toBe('This document no longer exists. Accepting will ask you to reload.')
     expect(DOC_FAILED_MESSAGE).toBe('Could not load the current text.')
+  })
+})
+
+describe('the card\'s Accept/Edit gating while a document load fails (R3-001b)', () => {
+  /** What the card does: each document's load says what it shows; Accept and Edit wait for all of them. */
+  const cardReady = (wanted: string[], loads: Record<string, DocLoad>) => {
+    const shown = new Map<string, number | null>()
+    for (const id of wanted) {
+      const version = shownVersion(loads[id]!)
+      if (version !== undefined) shown.set(id, version)
+    }
+    return decisionReady(wanted, shown)
+  }
+
+  it('says nothing while loading or after a failed load, a version when loaded, null when gone', () => {
+    expect(shownVersion({ state: 'loading' })).toBeUndefined()
+    expect(shownVersion({ state: 'failed' })).toBeUndefined()
+    expect(shownVersion({ state: 'loaded', version: 4 })).toBe(4)
+    expect(shownVersion({ state: 'gone' })).toBeNull()
+  })
+
+  it('stays not ready while any document\'s load has failed, and becomes ready after a retry loads it', () => {
+    expect(cardReady(['a', 'b'], { a: { state: 'loaded', version: 1 }, b: { state: 'failed' } })).toBe(false)
+    expect(cardReady(['a', 'b'], { a: { state: 'loaded', version: 1 }, b: { state: 'loading' } })).toBe(false)
+    expect(cardReady(['a', 'b'], { a: { state: 'loaded', version: 1 }, b: { state: 'loaded', version: 2 } })).toBe(true)
+  })
+
+  it('is ready when a document is gone (the server then answers stale) and when nothing is enriched', () => {
+    expect(cardReady(['a'], { a: { state: 'gone' } })).toBe(true)
+    expect(decisionReady([], new Map())).toBe(true)
   })
 })

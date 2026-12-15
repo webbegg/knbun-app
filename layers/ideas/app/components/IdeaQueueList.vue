@@ -21,13 +21,25 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
     aria-label="Notes kept on this device"
     class="space-y-2 rounded-md border border-default p-3"
   >
-    <p
+    <div
       v-if="queue.foreign.value"
-      class="text-small text-warning"
-      role="alert"
+      class="flex flex-wrap items-center justify-between gap-2"
     >
-      {{ FOREIGN_MESSAGE }}
-    </p>
+      <p
+        class="text-small text-warning"
+        role="alert"
+      >
+        {{ FOREIGN_MESSAGE }}
+      </p>
+      <UButton
+        label="Delete saved notes"
+        icon="i-lucide-trash-2"
+        size="xs"
+        color="neutral"
+        variant="subtle"
+        @click="queue.clear()"
+      />
+    </div>
     <div
       v-else
       class="flex items-center justify-between gap-2"

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FOREIGN_MESSAGE, NETWORK_MESSAGE, queueKey } from '#layers/ideas/app/utils/capture-queue'
-import { ideaQueue } from './useIdeaQueue'
+import { drainOnline, ideaQueue } from './useIdeaQueue'
 
 // The real `ideaQueue(slug)` store, over a stubbed `localStorage`, `IdeasApi` and session. The
 // composable reads Nuxt's auto-imports, so the few it needs are stubbed as globals.
@@ -25,10 +25,12 @@ const stored = (slug: string, owner: string | undefined, notes: string[]) => dat
 const sentNotes = () => capture.mock.calls.map(([call]) => call.payload.note)
 const deferred = () => {
   let resolve!: (value: unknown) => void
-  const promise = new Promise<unknown>((done) => {
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<unknown>((done, fail) => {
     resolve = done
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 const flush = () => new Promise<void>(done => setTimeout(done, 0))
 
@@ -201,10 +203,177 @@ describe('ideaQueue: whose notes they are (R1-001)', () => {
     expect(JSON.parse(data.get(queueKey(slug))!)).toMatchObject({ owner: 'user-a' })
   })
 
-  it('sends nothing when the queue has no owner (written before owners existed)', async () => {
+  it('adopts a queue with no owner (written before owners existed): it is sent and stamped with the signed-in user', async () => {
+    const slug = freshSlug()
+    stored(slug, undefined, ['old', 'older'])
+    capture.mockRejectedValueOnce(network())
+    const store = ideaQueue(slug)
+    await store.drain()
+    expect(sentNotes()).toEqual(['old'])
+    expect(JSON.parse(data.get(queueKey(slug))!)).toMatchObject({ owner: 'user-a' })
+    capture.mockResolvedValue({})
+    await store.drain()
+    expect(sentNotes()).toEqual(['old', 'old', 'older'])
+    expect(store.view.state.items).toEqual([])
+  })
+
+  it('does not adopt an ownerless queue while nobody is signed in', async () => {
     const slug = freshSlug()
     stored(slug, undefined, ['old'])
-    await ideaQueue(slug).drain()
+    user = null
+    const store = ideaQueue(slug)
+    await store.drain()
     expect(capture).not.toHaveBeenCalled()
+    expect(JSON.parse(data.get(queueKey(slug))!).owner).toBeUndefined()
+  })
+
+  it('lets a person delete another account\'s notes from the capture box, then capture', async () => {
+    const slug = freshSlug()
+    stored(slug, 'user-a', ['private', 'also private'])
+    user = { id: 'user-b' }
+    const store = ideaQueue(slug)
+    expect(await store.save({ note: 'mine', references: [] })).toEqual({ ok: false, message: FOREIGN_MESSAGE })
+    store.clear()
+    expect(store.view.state.items).toEqual([])
+    expect(data.has(queueKey(slug))).toBe(false)
+    expect(await store.save({ note: 'mine', references: [] })).toMatchObject({ ok: true, sent: true })
+    expect(sentNotes()).toEqual(['mine'])
+  })
+
+  it('words the refusal so a person knows the way out', () => {
+    expect(FOREIGN_MESSAGE).toBe('Saved notes from another account are waiting on this device. Delete them to capture here.')
+  })
+})
+
+describe('ideaQueue: a request held past the timeout (R4-001, round 2)', () => {
+  it('refuses an edit until the abandoned request settles; a late success removes the note and the edit becomes a new note', async () => {
+    vi.useFakeTimers()
+    const gate = deferred()
+    capture.mockImplementationOnce(() => gate.promise)
+    const store = ideaQueue(freshSlug())
+    const saving = store.save({ note: 'one', references: [] })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(await saving).toMatchObject({ ok: true, sent: false })
+    expect(store.view.draining).toBe(false)
+    const key = store.view.state.items[0]!.clientKey
+    const edit = await store.save({ note: 'one, edited', references: [] }, key)
+    expect(edit).toEqual({ ok: false, message: expect.stringContaining('being sent') })
+    expect(store.view.state.items).toMatchObject([{ clientKey: key, note: 'one' }])
+    gate.resolve({})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.view.state.items).toEqual([])
+    expect(await store.save({ note: 'one, edited', references: [] }, key)).toMatchObject({ ok: true, sent: true })
+    expect(sentNotes()).toEqual(['one', 'one, edited'])
+    expect(capture.mock.calls[1]![0].payload.clientKey).not.toBe(key)
+  }, 2000)
+
+  it('allows the edit once the abandoned request fails, keeping the note\'s key', async () => {
+    vi.useFakeTimers()
+    const gate = deferred()
+    capture.mockImplementationOnce(() => gate.promise)
+    const store = ideaQueue(freshSlug())
+    const saving = store.save({ note: 'one', references: [] })
+    await vi.advanceTimersByTimeAsync(20_000)
+    await saving
+    const key = store.view.state.items[0]!.clientKey
+    gate.reject(network())
+    await vi.advanceTimersByTimeAsync(0)
+    capture.mockRejectedValue(network())
+    const edit = await store.save({ note: 'one, edited', references: [] }, key)
+    expect(edit).toMatchObject({ ok: true })
+    expect(store.view.state.items).toMatchObject([{ clientKey: key, note: 'one, edited' }])
+  }, 2000)
+})
+
+describe('ideaQueue: another tab wrote while this one could not save (R4-002)', () => {
+  const notesInStorage = (slug: string) => (JSON.parse(data.get(queueKey(slug))!) as { items: { note: string }[] }).items.map(i => i.note)
+
+  it('keeps the other tab\'s notes when writes recover: storage order first, then this tab\'s new notes', async () => {
+    const slug = freshSlug()
+    failWrites = 'set'
+    capture.mockRejectedValue(network())
+    const store = ideaQueue(slug)
+    await store.save({ note: 'X', references: [] })
+    expect(store.view.unsaved).toBe(true)
+    stored(slug, 'user-a', ['Y'])
+    for (const handler of storageHandlers) handler({ key: queueKey(slug) })
+    expect(store.view.state.items.map(i => i.note)).toEqual(['X'])
+    failWrites = 'none'
+    await store.drain()
+    expect(notesInStorage(slug)).toEqual(['Y', 'X'])
+    expect(store.view.state.items.map(i => i.note)).toEqual(['Y', 'X'])
+    expect(store.view.unsaved).toBe(false)
+  })
+
+  it('never re-adds a note this tab sent while it could not save', async () => {
+    const slug = freshSlug()
+    stored(slug, 'user-a', ['K'])
+    const store = ideaQueue(slug)
+    failWrites = 'all'
+    await store.drain()
+    expect(sentNotes()).toEqual(['K'])
+    expect(store.view.unsaved).toBe(true)
+    expect(data.get(queueKey(slug))).toContain('K')
+    failWrites = 'none'
+    capture.mockRejectedValue(network())
+    await store.save({ note: 'Z', references: [] })
+    expect(notesInStorage(slug)).toEqual(['Z'])
+  })
+
+  it('never re-adds a note this tab deleted while it could not save', async () => {
+    const slug = freshSlug()
+    stored(slug, 'user-a', ['K', 'L'])
+    const store = ideaQueue(slug)
+    failWrites = 'all'
+    store.remove('key-1')
+    expect(store.view.unsaved).toBe(true)
+    failWrites = 'none'
+    capture.mockRejectedValue(network())
+    await store.save({ note: 'Z', references: [] })
+    expect(notesInStorage(slug)).toEqual(['L', 'Z'])
+  })
+})
+
+describe('ideaQueue: a save that joins a drain that has already finished (R3-001a)', () => {
+  it('still sends the note and reports it sent', async () => {
+    const store = ideaQueue(freshSlug())
+    const idle = store.drain()
+    const result = await store.save({ note: 'one', references: [] })
+    await idle
+    expect(sentNotes()).toEqual(['one'])
+    expect(result).toMatchObject({ ok: true, sent: true })
+  })
+})
+
+describe('ideaQueue: the online handler (R3-001c)', () => {
+  it('builds the store inside the app context, where the session lives', async () => {
+    let inContext = false
+    vi.stubGlobal('useUserSession', () => {
+      if (!inContext) throw new Error('A composable was called outside the Nuxt context')
+      return { user: { value: user } }
+    })
+    const app = {
+      runWithContext: <T>(run: () => T): T => {
+        inContext = true
+        try {
+          return run()
+        } finally {
+          inContext = false
+        }
+      }
+    }
+    const slug = freshSlug()
+    stored(slug, 'user-a', ['waiting'])
+    drainOnline(app, slug)
+    await flush()
+    expect(sentNotes()).toEqual(['waiting'])
+  })
+
+  it('does nothing without a workspace in the route', () => {
+    const app = { runWithContext: vi.fn() }
+    drainOnline(app, undefined)
+    drainOnline(app, '')
+    drainOnline(app, ['a'])
+    expect(app.runWithContext).not.toHaveBeenCalled()
   })
 })

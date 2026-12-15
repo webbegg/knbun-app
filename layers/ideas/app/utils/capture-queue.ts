@@ -4,13 +4,18 @@
 
 /** At most 20 notes wait on a device. */
 export const QUEUE_MAX = 20
+/**
+ * The most notes read back from storage. A merge of two tabs' queues may go over `QUEUE_MAX` (it
+ * never drops a note), so loading allows room for that and only cuts damaged or tampered data.
+ */
+const STORED_MAX = 2 * QUEUE_MAX
 
 export const NETWORK_MESSAGE = 'Not sent: knbun is unreachable. Your note is saved on this device.'
 export const BUSY_MESSAGE = 'Not sent yet: knbun is busy. Your note is saved on this device.'
 export const LOGIN_MESSAGE = 'Log in again to send your saved notes.'
 export const QUEUE_FULL_MESSAGE = `This device already holds ${QUEUE_MAX} unsent notes. Send or delete some first.`
 export const REFUSED_MESSAGE = 'knbun did not accept this note.'
-export const FOREIGN_MESSAGE = 'Saved notes from another account are waiting on this device.'
+export const FOREIGN_MESSAGE = 'Saved notes from another account are waiting on this device. Delete them to capture here.'
 /** A send that has not answered by then counts as a network failure, so one hung request never blocks the queue. */
 export const SEND_TIMEOUT_MS = 20_000
 const EMPTY_NOTE_MESSAGE = 'Write a note'
@@ -69,11 +74,31 @@ export const withOwner = (state: QueueState, owner: string): QueueState => ({ ..
 
 /**
  * Notes that are not the current user's: they wait on this device but are never sent, shown or
- * edited by this session. An empty queue belongs to nobody; a queue with no owner (written before
- * owners existed) or a signed-out session counts as foreign, so the notes stay private.
+ * edited by this session. An empty queue belongs to nobody; a signed-out session counts as foreign,
+ * so the notes stay private. A queue with no owner (the pre-owner format) is foreign here too: the
+ * store adopts it for the signed-in user before asking, by stamping `withOwner`.
  */
 export const isForeign = (state: QueueState, userId: string | null): boolean =>
   state.items.length > 0 && (userId === null || state.owner !== userId)
+
+/**
+ * This tab's queue joined with what storage now holds, for the first write after storage refused
+ * some: storage's order first, then the notes only this tab has. This tab's copy wins for a key both
+ * hold. `removed` are the keys this tab sent or deleted meanwhile: storage still has them, and they
+ * must not come back. Notes of another owner are not merged in (they are not this user's to send),
+ * so this tab's queue replaces them. The result may go over `QUEUE_MAX`: a merge never drops a
+ * note, and `addNote` refuses new ones until the queue is back under the cap.
+ */
+export function mergeQueues(memory: QueueState, stored: QueueState, removed: ReadonlySet<string>): QueueState {
+  const owner = memory.owner ?? stored.owner
+  const sameOwner = memory.owner === undefined || stored.owner === undefined || memory.owner === stored.owner
+  if (!sameOwner) return memory
+  const mine = new Map(memory.items.map(item => [item.clientKey, item]))
+  const kept = stored.items.filter(item => !removed.has(item.clientKey)).map(item => mine.get(item.clientKey) ?? item)
+  const known = new Set(kept.map(item => item.clientKey))
+  const added = memory.items.filter(item => !known.has(item.clientKey))
+  return { ...owner !== undefined && { owner }, items: [...kept, ...added] }
+}
 
 /**
  * The note to send now: the oldest one that is not refused. A refused note does not block the ones
@@ -186,7 +211,7 @@ export function loadQueue(storage: QueueStorage, slug: string): QueueState {
       valid.push(item)
     }
     const owner = isRecord(parsed) && typeof parsed.owner === 'string' && parsed.owner !== '' ? parsed.owner : undefined
-    return { ...owner !== undefined && { owner }, items: valid.slice(0, QUEUE_MAX) }
+    return { ...owner !== undefined && { owner }, items: valid.slice(0, STORED_MAX) }
   } catch {
     return emptyQueue()
   }

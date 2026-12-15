@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import {
   FOREIGN_MESSAGE, LOGIN_MESSAGE, SEND_TIMEOUT_MS,
-  addNote, editNote, emptyQueue, isForeign, loadQueue, next, queueKey, removeNote, saveQueue, sendResult, waitingLabel, withOwner
+  addNote, editNote, emptyQueue, isForeign, loadQueue, mergeQueues, next, queueKey, removeNote, saveQueue, sendResult, waitingLabel, withOwner
 } from '#layers/ideas/app/utils/capture-queue'
 import type { NoteDraft, QueuedNote, QueueState, SendResult } from '#layers/ideas/app/utils/capture-queue'
 
@@ -10,8 +10,10 @@ import type { NoteDraft, QueuedNote, QueueState, SendResult } from '#layers/idea
 // capture box, the phone page and the `online` listener.
 //
 // When storage refuses a write (quota, private mode), the in-memory state is the truth: it is never
-// reloaded over until a write succeeds again. Notes are private to the user who queued them
-// (`owner`): another session on the same browser never sends them.
+// reloaded over until a write succeeds again, and that write merges with what other tabs stored
+// meanwhile. Notes are private to the user who queued them (`owner`): another session on the same
+// browser never sends them. A queue with no owner (the pre-release format) is adopted by the user
+// who loads it.
 
 const IN_FLIGHT_MESSAGE = 'This note is being sent right now. Save it again in a moment.'
 
@@ -20,6 +22,8 @@ interface QueueStore {
   /** `sent`: the note has gone out. `unsaved`: storage refused the queue, so what still waits lives only in this tab. */
   save: (draft: NoteDraft, editing?: string) => Promise<{ ok: true, sent: boolean, unsaved: boolean } | { ok: false, message: string }>
   remove: (clientKey: string) => void
+  /** Delete every note: the way out when another account's notes block capture. */
+  clear: () => void
   drain: () => Promise<void>
 }
 
@@ -46,13 +50,41 @@ function createStore(slug: string): QueueStore {
   const storage = storageOf()
   const view = reactive({ state: storage ? loadQueue(storage, slug) : emptyQueue(), draining: false, unsaved: false })
   const userId = () => session.user.value?.id ?? null
-  /** The note being sent right now: editing it would race with its removal. */
-  let inFlight: string | null = null
+  /**
+   * The notes with a request still out, counted per key: editing one would race with its removal.
+   * A request leaves only when it settles, even after the drain gave up on it at the timeout.
+   */
+  const inFlight = new Map<string, number>()
   let running: Promise<void> | null = null
+  /** Keys sent or deleted while storage refused writes: storage may still hold them, and the merge must not bring them back. */
+  const removed = new Set<string>()
 
-  /** Another tab may have changed the queue: read it again, unless this tab holds notes storage never accepted. */
+  /** Write `changed` as the queue. The first write after storage refused some merges with what other tabs stored meanwhile. */
+  function commit(changed: QueueState) {
+    const gone = view.state.items.filter(item => !changed.items.some(i => i.clientKey === item.clientKey)).map(item => item.clientKey)
+    if (view.unsaved) for (const key of gone) removed.add(key)
+    if (!storage) {
+      view.state = changed
+      view.unsaved = true
+      return
+    }
+    const toWrite = view.unsaved ? mergeQueues(changed, loadQueue(storage, slug), removed) : changed
+    if (saveQueue(storage, slug, toWrite)) {
+      view.state = toWrite
+      view.unsaved = false
+      removed.clear()
+    } else {
+      for (const key of gone) removed.add(key)
+      view.state = changed
+      view.unsaved = true
+    }
+  }
+
+  /** Another tab may have changed the queue: read it again, unless this tab holds notes storage never accepted. A queue with no owner goes to the signed-in user. */
   function refresh() {
     if (storage && !view.unsaved) view.state = loadQueue(storage, slug)
+    const user = userId()
+    if (user !== null && view.state.items.length > 0 && view.state.owner === undefined) commit(withOwner(view.state, user))
   }
 
   /** Change the queue and write it back. The change starts from storage's copy, or from memory while storage refuses writes. */
@@ -60,8 +92,7 @@ function createStore(slug: string): QueueStore {
     refresh()
     const changed = change(view.state)
     if (changed === view.state) return
-    view.state = changed
-    view.unsaved = storage ? !saveQueue(storage, slug, changed) : true
+    commit(changed)
   }
 
   // A second tab's write to this queue.
@@ -74,18 +105,31 @@ function createStore(slug: string): QueueStore {
 
   /** One send. It counts as a network failure if it has not answered in `SEND_TIMEOUT_MS`, so a hung request never holds the queue. */
   const send = async (item: QueuedNote): Promise<SendResult> => {
+    const key = item.clientKey
+    inFlight.set(key, (inFlight.get(key) ?? 0) + 1)
+    let timedOut = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<SendResult>((resolve) => {
-      timer = setTimeout(() => resolve({ kind: 'network' }), SEND_TIMEOUT_MS)
+      timer = setTimeout(() => {
+        timedOut = true
+        resolve({ kind: 'network' })
+      }, SEND_TIMEOUT_MS)
     })
     const request = (async (): Promise<SendResult> => {
       try {
-        await api.ideas.capture({ params: { slug }, payload: { note: item.note, references: item.references, clientKey: item.clientKey } })
+        await api.ideas.capture({ params: { slug }, payload: { note: item.note, references: item.references, clientKey: key } })
         return { kind: 'status', status: 200 }
       } catch (cause) {
         return resultOfFailure(cause)
       }
-    })()
+    })().then((result) => {
+      const left = (inFlight.get(key) ?? 1) - 1
+      if (left > 0) inFlight.set(key, left)
+      else inFlight.delete(key)
+      // The drain gave up on this request at the timeout, but it still landed: fold in its answer (a success removes the note).
+      if (timedOut) update(state => sendResult(state, key, result))
+      return result
+    })
     try {
       return await Promise.race([request, timeout])
     } finally {
@@ -104,13 +148,7 @@ function createStore(slug: string): QueueStore {
         if (isForeign(view.state, userId())) break
         const key = item.clientKey
         tried.add(key)
-        inFlight = key
-        let result: SendResult
-        try {
-          result = await send(item)
-        } finally {
-          inFlight = null
-        }
+        const result = await send(item)
         update(state => sendResult(state, key, result))
         // A note that stayed waiting says nothing about the notes after it: stop, keep the order, try it again next time.
         if (view.state.items.some(i => i.clientKey === key && i.status === 'waiting')) break
@@ -120,12 +158,17 @@ function createStore(slug: string): QueueStore {
     }
   }
 
-  /** Run the drain, or join the one already running: the notes saved meanwhile go out in it. */
+  /**
+   * Run the drain, or join the one already running: the notes saved meanwhile go out in it. A drain
+   * whose loop has ended can pick up nothing more, so it is not joined: a fresh one starts.
+   */
   function drain(): Promise<void> {
-    running ??= run().finally(() => {
-      running = null
+    if (running && view.draining) return running
+    const job: Promise<void> = run().finally(() => {
+      if (running === job) running = null
     })
-    return running
+    running = job
+    return job
   }
 
   return {
@@ -137,7 +180,7 @@ function createStore(slug: string): QueueStore {
       if (isForeign(view.state, user)) return { ok: false, message: FOREIGN_MESSAGE }
       if (editing !== undefined && draft.note.trim() === '') return { ok: false, message: 'Write a note' }
       const waiting = editing !== undefined && view.state.items.some(i => i.clientKey === editing)
-      if (waiting && editing === inFlight) return { ok: false, message: IN_FLIGHT_MESSAGE }
+      if (waiting && inFlight.has(editing)) return { ok: false, message: IN_FLIGHT_MESSAGE }
       // A note edited after it went out (or was deleted elsewhere) is queued again as a new note: the text is never dropped.
       const key = waiting ? editing : crypto.randomUUID()
       let refusal = ''
@@ -157,6 +200,9 @@ function createStore(slug: string): QueueStore {
     remove(clientKey) {
       update(state => removeNote(state, clientKey))
     },
+    clear() {
+      update(state => state.items.length === 0 ? state : emptyQueue())
+    },
     drain
   }
 }
@@ -169,6 +215,14 @@ export function ideaQueue(slug: string): QueueStore {
     stores.set(slug, store)
   }
   return store
+}
+
+/**
+ * The browser came back online: drain the workspace's queue. The store reads the signed-in user,
+ * which needs the app's context, and an event handler has none, so it runs inside `runWithContext`.
+ */
+export function drainOnline(app: { runWithContext: <T>(run: () => T) => T | Promise<Awaited<T>> }, slug: unknown) {
+  if (typeof slug === 'string' && slug) void app.runWithContext(() => ideaQueue(slug).drain())
 }
 
 /** The capture queue of the workspace `slug`, reactive. */
@@ -188,6 +242,7 @@ export function useIdeaQueue(slug: MaybeRefOrGetter<string>) {
     unsaved: computed(() => store.value.view.unsaved),
     save: (draft: NoteDraft, editing?: string) => store.value.save(draft, editing),
     remove: (clientKey: string) => store.value.remove(clientKey),
+    clear: () => store.value.clear(),
     /** "Send now", and the send on page open and on `online`. */
     send: () => store.value.drain()
   }

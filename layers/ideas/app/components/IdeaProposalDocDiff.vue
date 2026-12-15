@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { wordDiff } from '#layers/ideas/app/utils/word-diff'
-import { DOC_FAILED_MESSAGE, DOC_GONE_MESSAGE, docLoad } from '#layers/ideas/app/utils/doc-load'
+import { DOC_FAILED_MESSAGE, DOC_GONE_MESSAGE, docLoad, shownVersion } from '#layers/ideas/app/utils/doc-load'
 import { DOC_KINDS } from '#layers/docs/shared/domain'
 
 /**
@@ -22,8 +22,8 @@ const load = computed(() => docLoad({ data: current.value, error: error.value })
 // `documentId` null: a new document; nothing is shown against it.
 watch(load, (now) => {
   if (props.document.documentId === null) return
-  if (now.state === 'loaded') emit('shown', props.document.documentId, now.version)
-  else if (now.state === 'gone') emit('shown', props.document.documentId, null)
+  const version = shownVersion(now)
+  if (version !== undefined) emit('shown', props.document.documentId, version)
 }, { immediate: true })
 
 const diff = computed(() => current.value ? wordDiff(current.value.body, props.document.body) : null)

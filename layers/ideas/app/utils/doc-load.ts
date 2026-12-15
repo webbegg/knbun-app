@@ -13,6 +13,19 @@ export type DocLoad
     | { state: 'gone' }
     | { state: 'failed' }
 
+/**
+ * What a document's load tells the card: the version it showed, `null` when the document is gone,
+ * and nothing (`undefined`) while loading or after a failed load.
+ */
+export function shownVersion(load: DocLoad): number | null | undefined {
+  if (load.state === 'loaded') return load.version
+  return load.state === 'gone' ? null : undefined
+}
+
+/** Accept and Edit wait until every document the proposal enriches has said what it showed. */
+export const decisionReady = (wanted: readonly string[], shown: ReadonlyMap<string, number | null>): boolean =>
+  wanted.every(id => shown.has(id))
+
 /** The state of one document's fetch. Text already loaded wins over a later failed refresh. */
 export function docLoad(query: { data: { version: number } | null | undefined, error: unknown }): DocLoad {
   if (query.data) return { state: 'loaded', version: query.data.version }

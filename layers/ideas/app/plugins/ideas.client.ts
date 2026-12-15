@@ -1,6 +1,6 @@
 import { attentionCount } from '#layers/ideas/app/utils/idea-display'
 import { ideaKeys, useIdeaBoardQuery } from '#layers/ideas/app/composables/useIdeas'
-import { ideaQueue } from '#layers/ideas/app/composables/useIdeaQueue'
+import { drainOnline } from '#layers/ideas/app/composables/useIdeaQueue'
 import { openCaptureBox } from '#layers/ideas/app/composables/useCaptureBox'
 import { registerLiveHandler } from '#layers/core/app/utils/live'
 
@@ -48,10 +48,6 @@ export default defineNuxtPlugin({
     })
 
     // Notes waiting on this device go out as soon as the browser is back online.
-    window.addEventListener('online', () => {
-      const slug = route.params.workspace
-      // The store reads the signed-in user, which needs the app's context; an event handler has none.
-      if (typeof slug === 'string' && slug) void nuxtApp.runWithContext(() => ideaQueue(slug).drain())
-    })
+    window.addEventListener('online', () => drainOnline(nuxtApp, route.params.workspace))
   }
 })

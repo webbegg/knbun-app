@@ -5,6 +5,7 @@ import type { IdeaProposal } from '#layers/ideas/shared/domain'
 import { AXES } from '#layers/ideas/shared/ideas'
 import type { Axis } from '#layers/ideas/shared/ideas'
 import { docKeys } from '#layers/docs/app/composables/useDocs'
+import { decisionReady } from '#layers/ideas/app/utils/doc-load'
 
 /**
  * A proposal (M4 S8, milestone D18): its idea, kind, why, what changes, the four axes as levels
@@ -39,7 +40,7 @@ const wantedDocs = computed(() => props.proposal.kind === 'enrich_project'
   ? (props.proposal.payload as unknown as { documents: { documentId: string | null }[] }).documents.flatMap(d => d.documentId === null ? [] : [d.documentId])
   : [])
 watch(() => props.proposal.id, () => shown.clear())
-const ready = computed(() => wantedDocs.value.every(id => shown.has(id)))
+const ready = computed(() => decisionReady(wantedDocs.value, shown))
 const baseVersions = computed(() => Object.fromEntries([...shown].flatMap(([id, version]) => version === null ? [] : [[id, version] as const])))
 
 const editing = ref(false)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   QUEUE_MAX, QUEUE_FULL_MESSAGE, NETWORK_MESSAGE, BUSY_MESSAGE, LOGIN_MESSAGE,
-  addNote, cap, editNote, emptyQueue, failed, isForeign, loadQueue, withOwner, next, queueKey, refused, removeNote, saveQueue, sendResult, sent, waitingLabel, waitingCount
+  addNote, cap, editNote, emptyQueue, failed, isForeign, loadQueue, mergeQueues, withOwner, next, queueKey, refused, removeNote, saveQueue, sendResult, sent, waitingLabel, waitingCount
 } from './capture-queue'
 import type { QueueState, QueueStorage } from './capture-queue'
 
@@ -222,7 +222,7 @@ describe('captureQueue: storage adapter', () => {
     expect(storage.data.has(queueKey('acme'))).toBe(false)
   })
 
-  it('starts empty from damaged data and drops malformed items and any past the cap', () => {
+  it('starts empty from damaged data and drops malformed items and any far past the cap', () => {
     expect(loadQueue(memoryStorage({ [queueKey('acme')]: 'not json' }), 'acme')).toEqual(emptyQueue())
     const items = [
       { clientKey: key(1), note: 'ok', references: [], status: 'waiting' },
@@ -231,8 +231,10 @@ describe('captureQueue: storage adapter', () => {
       ...Array.from({ length: 30 }, (_, i) => ({ clientKey: key(100 + i), note: `x${i}`, references: [], status: 'waiting' }))
     ]
     const loaded = loadQueue(memoryStorage({ [queueKey('acme')]: JSON.stringify({ items }) }), 'acme')
-    expect(loaded.items).toHaveLength(QUEUE_MAX)
+    expect(loaded.items).toHaveLength(31)
     expect(loaded.items[0]?.clientKey).toBe(key(1))
+    const flood = Array.from({ length: 100 }, (_, i) => ({ clientKey: key(1000 + i), note: `f${i}`, references: [], status: 'waiting' }))
+    expect(loadQueue(memoryStorage({ [queueKey('acme')]: JSON.stringify({ items: flood }) }), 'acme').items).toHaveLength(2 * QUEUE_MAX)
   })
 
   it('reports false instead of throwing when storage refuses the write', () => {
@@ -247,6 +249,43 @@ describe('captureQueue: storage adapter', () => {
       throw new Error('denied')
     }, setItem: () => {}, removeItem: () => {} }
     expect(loadQueue(storage, 'acme')).toEqual(emptyQueue())
+  })
+})
+
+describe('captureQueue: merging with another tab\'s copy (R4-002)', () => {
+  const notes = (state: QueueState) => state.items.map(i => i.note)
+  const none = new Set<string>()
+
+  it('puts storage first, then the notes only this tab has', () => {
+    const stored = queueOf(2)
+    const memory = addNote(emptyQueue(), draft('mine'), key(9))
+    if (!memory.ok) throw new Error('refused')
+    expect(notes(mergeQueues(memory.state, stored, none))).toEqual(['n1', 'n2', 'mine'])
+  })
+
+  it('lets this tab\'s copy win for a key both hold', () => {
+    const edited = editNote(queueOf(2), key(1), draft('edited here'))
+    expect(notes(mergeQueues(edited, queueOf(2), none))).toEqual(['edited here', 'n2'])
+  })
+
+  it('drops keys this tab sent or deleted, even though storage still holds them', () => {
+    expect(notes(mergeQueues(emptyQueue(), queueOf(3), new Set([key(1), key(3)])))).toEqual(['n2'])
+  })
+
+  it('keeps the owner, from this tab first, and stays within the cap', () => {
+    expect(mergeQueues(withOwner(emptyQueue(), 'user-a'), withOwner(queueOf(1), 'user-b'), none).owner).toBe('user-a')
+    expect(mergeQueues(emptyQueue(), withOwner(queueOf(1), 'user-b'), none).owner).toBe('user-b')
+    expect(mergeQueues(queueOf(QUEUE_MAX), queueOf(QUEUE_MAX), none).items).toHaveLength(QUEUE_MAX)
+  })
+
+  it('never drops a note to fit the cap: the merged queue may go over it, and loading keeps it', () => {
+    const mine = { items: Array.from({ length: 5 }, (_, i) => ({ clientKey: key(500 + i), note: `mine${i}`, references: [], status: 'waiting' as const })) }
+    const merged = mergeQueues(mine, queueOf(QUEUE_MAX), none)
+    expect(merged.items).toHaveLength(QUEUE_MAX + 5)
+    const storage = memoryStorage({})
+    saveQueue(storage, 'acme', merged)
+    expect(loadQueue(storage, 'acme').items).toHaveLength(QUEUE_MAX + 5)
+    expect(cap(merged).full).toBe(true)
   })
 })
 
