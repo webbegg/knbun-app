@@ -33,6 +33,8 @@ export interface IdeaBoard {
   ideas: IdeaSummary[]
   /** Evaluating and proposed ideas in full: they hold the proposals and the pending questions. */
   details: IdeaDetail[]
+  /** The `boardHints` counter this board was fetched at: the next fetch loads what changed after it. */
+  seen: number
 }
 
 /**
@@ -48,14 +50,13 @@ export function useIdeaBoardQuery(slug: MaybeRefOrGetter<string>) {
     enabled: () => toValue(slug) !== '',
     query: async (): Promise<IdeaBoard> => {
       const params = { slug: toValue(slug) }
-      const fetch = boardHints.begin(params.slug)
+      const stored = queryCache.getQueryData<IdeaBoard>(ideaKeys.board(params.slug))
+      const { hint, seen } = boardHints.begin(params.slug, stored?.seen)
       const ideas = await api.ideas.list({ params, query: {} })
       const active = ideas.filter(idea => idea.state === 'evaluating' || idea.state === 'proposed')
-      const previous = queryCache.getQueryData<IdeaBoard>(ideaKeys.board(params.slug))?.details
-      const plan = boardFetchPlan(active, previous, fetch.hint)
+      const plan = boardFetchPlan(active, stored?.details, hint)
       const fetched = await Promise.all(plan.fetch.map(ideaId => api.ideas.get({ params: { ...params, ideaId } })))
-      fetch.done()
-      return { ideas, details: assembleDetails(active, plan.keep, fetched) }
+      return { ideas, details: assembleDetails(active, plan.keep, fetched), seen }
     }
   })
 }

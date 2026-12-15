@@ -34,6 +34,11 @@ export default defineNuxtPlugin({
       return ideaKeys.root(slug)
     })
     registerLiveHandler('ideas', { onChange: (change, slug) => liveChange(slug, change.ideaId), onResync: slug => void refreshIdeas(queryCache, slug) })
+    // Opening a workspace opens its stream without a resync: changes made while this tab was
+    // elsewhere were never announced here, so the next board fetch loads every detail.
+    watch(() => route.params.workspace, (slug) => {
+      if (typeof slug === 'string' && slug) boardHints.all(slug)
+    }, { immediate: true })
     // "Related archived ideas" (S11) on the project page, which the projects layer renders through its section registry.
     registerProjectSection({ id: 'ideas', order: 30, component: defineAsyncComponent(() => import('../components/IdeaSuggestionsSection.vue')) })
     registerSidebarLink({

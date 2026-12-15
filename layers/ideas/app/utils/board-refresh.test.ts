@@ -32,6 +32,11 @@ describe('boardFetchPlan (follow-up R4-002: no refetch storm)', () => {
   it('ignores a changed id that is not active (archived, deleted, or not in play)', () => {
     expect(boardFetchPlan([summary('a')], [detail('a')], new Set(['gone'])).fetch).toEqual([])
   })
+
+  it('always fetches an idea still evaluating: its session (question, state) changes without an ideas change (review R3-001)', () => {
+    const evaluating = { ...summary('e'), state: 'evaluating' as const }
+    expect(boardFetchPlan([evaluating, summary('p')], [detail('e'), detail('p')], new Set()).fetch).toEqual(['e'])
+  })
 })
 
 describe('assembleDetails', () => {
@@ -44,51 +49,41 @@ describe('assembleDetails', () => {
 })
 
 describe('createBoardHints', () => {
-  const loaded = (hints: ReturnType<typeof createBoardHints>, slug: string) => {
-    const fetch = hints.begin(slug)
-    fetch.done()
-    return fetch.hint
-  }
-
-  it('loads everything first, then only what live changes named since the last successful fetch', () => {
+  it('loads everything with no stored board, then only what live changes named since the stored one began', () => {
     const hints = createBoardHints()
-    expect(loaded(hints, 'ws')).toBe('all')
-    expect(loaded(hints, 'ws')).toEqual(new Set())
+    const first = hints.begin('ws', undefined)
+    expect(first.hint).toBe('all')
+    expect(hints.begin('ws', first.seen).hint).toEqual(new Set())
     hints.changed('ws', ['a'])
     hints.changed('ws', ['b'])
-    expect(loaded(hints, 'ws')).toEqual(new Set(['a', 'b']))
-    expect(loaded(hints, 'ws')).toEqual(new Set())
+    const second = hints.begin('ws', first.seen)
+    expect(second.hint).toEqual(new Set(['a', 'b']))
+    expect(hints.begin('ws', second.seen).hint).toEqual(new Set())
   })
 
-  it('a full refresh wins over pending live changes, per workspace', () => {
+  it('a full refresh wins over live changes, per workspace', () => {
     const hints = createBoardHints()
-    loaded(hints, 'ws')
-    loaded(hints, 'other')
+    const ws = hints.begin('ws', undefined).seen
+    const other = hints.begin('other', undefined).seen
     hints.changed('ws', ['a'])
     hints.all('ws')
     hints.changed('ws', ['b'])
     hints.changed('other', ['x'])
-    expect(loaded(hints, 'ws')).toBe('all')
-    expect(loaded(hints, 'other')).toEqual(new Set(['x']))
+    expect(hints.begin('ws', ws).hint).toBe('all')
+    expect(hints.begin('other', other).hint).toEqual(new Set(['x']))
   })
 
-  it('keeps what a fetch was asked to load until one succeeds: a failed or overlapping fetch loses nothing', () => {
+  it('counts only the board that was stored: a fetch whose result was dropped loses nothing (review R4-001)', () => {
     const hints = createBoardHints()
-    loaded(hints, 'ws')
+    const stored = hints.begin('ws', undefined).seen
     hints.changed('ws', ['a'])
-    const first = hints.begin('ws')
+    // Fetched, then dropped by the cache: the stored board is still the one before.
+    hints.begin('ws', stored)
     hints.changed('ws', ['b'])
-    const second = hints.begin('ws')
-    expect(second.hint).toEqual(new Set(['a', 'b']))
-    // The first never finishes (failed or discarded); the second does.
-    second.done()
-    expect(loaded(hints, 'ws')).toEqual(new Set())
-    // A full refresh asked for while a fetch is out is kept for the next one.
-    const third = hints.begin('ws')
+    expect(hints.begin('ws', stored).hint).toEqual(new Set(['a', 'b']))
     hints.all('ws')
-    third.done()
-    expect(loaded(hints, 'ws')).toBe('all')
-    void first
+    hints.begin('ws', stored)
+    expect(hints.begin('ws', stored).hint).toBe('all')
   })
 })
 
