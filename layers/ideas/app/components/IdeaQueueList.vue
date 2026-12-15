@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { FOREIGN_MESSAGE } from '#layers/ideas/app/utils/capture-queue'
+import { FOREIGN_MESSAGE, LOGIN_MESSAGE } from '#layers/ideas/app/utils/capture-queue'
 import type { QueuedNote } from '#layers/ideas/app/utils/capture-queue'
 
 /**
  * The notes kept on this device (M4 S7): how many wait to send, why the oldest has not gone out,
  * "Send now", and each note with its refusal, to edit or delete. Notes saved by another account
- * are only counted and can be deleted: they are private, so they are never shown or sent.
+ * are only counted and can be deleted: they are private, so they are never shown or sent. Signed
+ * out, the notes may be the person's own: they are hidden and kept until they log in again.
  */
 const props = withDefaults(defineProps<{ canEdit?: boolean }>(), { canEdit: true })
 const emit = defineEmits<{ edit: [item: QueuedNote] }>()
@@ -13,6 +14,7 @@ const { slug } = useCurrentWorkspace()
 const queue = useIdeaQueue(slug)
 
 const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== '')?.trim() ?? note
+const own = computed(() => queue.access.value === 'own')
 </script>
 
 <template>
@@ -21,8 +23,15 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
     aria-label="Notes kept on this device"
     class="space-y-2 rounded-md border border-default p-3"
   >
+    <p
+      v-if="queue.access.value === 'locked'"
+      class="text-small text-warning"
+      role="status"
+    >
+      {{ LOGIN_MESSAGE }}
+    </p>
     <div
-      v-if="queue.foreign.value"
+      v-else-if="queue.access.value === 'otherAccount'"
       class="flex flex-wrap items-center justify-between gap-2"
     >
       <p
@@ -62,7 +71,7 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
       />
     </div>
     <p
-      v-if="queue.problem.value && !queue.foreign.value"
+      v-if="queue.problem.value && own"
       class="text-small text-warning"
       role="alert"
     >
@@ -83,13 +92,19 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
       >
         <div class="min-w-0 flex-1">
           <p class="truncate text-small text-highlighted">
-            {{ queue.foreign.value ? 'A saved note' : excerpt(item.note) }}
+            {{ own ? excerpt(item.note) : 'A saved note' }}
           </p>
           <p
-            v-if="queue.foreign.value"
+            v-if="queue.access.value === 'otherAccount'"
             class="text-mini text-muted"
           >
             Not sent from this account
+          </p>
+          <p
+            v-else-if="queue.access.value === 'locked'"
+            class="text-mini text-muted"
+          >
+            Kept until you log in
           </p>
           <p
             v-else-if="item.status === 'refused'"
@@ -105,7 +120,7 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
           </p>
         </div>
         <UButton
-          v-if="props.canEdit && !queue.foreign.value"
+          v-if="props.canEdit && own"
           icon="i-lucide-pencil"
           size="xs"
           color="neutral"
@@ -114,6 +129,7 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
           @click="emit('edit', item)"
         />
         <UButton
+          v-if="queue.access.value !== 'locked'"
           icon="i-lucide-trash-2"
           size="xs"
           color="neutral"

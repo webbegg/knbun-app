@@ -254,6 +254,27 @@ describe('ideaQueue: whose notes they are (R1-001)', () => {
     expect(sentNotes()).toEqual(['my unsent note'])
   })
 
+  it('never deletes a note one by one while signed out; the owner can once back', async () => {
+    const slug = freshSlug()
+    stored(slug, 'user-a', ['my unsent note', 'another'])
+    user = null
+    const store = ideaQueue(slug)
+    store.remove('key-1')
+    expect(store.view.state.items.map(i => i.note)).toEqual(['my unsent note', 'another'])
+    user = { id: 'user-a' }
+    store.remove('key-1')
+    expect(store.view.state.items.map(i => i.note)).toEqual(['another'])
+  })
+
+  it('lets another account delete a foreign note one by one, unread', () => {
+    const slug = freshSlug()
+    stored(slug, 'user-a', ['private', 'also private'])
+    user = { id: 'user-b' }
+    const store = ideaQueue(slug)
+    store.remove('key-1')
+    expect(store.view.state.items.map(i => i.clientKey)).toEqual(['key-2'])
+  })
+
   it('words the refusal so a person knows the way out', () => {
     expect(FOREIGN_MESSAGE).toBe('Saved notes from another account are waiting on this device. Delete them to capture here.')
   })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   QUEUE_MAX, QUEUE_FULL_MESSAGE, NETWORK_MESSAGE, BUSY_MESSAGE, LOGIN_MESSAGE,
-  addNote, cap, editNote, emptyQueue, failed, isForeign, loadQueue, mergeQueues, ownedByOther, withOwner, next, queueKey, refused, removeNote, saveQueue, sendResult, sent, waitingLabel, waitingCount
+  addNote, cap, editNote, emptyQueue, failed, isForeign, queueAccess, loadQueue, mergeQueues, ownedByOther, withOwner, next, queueKey, refused, removeNote, saveQueue, sendResult, sent, waitingLabel, waitingCount
 } from './capture-queue'
 import type { QueueState, QueueStorage } from './capture-queue'
 
@@ -317,5 +317,16 @@ describe('captureQueue: owner (R1-001)', () => {
     expect(ownedByOther(mine, null)).toBe(false)
     expect(ownedByOther(queueOf(1), 'user-a')).toBe(false)
     expect(ownedByOther(withOwner(emptyQueue(), 'user-a'), 'user-b')).toBe(false)
+  })
+
+  it('tells how a session may see the notes: its own, another account\'s, or locked while signed out or unclaimed', () => {
+    const mine = withOwner(queueOf(1), 'user-a')
+    expect(queueAccess(mine, 'user-a')).toBe('own')
+    expect(queueAccess(mine, 'user-b')).toBe('otherAccount')
+    expect(queueAccess(mine, null)).toBe('locked')
+    expect(queueAccess(queueOf(1), 'user-a')).toBe('locked')
+    expect(queueAccess(queueOf(1), null)).toBe('locked')
+    expect(queueAccess(emptyQueue(), null)).toBe('own')
+    expect(queueAccess(withOwner(emptyQueue(), 'user-a'), 'user-b')).toBe('own')
   })
 })

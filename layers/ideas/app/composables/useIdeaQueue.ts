@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import {
   FOREIGN_MESSAGE, LOGIN_MESSAGE, SEND_TIMEOUT_MS,
-  addNote, editNote, emptyQueue, isForeign, loadQueue, mergeQueues, next, ownedByOther, queueKey, removeNote, saveQueue, sendResult, waitingLabel, withOwner
+  addNote, editNote, emptyQueue, isForeign, loadQueue, mergeQueues, next, ownedByOther, queueAccess, queueKey, removeNote, saveQueue, sendResult, waitingLabel, withOwner
 } from '#layers/ideas/app/utils/capture-queue'
 import type { NoteDraft, QueuedNote, QueueState, SendResult } from '#layers/ideas/app/utils/capture-queue'
 
@@ -197,8 +197,9 @@ function createStore(slug: string): QueueStore {
       await drain()
       return { ok: true, sent: !view.state.items.some(i => i.clientKey === key), unsaved: view.unsaved }
     },
+    /** Delete one note: the person's own, or another signed-in account's unread. Never while signed out. */
     remove(clientKey) {
-      update(state => removeNote(state, clientKey))
+      update(state => queueAccess(state, userId()) === 'locked' ? state : removeNote(state, clientKey))
     },
     /** Delete another signed-in account's notes, unread. Never the person's own (signed out included). */
     clear() {
@@ -235,8 +236,8 @@ export function useIdeaQueue(slug: MaybeRefOrGetter<string>) {
   const items = computed(() => store.value.view.state.items)
   return {
     items,
-    /** The notes belong to another account: they wait here, unread and never sent, until deleted. */
-    foreign: computed(() => ownedByOther(store.value.view.state, user.value?.id ?? null)),
+    /** `own`, `otherAccount` (unread, deletable) or `locked` (signed out: hidden and kept). */
+    access: computed(() => queueAccess(store.value.view.state, user.value?.id ?? null)),
     /** "N notes waiting to send" while any wait. */
     label: computed(() => waitingLabel(store.value.view.state)),
     /** Why the oldest waiting note has not gone out (the network, a busy server, a login). */

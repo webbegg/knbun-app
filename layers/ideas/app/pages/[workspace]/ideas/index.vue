@@ -3,6 +3,7 @@ import type { IdeaSummary } from '#layers/ideas/shared/domain'
 import { deckOf } from '#layers/ideas/app/utils/idea-display'
 import { groupIdeas } from '#layers/ideas/app/utils/idea-groups'
 import { canDecide } from '#layers/ideas/app/utils/idea-rights'
+import { ideaFailure } from '#layers/ideas/app/utils/idea-errors'
 
 defineOptions({ name: 'IdeasPage' })
 
@@ -21,6 +22,9 @@ const search = useIdeaSearchQuery(slug, q)
 
 const searching = computed(() => q.value !== '')
 const pending = computed(() => searching.value ? search.isPending.value : board.isPending.value)
+// A failed load with nothing to show is an error, never an empty workspace.
+const active = computed(() => searching.value ? search : board)
+const failure = computed(() => active.value.error.value && active.value.data.value === undefined ? ideaFailure(active.value.error.value) : null)
 const summaries = computed(() => searching.value ? search.data.value ?? [] : board.data.value?.ideas ?? [])
 const awaiting = computed(() => new Set((board.data.value?.details ?? []).filter(d => d.evaluation?.state === 'awaitingInput').map(d => d.id)))
 const groups = computed(() => groupIdeas(summaries.value, awaiting.value))
@@ -106,6 +110,14 @@ const line = (idea: IdeaSummary): string | null =>
             class="h-10 w-full"
           />
         </div>
+
+        <UEmpty
+          v-else-if="failure"
+          icon="i-lucide-circle-alert"
+          :title="searching ? 'Could not search ideas' : 'Could not load ideas'"
+          :description="failure.description"
+          :actions="[{ label: 'Retry', icon: 'i-lucide-refresh-cw', color: 'neutral', variant: 'subtle', onClick: () => { void active.refetch() } }]"
+        />
 
         <template v-else>
           <IdeaDeck

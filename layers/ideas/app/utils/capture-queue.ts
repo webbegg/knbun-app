@@ -90,6 +90,16 @@ export const ownedByOther = (state: QueueState, userId: string | null): boolean 
   userId !== null && state.items.length > 0 && state.owner !== undefined && state.owner !== userId
 
 /**
+ * How this session may see the notes. `own`: read, edit, send and delete them. `otherAccount`:
+ * another signed-in account's notes, counted and deletable unread. `locked`: signed out, or not yet
+ * claimed by anyone; they may be the person's own, so they are hidden and kept, never deleted.
+ */
+export type QueueAccess = 'own' | 'otherAccount' | 'locked'
+
+export const queueAccess = (state: QueueState, userId: string | null): QueueAccess =>
+  !isForeign(state, userId) ? 'own' : ownedByOther(state, userId) ? 'otherAccount' : 'locked'
+
+/**
  * This tab's queue joined with what storage now holds, for the first write after storage refused
  * some: storage's order first, then the notes only this tab has. This tab's copy wins for a key both
  * hold. `removed` are the keys this tab sent or deleted meanwhile: storage still has them, and they
