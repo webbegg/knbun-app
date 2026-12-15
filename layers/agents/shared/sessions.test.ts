@@ -149,7 +149,7 @@ describe('effectiveSessionState (S2)', () => {
 describe('the evaluation kind (M4 S4, D23)', () => {
   it('is a session kind whose tools are M3\'s plus the idea tools, and never capture_idea', () => {
     expect(SESSION_KINDS).toContain('evaluation')
-    expect(EVALUATION_SESSION_TOOLS).toEqual([...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals'])
+    expect(EVALUATION_SESSION_TOOLS).toEqual([...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals', 'revise_proposal', 'settle_proposal'])
     expect(EVALUATION_SESSION_TOOLS).not.toContain('capture_idea')
     expect(serverSessionTools('evaluation')).toBe(EVALUATION_SESSION_TOOLS)
     expect(serverSessionTools('chat')).toBe(SERVER_SESSION_TOOLS)

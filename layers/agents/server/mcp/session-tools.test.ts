@@ -35,18 +35,18 @@ describe('SERVER_SESSION_TOOLS (M3 D4)', () => {
 })
 
 describe('per-kind tool lists (M4 S4, D23)', () => {
-  it('pins both lists: M3\'s, and an evaluation\'s with the two idea tools', () => {
+  it('pins both lists: M3\'s, and an evaluation\'s with the idea tools (S9\'s two reply tools included)', () => {
     expect([...SERVER_SESSION_TOOLS]).toEqual([
       'get_workspace', 'get_issue', 'list_issues', 'get_project', 'get_briefing', 'list_docs', 'get_doc', 'search_docs',
       'get_session_context', 'post_session_activity', 'attach_artifact', 'create_doc'
     ])
-    expect([...EVALUATION_SESSION_TOOLS]).toEqual([...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals'])
+    expect([...EVALUATION_SESSION_TOOLS]).toEqual([...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals', 'revise_proposal', 'settle_proposal'])
     expect(serverSessionTools('chat')).toEqual(SERVER_SESSION_TOOLS)
     expect(serverSessionTools('research')).toEqual(SERVER_SESSION_TOOLS)
     expect(serverSessionTools('evaluation')).toEqual(EVALUATION_SESSION_TOOLS)
   })
 
-  it('names only tools /mcp has, and never capture_idea or revise tools of the next PR', () => {
+  it('names only tools /mcp has, and never capture_idea', () => {
     const all = Object.keys(AllTools.tools)
     expect(EVALUATION_SESSION_TOOLS.every(name => all.includes(name))).toBe(true)
     expect(EVALUATION_SESSION_TOOLS).not.toContain('capture_idea')
@@ -58,8 +58,8 @@ describe('per-kind tool lists (M4 S4, D23)', () => {
     body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: {} } })
   })
 
-  it('outOfScopeCall accepts submit_proposals and search_ideas for an evaluation token, not for a chat or research one', async () => {
-    for (const name of ['submit_proposals', 'search_ideas']) {
+  it('outOfScopeCall accepts the idea tools for an evaluation token, not for a chat or research one', async () => {
+    for (const name of ['submit_proposals', 'search_ideas', 'revise_proposal', 'settle_proposal']) {
       expect(await outOfScopeCall(call(name), 'evaluation'), name).toBeNull()
       for (const kind of ['chat', 'research'] as const) {
         const refused = await outOfScopeCall(call(name), kind)
@@ -70,7 +70,7 @@ describe('per-kind tool lists (M4 S4, D23)', () => {
   })
 
   it('outOfScopeCall still refuses capture_idea and writes outside the list for an evaluation token', async () => {
-    for (const name of ['capture_idea', 'update_doc', 'update_issue', 'complete_session', 'revise_proposal', 'settle_proposal']) {
+    for (const name of ['capture_idea', 'update_doc', 'update_issue', 'complete_session']) {
       expect(await outOfScopeCall(call(name), 'evaluation'), name).not.toBeNull()
     }
     for (const name of SERVER_SESSION_TOOLS) {

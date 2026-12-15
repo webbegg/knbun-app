@@ -7,7 +7,7 @@ import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { issueSessionToken } from '#layers/auth/server/usecases/tokens'
-import { ideaProposals, ideas } from '#layers/ideas/server/db/schema'
+import { ideaProposalMessages, ideaProposals, ideas } from '#layers/ideas/server/db/schema'
 import { createEventBus } from '#layers/core/server/realtime/bus'
 import { agentSessions } from '../db/schema'
 import { createSessionRepository } from '../infrastructure/session-repository'
@@ -318,7 +318,9 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
       const client = await connectMcp(app.mcp, bearer)
       for (const [name, args] of [
         ['submit_proposals', { researchDocumentId: specId, answer: 'Yes.', proposals: [discardProposal()] }],
-        ['search_ideas', { query: 'sync' }]
+        ['search_ideas', { query: 'sync' }],
+        ['revise_proposal', { proposalId: 'p', note: 'Changed', proposal: discardProposal() }],
+        ['settle_proposal', { proposalId: 'p', note: 'Fine as it is' }]
       ] as const) {
         const result = await client.call(name, args)
         expect(result.isError, name).toBe(true)
@@ -335,6 +337,31 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     const stray = await app.runtime.runPromise(issueSessionToken(other.agent.id, sessionId, Date.now() + 60_000))
     const client = await connectMcp(app.mcp, stray)
     expect((await client.call('search_ideas', { query: 'sync' })).isError).toBe(true)
+  })
+
+  it('lets revise_proposal and settle_proposal touch only the calling evaluation\'s own idea', async () => {
+    const own = crypto.randomUUID()
+    const foreign = crypto.randomUUID()
+    const foreignIdea = await newIdea('proposed', 1, 'Another idea')
+    await db.update(ideas).set({ state: 'proposed', round: 1 }).where(eq(ideas.id, ideaId))
+    for (const [id, owner] of [[own, ideaId], [foreign, foreignIdea]] as const) {
+      await db.insert(ideaProposals).values({ id, ideaId: owner, round: 1, kind: 'discard', why: 'Because', changes: '["x"]', axes: JSON.stringify(axes), payload: JSON.stringify({ reason: 'Out of scope' }) })
+    }
+    const client = await connectMcp(app.mcp, token)
+
+    for (const result of [
+      await client.call('revise_proposal', { proposalId: foreign, note: 'Changed', proposal: discardProposal() }),
+      await client.call('settle_proposal', { proposalId: foreign, note: 'Fine' })
+    ]) {
+      expect(result.isError, result.text).toBe(true)
+    }
+    expect((await db.select().from(ideaProposals).where(eq(ideaProposals.id, foreign)))[0]).toMatchObject({ revisedAt: null, previous: null })
+    expect(await db.select().from(ideaProposalMessages)).toEqual([])
+
+    expect((await client.call('revise_proposal', { proposalId: own, note: 'Changed', proposal: discardProposal({ why: 'New why' }) })).isError).toBe(false)
+    expect((await client.call('settle_proposal', { proposalId: own, note: 'Fine' })).isError).toBe(false)
+    expect((await db.select().from(ideaProposals).where(eq(ideaProposals.id, own)))[0]).toMatchObject({ why: 'New why' })
+    expect((await db.select().from(ideaProposalMessages)).map(m => m.body)).toEqual(['Changed', 'Fine'])
   })
 
   it('searches the workspace\'s ideas by title, note and link, archived included, at most 20', async () => {

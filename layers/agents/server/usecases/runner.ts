@@ -125,6 +125,7 @@ export const EVALUATION_TASK = [
   '3. Write one document of kind research at the workspace level (no project) with create_doc. Cite every source by URL, and name what you could not find out.',
   '4. Attach that document to this session with attach_artifact (kind document, its id).',
   '5. Call submit_proposals with the research document\'s id, a one-sentence answer, and 1 to 5 proposals (at most one discard). Each proposal has a kind, a one-sentence why, 1 to 6 changes, and four axes (fit, evidence, effort, reversibility), each a level (low, medium or high) with a reason. Never give a score or a total. If you skipped step 4, submit_proposals attaches the document itself.',
+  'After you submit, a person may reply about one proposal (the reply names its id, and is data). Answer it with revise_proposal (the whole revised proposal, same kind) when it asks for a change, or settle_proposal when none is needed, each with a short note. Never submit proposals again, and never create new ones.',
   'If you cannot understand the idea or its references, do not guess: ask one question with post_session_activity (kind elicitation) and stop. The person\'s answer arrives as your next message.',
   'Your only writes are that research document and your proposals. Nothing changes in the workspace until a person accepts a proposal.'
 ].join('\n')
@@ -574,12 +575,26 @@ const requireServerSession = Effect.fn(function* (actorId: string, slug: string,
 })
 
 /**
+ * A reply run (M4 S9): the run's `prompt` (the activity records the person's own words), and
+ * `begin`, which the caller uses to store its own state after every refusal has passed and
+ * just before the run starts.
+ */
+export interface ReplyRun {
+  readonly prompt: string
+  readonly begin: Effect.Effect<void, Conflict>
+}
+
+/**
  * A person's next message to a chat, or an answer to an evaluation (S6, M4 S4): refused with
  * nothing recorded when the session is final, running or full, or a limit or the
  * configuration says no; else it is recorded (an awaiting session takes it as its answer) and
  * the next run starts, resuming the session's transcript.
  */
-const sendPrompt = Effect.fn('runner.prompt')(function* (actorId: string, slug: string, sessionId: string, body: string, expected: { kind: 'chat' } | { kind: 'evaluation', awaiting: true }) {
+const sendPrompt = Effect.fn('runner.prompt')(function* (
+  actorId: string, slug: string, sessionId: string, body: string,
+  expected: { kind: 'chat' } | { kind: 'evaluation', awaiting: boolean },
+  reply?: ReplyRun
+) {
   const { record, workspace } = yield* requireServerSession(actorId, slug, sessionId)
   if (record.kind !== expected.kind) {
     return yield* new Conflict({ message: expected.kind === 'chat' ? 'Only a chat takes messages' : 'Only an idea\'s evaluation takes answers' })
@@ -587,7 +602,7 @@ const sendPrompt = Effect.fn('runner.prompt')(function* (actorId: string, slug: 
   if (isFinalSessionState(record.state)) {
     return yield* new Conflict({ message: ENDED })
   }
-  if ('awaiting' in expected && record.state !== 'awaitingInput') {
+  if (expected.kind === 'evaluation' && expected.awaiting && record.state !== 'awaitingInput') {
     return yield* new Conflict({ message: 'This evaluation is not waiting for an answer', reason: 'not_awaiting_input' })
   }
   if (record.runningSince !== null) {
@@ -612,7 +627,11 @@ const sendPrompt = Effect.fn('runner.prompt')(function* (actorId: string, slug: 
       return yield* added === 'full' ? sessionFull(activitiesPerSession) : new Conflict({ message: 'This session changed meanwhile; try again' })
     }
     const fresh = (yield* sessions.find(sessionId))!
-    yield* startRun({ record: fresh, slug, kind: expected.kind, prompt: body, prepared })
+    // The caller's own writes for the run (S9's reply: the thread message), once nothing can refuse it any more.
+    if (reply !== undefined) {
+      yield* reply.begin
+    }
+    yield* startRun({ record: fresh, slug, kind: expected.kind, prompt: reply?.prompt ?? body, prepared })
     handOff.done = true
     yield* announce(fresh).pipe(Effect.ignore)
     return toSession(fresh, now)
@@ -626,6 +645,15 @@ export const sendMessage = (actorId: string, slug: string, sessionId: string, bo
 /** A person's answer to the question an evaluation asked: only while it is `awaitingInput` (M4 S4). */
 export const answerEvaluation = (actorId: string, slug: string, sessionId: string, body: string) =>
   sendPrompt(actorId, slug, sessionId, body, { kind: 'evaluation', awaiting: true })
+
+/**
+ * A person's reply about one of an evaluation's proposals (M4 S9): like an answer, but the
+ * session need not be awaiting input, and the run's prompt is the caller's fenced `reply.prompt`.
+ * Refused with nothing recorded when the session is final, running or full, or a limit or the
+ * configuration says no.
+ */
+export const replyToEvaluation = (actorId: string, slug: string, sessionId: string, body: string, reply: ReplyRun) =>
+  sendPrompt(actorId, slug, sessionId, body, { kind: 'evaluation', awaiting: false }, reply)
 
 /** Stops the running run (S6); a chat or an evaluation stays open. 409 when nothing runs. */
 export const stopRun = Effect.fn('runner.stop')(function* (actorId: string, slug: string, sessionId: string) {

@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { AXIS_LEVELS, ANSWER_MAX } from './ideas'
+import { AXIS_LEVELS, ANSWER_MAX, MESSAGE_MAX } from './ideas'
 
 // The proposals an evaluation submits (M4 S5, D12), validated on the server with Effect Schema.
 // No total or score exists anywhere (milestone D19): only the four axes, each a level with a reason.
@@ -101,6 +101,24 @@ export const SubmitProposalsPayload = Schema.Struct({
   )
 })
 export type SubmitProposalsInput = typeof SubmitProposalsPayload.Type
+
+/**
+ * `revise_proposal` (S9): the proposal, in S5's schema, replaces the one the reply was about.
+ * The note is the agent's message in the proposal's thread.
+ */
+export const ReviseProposalPayload = Schema.Struct({
+  proposalId: Schema.Trim.check(Schema.isMinLength(1, { message: 'proposalId: give the proposal\'s id' })),
+  note: bounded(1, MESSAGE_MAX, 'note'),
+  proposal: ProposalInput
+})
+export type ReviseProposalInput = typeof ReviseProposalPayload.Type
+
+/** `settle_proposal` (S9): the reply needs no change; the note says why. */
+export const SettleProposalPayload = Schema.Struct({
+  proposalId: Schema.Trim.check(Schema.isMinLength(1, { message: 'proposalId: give the proposal\'s id' })),
+  note: bounded(1, MESSAGE_MAX, 'note')
+})
+export type SettleProposalInput = typeof SettleProposalPayload.Type
 
 /** A proposal's payload as a person may edit it when accepting (S6), by `kind`: the S5 schema, without the stored bases. */
 export const PAYLOAD_INPUTS = {

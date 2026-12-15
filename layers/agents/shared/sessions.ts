@@ -49,9 +49,10 @@ export const SERVER_SESSION_TOOLS = [
 
 /**
  * An idea's evaluation session (M4 S4, D23) gets M3's list plus the idea tools: `search_ideas`
- * (read-only) and `submit_proposals`. `capture_idea` is in no server session's list.
+ * (read-only), `submit_proposals`, and, for replies (S9), `revise_proposal` and `settle_proposal`.
+ * `capture_idea` is in no server session's list.
  */
-export const EVALUATION_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals'] as const
+export const EVALUATION_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals', 'revise_proposal', 'settle_proposal'] as const
 
 /** The knbun tools a server session of `kind` may call: the runner's allowlist and /mcp's scope both read it. */
 export function serverSessionTools(kind: ServerSessionKind): readonly string[] {

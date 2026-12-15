@@ -25,7 +25,7 @@ export const ALL_REJECTED_REASON = 'All proposals rejected'
 /** The reason of the other proposals when a discard is accepted. */
 export const DISCARDED_REASON = 'The idea was discarded'
 
-const conflict = (message: string, reason: string) => new Conflict({ message, reason })
+export const conflict = (message: string, reason: string) => new Conflict({ message, reason })
 const stale = (message: string) => conflict(message, 'ProposalStale')
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
@@ -176,8 +176,13 @@ const itemCount = (kind: StoredProposal['kind'], payload: ProposalPayload) => {
   }
 }
 
-/** The idea, the proposal and whether the proposal may be decided now (S6): the checks accept and reject share. */
-const requireDecidable = Effect.fn(function* (workspaceId: string, ideaId: string, proposalId: string) {
+/**
+ * The idea and the proposal in the workspace, and whether the proposal may be acted on now:
+ * the idea is `proposed`, the proposal is pending and of its current round (S6). Decisions
+ * also wait while a reply run may be revising a proposal (409 `ProposalRevising`, S9); the
+ * reply and put-aside paths pass `ignoreRevising` and decide for themselves.
+ */
+export const requirePending = Effect.fn(function* (workspaceId: string, ideaId: string, proposalId: string, options: { ignoreRevising?: boolean } = {}) {
   const ideas = yield* Ideas
   const idea = yield* ideas.startInfo(ideaId)
   if (!idea || idea.workspaceId !== workspaceId) {
@@ -187,8 +192,9 @@ const requireDecidable = Effect.fn(function* (workspaceId: string, ideaId: strin
   if (!proposal) {
     return yield* new NotFound({ message: 'Proposal not found' })
   }
-  // A reply run may be revising this very proposal.
-  if ((yield* ideas.sessionsOf(ideaId)).some(s => !isFinalSessionState(s.state) && s.runningSince !== null)) {
+  // A reply run may be revising this very proposal: its session runs, or its reply is not yet recorded as ended.
+  if (options.ignoreRevising !== true
+    && (idea.replyingProposalId !== null || (yield* ideas.sessionsOf(ideaId)).some(s => !isFinalSessionState(s.state) && s.runningSince !== null))) {
     return yield* conflict('The agent is revising this idea\'s proposals; wait for it to finish', 'ProposalRevising')
   }
   if (idea.state !== 'proposed') {
@@ -203,11 +209,13 @@ const requireDecidable = Effect.fn(function* (workspaceId: string, ideaId: strin
   return { idea, proposal }
 })
 
+const requireDecidable = (workspaceId: string, ideaId: string, proposalId: string) => requirePending(workspaceId, ideaId, proposalId)
+
 /**
  * One decision per idea at a time: a second one while one is being applied is refused, even on
  * another proposal (a discard's `IdeaAlreadyUsed` check must not pass while an accept applies).
  */
-const exclusively = <A, E, R>(ideaId: string, effect: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+export const exclusively = <A, E, R>(ideaId: string, effect: Effect.Effect<A, E, R>) => Effect.gen(function* () {
   const { deciding } = yield* IdeaWork
   if (deciding.has(ideaId)) {
     return yield* conflict('A proposal of this idea is being decided', 'ProposalDeciding')

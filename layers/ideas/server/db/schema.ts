@@ -1,11 +1,12 @@
 import { sql } from 'drizzle-orm'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 // Relative imports on purpose: drizzle-kit loads schema files without Nuxt aliases.
 import { users } from '../../../auth/server/db/schema'
 import { projects, workspaces } from '../../../workspace/server/db/schema'
 import { documents } from '../../../docs/server/db/schema'
 import { agentSessions } from '../../../agents/server/db/schema'
-import { IDEA_STATES, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS } from '../../shared/ideas'
+import { IDEA_STATES, MESSAGE_AUTHOR_KINDS, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS } from '../../shared/ideas'
 
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' }).notNull().default(sql`(unixepoch() * 1000)`)
 
@@ -31,6 +32,8 @@ export const ideas = sqliteTable('ideas', {
   round: integer('round').notNull().default(0),
   /** A project S11's Reopen keeps among the candidates until a session starts. */
   forcedProjectId: text('forced_project_id').references(() => projects.id, { onDelete: 'set null' }),
+  /** The proposal a reply run is about, while one runs (S9); decisions are refused meanwhile. */
+  replyingProposalId: text('replying_proposal_id').references((): AnySQLiteColumn => ideaProposals.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at'),
   updatedAt: timestamp('updated_at')
 }, t => [
@@ -86,7 +89,26 @@ export const ideaProposals = sqliteTable('idea_proposals', {
   decidedBy: text('decided_by').references(() => users.id, { onDelete: 'set null' }),
   decidedAt: integer('decided_at', { mode: 'number' }),
   createdAt: timestamp('created_at'),
-  revisedAt: integer('revised_at', { mode: 'number' })
+  revisedAt: integer('revised_at', { mode: 'number' }),
+  /** JSON: `{ why, changes, axes, payload }` as they were before the latest revise (S9, D19). */
+  previous: text('previous'),
+  /** Put aside: out of the deck, in the Aside tray (S9). */
+  aside: integer('aside', { mode: 'boolean' }).notNull().default(false),
+  /** JSON: a reply or edits the person had begun when they put it aside. */
+  asideDraft: text('aside_draft')
 }, t => [
   index('idea_proposals_idea_idx').on(t.ideaId, t.round, t.state)
+])
+
+/** The thread under a proposal: a person's replies and the agent's answers (S9). */
+export const ideaProposalMessages = sqliteTable('idea_proposal_messages', {
+  id: text('id').primaryKey(),
+  proposalId: text('proposal_id').notNull().references(() => ideaProposals.id, { onDelete: 'cascade' }),
+  authorKind: text('author_kind', { enum: MESSAGE_AUTHOR_KINDS }).notNull(),
+  /** The person, or the agent member; null once their account is gone. */
+  authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+  body: text('body').notNull(),
+  createdAt: integer('created_at', { mode: 'number' }).notNull()
+}, t => [
+  index('idea_proposal_messages_proposal_idx').on(t.proposalId, t.createdAt)
 ])

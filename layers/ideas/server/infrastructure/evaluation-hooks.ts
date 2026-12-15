@@ -4,10 +4,16 @@ import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import type { Events } from '#layers/core/server/realtime/service'
 import { EvaluationHooks } from '#layers/agents/server/domain/ports'
 import type { EvaluationHooksShape } from '#layers/agents/server/domain/ports'
+import { Ideas } from '../domain/ports'
 import { applyEvaluationEvent } from '../usecases/evaluation-lifecycle'
 import { ideaBriefing } from '../usecases/idea-briefing'
 
-type HookServices = Exclude<Effect.Services<ReturnType<typeof applyEvaluationEvent> | ReturnType<typeof ideaBriefing>>, LiveUpdates>
+/** The proposal a reply run is about, if the run that just ended was one (S9). */
+const replyingOf = Effect.fn(function* (ideaId: string) {
+  return (yield* (yield* Ideas).startInfo(ideaId))?.replyingProposalId ?? null
+})
+
+type HookServices = Exclude<Effect.Services<ReturnType<typeof applyEvaluationEvent> | ReturnType<typeof ideaBriefing> | ReturnType<typeof replyingOf>>, LiveUpdates>
 
 /**
  * The `EvaluationHooks` the agents layer calls around an evaluation session (M4 S4, D2): each
@@ -27,11 +33,16 @@ export const EvaluationHooksLive = Layer.effect(EvaluationHooks, Effect.gen(func
   return {
     onRunEnded: (session, outcome, sessionState) => session.targetIdeaId === null
       ? Effect.void
-      // Replies arrive with S9: a run's `replyTo` is always null until then.
-      : guarded('reporting the end of an evaluation run', applyEvaluationEvent(session.targetIdeaId, { type: 'runEnded', outcome, sessionState, replyTo: null }, session)),
+      : guarded('reporting the end of an evaluation run', Effect.gen(function* () {
+          const ideaId = session.targetIdeaId!
+          yield* applyEvaluationEvent(ideaId, { type: 'runEnded', outcome, sessionState, replyTo: yield* replyingOf(ideaId) }, session)
+        })),
     onReconciled: session => session.targetIdeaId === null
       ? Effect.void
-      : guarded('reconciling an evaluation', applyEvaluationEvent(session.targetIdeaId, { type: 'restarted', replyTo: null }, session)),
+      : guarded('reconciling an evaluation', Effect.gen(function* () {
+          const ideaId = session.targetIdeaId!
+          yield* applyEvaluationEvent(ideaId, { type: 'restarted', replyTo: yield* replyingOf(ideaId) }, session)
+        })),
     onRevokedIdle: (session, actorName) => session.targetIdeaId === null
       ? Effect.void
       : guarded('reporting a revoked evaluation', applyEvaluationEvent(session.targetIdeaId, { type: 'revokedIdle', actorName }, session)),

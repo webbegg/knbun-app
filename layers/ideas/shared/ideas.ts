@@ -22,12 +22,24 @@ export type AxisLevel = typeof AXIS_LEVELS[number]
 export const AXES = ['fit', 'evidence', 'effort', 'reversibility'] as const
 export type Axis = typeof AXES[number]
 
+/** Who wrote a message in a proposal's thread (S9). */
+export const MESSAGE_AUTHOR_KINDS = ['person', 'agent'] as const
+export type MessageAuthorKind = typeof MESSAGE_AUTHOR_KINDS[number]
+
 export const NOTE_MAX = 4000
 export const TITLE_MAX = 80
 export const ANSWER_MAX = 300
 export const REFERENCES_MAX = 10
 export const REFERENCE_URL_MAX = 2000
 export const REFERENCE_TITLE_MAX = 200
+/** A reply or an agent's answer in a proposal's thread (S9). */
+export const MESSAGE_MAX = 2000
+/** The line a person keeps as guidance (S10). */
+export const KEEP_TEXT_MAX = 500
+/** What the agent's thread message says when a reply run changed nothing (S9). */
+export const NO_CHANGE_MADE = 'No change made'
+/** The agent's thread message for a reply run that changed nothing: with the plain reason when it failed or was cut short. */
+export const noChangeMade = (reason: string | null) => reason === null ? NO_CHANGE_MADE : `${NO_CHANGE_MADE}: ${reason}`
 
 export type IdeaEvent
   = | { type: 'evaluationStarted' }

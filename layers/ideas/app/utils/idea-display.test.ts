@@ -8,10 +8,11 @@ const axis = (level: AxisLevel) => ({ level, reason: 'because' })
 const proposal = (id: string, round: number, state: IdeaProposal['state'] = 'pending'): IdeaProposal => ({
   id, round, kind: 'discard', state, why: 'why', changes: ['c'],
   axes: { fit: axis('medium'), evidence: axis('medium'), effort: axis('low'), reversibility: axis('low') },
-  payload: { reason: 'no' }, applied: null, applyError: null, rejectReason: null, decidedAt: null, createdAt: 1, revisedAt: null
+  payload: { reason: 'no' }, applied: null, applyError: null, rejectReason: null, decidedAt: null, createdAt: 1, revisedAt: null,
+  previous: null, aside: false, asideDraft: null, messages: []
 })
 const detail = (over: Partial<IdeaDetail> & { session?: SessionState, question?: string | null }): IdeaDetail => ({
-  id: 'i1', title: 'Idea', state: 'proposed', evaluationNote: null, answer: null, archivedReason: null, round: 2, createdBy: null, createdAt: 1, updatedAt: 1,
+  id: 'i1', title: 'Idea', state: 'proposed', evaluationNote: null, answer: null, archivedReason: null, round: 2, createdBy: null, createdAt: 1, updatedAt: 1, replyingProposalId: null,
   note: 'note', references: [], proposals: [], researchDoc: { id: 'doc1', title: 'Research' },
   evaluation: over.session ? { sessionId: 's1', state: over.session, costUsd: 0.1234, question: over.question ?? null } : null,
   ...over

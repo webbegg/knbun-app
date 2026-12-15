@@ -3,7 +3,9 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { SessionMessagePayload } from '#layers/agents/shared/sessions'
-import { AcceptProposalPayload, CaptureIdeaPayload, IdeaDetail, IdeaStateSchema, IdeaSummaries, RejectProposalPayload } from './domain'
+import {
+  AcceptProposalPayload, AsideProposalPayload, CaptureIdeaPayload, IdeaDetail, IdeaStateSchema, IdeaSummaries, KeepGuidancePayload, KeepGuidanceResult, RejectProposalPayload, ReplyProposalPayload
+} from './domain'
 
 const base = '/api/workspaces/:slug/ideas'
 const workspace = { slug: Schema.String }
@@ -39,5 +41,23 @@ export class IdeasApi extends HttpApiGroup.make('ideas').add(
    */
   HttpApiEndpoint.post('accept', `${base}/:ideaId/proposals/:proposalId/accept`, { params: proposal, payload: AcceptProposalPayload, success: IdeaDetail }),
   /** Rejects a current-round proposal, with an optional reason (owners and admins); 409 `ProposalRevising` while the session runs. */
-  HttpApiEndpoint.post('reject', `${base}/:ideaId/proposals/:proposalId/reject`, { params: proposal, payload: RejectProposalPayload, success: IdeaDetail })
+  HttpApiEndpoint.post('reject', `${base}/:ideaId/proposals/:proposalId/reject`, { params: proposal, payload: RejectProposalPayload, success: IdeaDetail }),
+  /**
+   * Replies to a pending current-round proposal (owners and admins): stores the message and
+   * resumes the idea's evaluation session, which answers by revising or settling the proposal
+   * (M4 S9). 409 `ProposalRevising` while the session runs, `EvaluationClosed`, `SessionFull`,
+   * `ProposalDecided`; M3's refusals (busy, budget, not configured) store nothing.
+   */
+  HttpApiEndpoint.post('reply', `${base}/:ideaId/proposals/:proposalId/replies`, { params: proposal, payload: ReplyProposalPayload, success: IdeaDetail }),
+  /** Puts a pending current-round proposal aside, with the draft the person had begun (owners and admins). */
+  HttpApiEndpoint.put('aside', `${base}/:ideaId/proposals/:proposalId/aside`, { params: proposal, payload: AsideProposalPayload, success: IdeaDetail }),
+  /** Brings an aside proposal back to the deck (owners and admins). */
+  HttpApiEndpoint.delete('unaside', `${base}/:ideaId/proposals/:proposalId/aside`, { params: proposal, success: IdeaDetail }),
+  /**
+   * Keeps a correction as guidance (owners and admins), by consent (M4 S10): appends `- <text>`
+   * to the oldest guidance document at that scope, or creates "Guidance". Only for an `edited`
+   * proposal or one rejected with a reason (409 `NotKeepable`); `project` scope needs a proposal
+   * with a project (400).
+   */
+  HttpApiEndpoint.post('keep', `${base}/:ideaId/proposals/:proposalId/keep`, { params: proposal, payload: KeepGuidancePayload, success: KeepGuidanceResult })
 ).middleware(JsonBody).middleware(Authentication) {}

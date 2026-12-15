@@ -6,10 +6,10 @@ import { getDoc } from '#layers/docs/server/usecases/docs'
 import { AgentSessions } from '#layers/agents/server/domain/ports'
 import { attachSessionArtifact } from '#layers/agents/server/usecases/sessions'
 import { IDEA_SEARCH_MAX } from '../../shared/domain'
-import { SubmitProposalsPayload } from '../../shared/proposals'
+import { ReviseProposalPayload, SettleProposalPayload, SubmitProposalsPayload } from '../../shared/proposals'
 import type { ProposalInput, ProposalPayload } from '../../shared/proposals'
 import { Ideas } from '../domain/ports'
-import type { NewProposal } from '../domain/ports'
+import type { IdeaStart, NewMessage, NewProposal } from '../domain/ports'
 import { announceIdea, requireMember } from './common'
 
 /** How many ideas `search_ideas` returns, at most. */
@@ -120,6 +120,77 @@ export const submitProposals = Effect.fn('ideas.submitProposals')(function* (age
   }
   yield* announceIdea(workspace.id, session.ideaId)
   return { submitted: proposals.length, state: 'proposed' }
+})
+
+/** The tool's arguments under a schema: unknown fields refused, every problem listed as `path: message`. */
+const decodeWith = <S extends Schema.Decoder<unknown>>(schema: S, input: unknown) =>
+  Schema.decodeUnknownEffect(schema)(input, { errors: 'all', onExcessProperty: 'error' }).pipe(Effect.mapError(error => new Invalid({
+    message: formatIssues(error.issue).issues.map(({ path, message }) => `${(path ?? []).map(String).join('.') || 'input'}: ${message}`).join('; ')
+  })))
+
+/** The idea of the calling evaluation session, as `agentId` (the idea tools' scope: own idea, S9). */
+const requireEvaluationIdea = Effect.fn(function* (agentId: string, slug: string, session: { sessionId: string, ideaId: string }, tool: string) {
+  const { workspace } = yield* requireMember(agentId, slug)
+  const record = yield* (yield* AgentSessions).find(session.sessionId)
+  const idea = yield* (yield* Ideas).startInfo(session.ideaId)
+  if (!record || record.kind !== 'evaluation' || record.targetIdeaId !== session.ideaId || !idea || idea.workspaceId !== workspace.id) {
+    return yield* refuse(`${tool} is only available inside an idea's evaluation session`)
+  }
+  return { workspace, idea }
+})
+
+/** A proposal of the idea that the reply tools may touch: in its current round and pending (S9). */
+const requireRevisable = Effect.fn(function* (idea: IdeaStart, proposalId: string) {
+  const proposal = yield* (yield* Ideas).findProposal(idea.id, proposalId)
+  if (!proposal) {
+    return yield* refuse(`Proposal ${proposalId} was not found in this idea`)
+  }
+  if (proposal.round !== idea.round) {
+    return yield* refuse(`Proposal ${proposalId} is not in the idea's current round`)
+  }
+  if (proposal.state !== 'pending') {
+    return yield* refuse(`Proposal ${proposalId} is not pending: it was already decided`)
+  }
+  return proposal
+})
+
+const agentMessage = (agentId: string, body: string, at: number): NewMessage => ({ id: crypto.randomUUID(), authorKind: 'agent', authorId: agentId, body, at })
+
+/**
+ * `revise_proposal` (M4 S9), called by an idea's evaluation session as `agentId`: replaces a
+ * pending proposal of the idea's current round, in place, with the revised one (S5's schema,
+ * the same kind, checked as a submission is), keeps the previous version, brings it back from
+ * aside, and adds the agent's note to its thread. A tool error for anything else.
+ */
+export const reviseProposal = Effect.fn('ideas.reviseProposal')(function* (agentId: string, slug: string, session: { sessionId: string, ideaId: string }, input: unknown) {
+  const data = yield* decodeWith(ReviseProposalPayload, input)
+  const { workspace, idea } = yield* requireEvaluationIdea(agentId, slug, session, 'revise_proposal')
+  const proposal = yield* requireRevisable(idea, data.proposalId)
+  if (data.proposal.kind !== proposal.kind) {
+    return yield* refuse(`A revision keeps the proposal's kind (${proposal.kind}); a new direction is a new evaluation, so settle this one with a note instead`)
+  }
+  const revised = yield* validate(agentId, slug, data.proposal)
+  const note = agentMessage(agentId, data.note, yield* Clock.currentTimeMillis)
+  if (!(yield* (yield* Ideas).reviseProposal(idea.id, proposal.id, { why: revised.why, changes: revised.changes, axes: revised.axes, payload: revised.payload, at: note.at, note }))) {
+    return yield* refuse(`Proposal ${proposal.id} is not pending any more`)
+  }
+  yield* announceIdea(workspace.id, idea.id)
+  return { revised: proposal.id }
+})
+
+/**
+ * `settle_proposal` (M4 S9): answers a reply without changing the proposal. The note joins its
+ * thread. Refused for a proposal that is not pending or not in the idea's current round.
+ */
+export const settleProposal = Effect.fn('ideas.settleProposal')(function* (agentId: string, slug: string, session: { sessionId: string, ideaId: string }, input: unknown) {
+  const data = yield* decodeWith(SettleProposalPayload, input)
+  const { workspace, idea } = yield* requireEvaluationIdea(agentId, slug, session, 'settle_proposal')
+  const proposal = yield* requireRevisable(idea, data.proposalId)
+  if (!(yield* (yield* Ideas).settleProposal(idea.id, proposal.id, agentMessage(agentId, data.note, yield* Clock.currentTimeMillis)))) {
+    return yield* refuse(`Proposal ${proposal.id} is not pending any more`)
+  }
+  yield* announceIdea(workspace.id, idea.id)
+  return { settled: proposal.id, result: 'settled by your reply' }
 })
 
 /** `search_ideas`: titles, states and answers of the workspace's ideas matching `query`, newest first, at most 20. */

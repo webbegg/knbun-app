@@ -21,7 +21,11 @@ function proposal(id: string, over: { evidence?: AxisLevel, fit?: AxisLevel, cre
     rejectReason: null,
     decidedAt: null,
     createdAt: over.createdAt ?? 1000,
-    revisedAt: null
+    revisedAt: null,
+    previous: null,
+    aside: false,
+    asideDraft: null,
+    messages: []
   }
 }
 
