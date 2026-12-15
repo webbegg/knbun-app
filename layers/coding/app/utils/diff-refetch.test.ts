@@ -21,6 +21,21 @@ describe('the diff refetcher', () => {
     expect(refetch).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps refetching once per interval under continuous activity, and an activity right after a run ends is throttled again', () => {
+    const refetch = vi.fn()
+    const r = diffRefetcher(refetch)
+    for (let t = 0; t < 4 * DIFF_REFETCH_MS; t += 500) {
+      r.activity()
+      vi.advanceTimersByTime(500)
+    }
+    expect(refetch).toHaveBeenCalledTimes(5)
+    r.runEnded()
+    r.activity()
+    expect(refetch).toHaveBeenCalledTimes(7)
+    r.activity()
+    expect(refetch).toHaveBeenCalledTimes(7)
+  })
+
   it('refetches at once when a run ends, dropping the pending one', () => {
     const refetch = vi.fn()
     const r = diffRefetcher(refetch)
