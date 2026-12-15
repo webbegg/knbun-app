@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Context, Data, Effect, Layer } from 'effect'
 import { gitEnv, PRODUCTION_PROTOCOLS } from '#layers/agents/server/repos/checkouts'
 
@@ -39,7 +39,7 @@ export interface WorkingCopiesShape {
   /** The repo's `knbun.json`, or null when there is none (or it is too large to be one). */
   readonly readKnbunJson: (path: string) => Effect.Effect<string | null, WorkingCopyFailed>
   /** What changed against the base, untracked files included. */
-  readonly summary: (path: string, base: string) => Effect.Effect<ChangeSummary, WorkingCopyFailed>
+  readonly summary: (checkoutPath: string, copy: WorkingCopy) => Effect.Effect<ChangeSummary, WorkingCopyFailed>
   /** Removes the working copy and its branch; one already gone is fine. */
   readonly remove: (checkoutPath: string, copy: WorkingCopy) => Effect.Effect<void>
 }
@@ -66,6 +66,20 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
   })
   const failed = (what: string) => (error: unknown) => new WorkingCopyFailed({ reason: `${what}: ${gitMessage(error)}` })
 
+  /**
+   * git in a working copy, as knbun (outside the sandbox). The agent can rewrite anything in the
+   * working copy, its `.git` file included, so git is pointed at the worktree's own directory in
+   * the checkout (which the sandbox can't write) and never discovers one; no fsmonitor runs
+   * (`-c` settings reach the git processes it starts too).
+   */
+  const worktreeGit = async (checkoutPath: string, copy: WorkingCopy) => {
+    const gitDir = join(checkoutPath, '.git', 'worktrees', basename(copy.path))
+    if (!existsSync(join(gitDir, 'HEAD'))) {
+      throw new Error('the working copy\'s git directory is missing')
+    }
+    return (args: string[]) => git(copy.path, ['-c', 'core.fsmonitor=false', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args])
+  }
+
   return {
     create: (checkoutPath, { sessionId, identifier }) => Effect.tryPromise({
       try: async () => {
@@ -88,11 +102,13 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
       catch: failed('Could not read knbun.json')
     }),
 
-    summary: (path, base) => Effect.tryPromise({
+    summary: (checkoutPath, copy) => Effect.tryPromise({
       try: async () => {
+        const inCopy = await worktreeGit(checkoutPath, copy)
         // New files count as changes: mark them as intended for the index, without their content.
-        await git(path, ['add', '-A', '--intent-to-add'])
-        const lines = (await git(path, ['diff', '--numstat', base])).split('\n').filter(Boolean)
+        await inCopy(['add', '-A', '--intent-to-add'])
+        // A repository the agent made inside it is never entered: its config could run commands.
+        const lines = (await inCopy(['diff', '--ignore-submodules=all', '--numstat', copy.base])).split('\n').filter(Boolean)
         let insertions = 0
         let deletions = 0
         for (const line of lines) {
