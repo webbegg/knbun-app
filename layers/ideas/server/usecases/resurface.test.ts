@@ -29,6 +29,7 @@ import { RETRY_AFTER_START_MS } from '../../shared/evaluation-outcome'
 import { retryEvaluations } from './evaluation'
 import { reopenSuggestedIdea } from './resurface'
 import { ideaBriefing } from './idea-briefing'
+import { applyEvaluationEvent } from './evaluation-lifecycle'
 
 // Resurfacing (M4 S11) through the whole app: a project created or a spec updated asks the
 // decision model, in the background, which archived ideas relate to it; the project page's
@@ -424,7 +425,8 @@ describe('resurfacing archived ideas (S11)', () => {
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({ id: htmx })
       await until(() => evaluationCalls().length === 1)
-      expect(await idea(htmx)).toMatchObject({ state: 'evaluating', round: 3, archivedReason: null, forcedProjectId: null })
+      // The forced project stays until proposals are in, so a retry keeps it too.
+      expect(await idea(htmx)).toMatchObject({ state: 'evaluating', round: 3, archivedReason: null, forcedProjectId: launchId })
       expect(briefed(evaluationCalls()[0]!)).toHaveLength(8)
       expect(briefed(evaluationCalls()[0]!)).toContain(launchId)
       // It is no longer a suggestion, even if it is archived again later.
@@ -449,6 +451,24 @@ describe('resurfacing archived ideas (S11)', () => {
       const briefing = await run(ideaBriefing(htmx, { agentId, slug: 'acme' })) as string
 
       expect([...briefing.matchAll(/\(project id: ([^,]+),/g)].map(m => m[1]!).sort()).toEqual([...started].sort())
+    })
+
+    it('keeps the forced project for a retry after the evaluation is interrupted, until proposals are in (backlog A2, review)', async () => {
+      await crowd()
+      const htmx = await store('archived')
+      await suggest(launchId, htmx)
+      expect((await reopen(launchId, htmx)).status).toBe(200)
+      await until(() => evaluationCalls().length === 1)
+      const [session] = await db.select().from(agentSessions).where(eq(agentSessions.targetIdeaId, htmx))
+
+      // A restart interrupts the evaluation: the idea goes back to new, and the retry starts again.
+      await run(applyEvaluationEvent(htmx, { type: 'restarted', replyTo: null }, { id: session!.id }))
+      expect((await idea(htmx)).state).toBe('new')
+      await db.update(ideas).set({ retryAt: Date.now() - 1 }).where(eq(ideas.id, htmx))
+      await run(retryEvaluations())
+      await until(() => evaluationCalls().length === 2)
+
+      expect(briefed(evaluationCalls()[1]!)).toContain(launchId)
     })
 
     it('leaves the idea new with the note "Reopened for <project>" and the project forced until its start', async () => {
@@ -481,7 +501,7 @@ describe('resurfacing archived ideas (S11)', () => {
       await run(retryEvaluations())
       await until(() => evaluationCalls().length === 1)
       expect(briefed(evaluationCalls()[0]!)).toContain(launchId)
-      expect((await idea(htmx)).forcedProjectId).toBeNull()
+      expect((await idea(htmx)).forcedProjectId).toBe(launchId)
     })
 
     it('refuses an idea that is not closed: 409, nothing forced', async () => {

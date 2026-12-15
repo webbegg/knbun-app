@@ -479,7 +479,9 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       // One batch (one transaction): the idea moves only while `evaluating`, and the proposals
       // go in only if it did (`changes()` is that update's count until a proposal is inserted).
       const [moved] = await db.batch([
-        db.run(sql`UPDATE ideas SET state = 'proposed', answer = ${answer}, research_doc_id = ${researchDocId}, updated_at = ${at}
+        // The forced project (S11's Reopen) has done its job once proposals are in; until then
+        // every start of the evaluation, a retry too, keeps it among the candidates.
+        db.run(sql`UPDATE ideas SET state = 'proposed', answer = ${answer}, research_doc_id = ${researchDocId}, forced_project_id = NULL, updated_at = ${at}
           WHERE id = ${ideaId} AND state = 'evaluating'`),
         ...proposals.map(p => db.run(sql`INSERT INTO idea_proposals (id, idea_id, round, session_id, kind, state, why, changes, axes, payload, created_at)
           SELECT ${p.id}, ${ideaId}, (SELECT round FROM ideas WHERE id = ${ideaId}), ${sessionId}, ${p.kind}, 'pending', ${p.why},

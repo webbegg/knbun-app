@@ -71,11 +71,8 @@ export const startEvaluation = Effect.fn('ideas.startEvaluation')(function* (ide
     })
   }))
   if (started._tag === 'Success') {
-    // The session exists and its run has begun: a failure here is a logged defect, never a
-    // `startFailed` (that would end a running session). The project stays for the next start.
-    yield* ideas.clearForcedProject(ideaId).pipe(
-      Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError(`[ideas] could not clear the forced project of ${ideaId}`, cause))
-    )
+    // The forced project stays until proposals are in (or the idea closes), so a retry after an
+    // interrupted evaluation keeps it too.
     return 'started' as const
   }
   if (Cause.hasInterruptsOnly(started.cause)) {
@@ -122,8 +119,8 @@ export const evaluateIdea = Effect.fn('ideas.evaluate')(function* (actorId: stri
 
 /**
  * "Evaluate again" (owners and admins): 409 unless `resolved` or `archived`; applies `reopened`, then starts (S4).
- * `forcedProject` (S11's Reopen) is kept among the candidates until a session starts, and the
- * idea waits as "Reopened for <project>".
+ * `forcedProject` (S11's Reopen) is kept among the candidates until proposals are submitted or
+ * the idea closes (a retry keeps it too), and the idea waits as "Reopened for <project>".
  */
 export const reopenIdea = Effect.fn('ideas.reopen')(function* (actorId: string, slug: string, ideaId: string, forcedProject?: { id: string, name: string }) {
   const { workspace } = yield* requireManager(actorId, slug, 'evaluate an idea again')

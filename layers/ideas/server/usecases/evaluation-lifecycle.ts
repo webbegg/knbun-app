@@ -77,6 +77,10 @@ export const applyEvaluationEvent = Effect.fn('ideas.evaluationEvent')(function*
     // The evaluation is over: its candidates are forgotten (the next start chooses again).
     yield* ideas.setCandidates(ideaId, null)
   }
+  if (event.type === 'ideaClosed') {
+    // A closed idea needs no forced project: a later Reopen sets its own.
+    yield* ideas.clearForcedProject(ideaId)
+  }
   if (outcome.idea !== null) {
     const to = nextIdeaState(idea.state, outcome.idea)
     if (to !== null) {

@@ -174,6 +174,8 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
   const idea = async () => (await db.select().from(ideas).where(eq(ideas.id, ideaId)))[0]!
 
   it('stores a valid submission as pending proposals of the idea\'s round, moving it to proposed with its answer and research', async () => {
+    // Reopened for a project: the forced project has done its job once proposals are in.
+    await db.update(ideas).set({ forcedProjectId: projectId }).where(eq(ideas.id, ideaId))
     const client = await connectMcp(app.mcp, token)
     const docId = await research(client)
     const result = await submit(client, {
@@ -184,7 +186,7 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     expect(result.isError, result.text).toBe(false)
     expect(result.json()).toEqual({ submitted: 4, state: 'proposed' })
 
-    expect(await idea()).toMatchObject({ state: 'proposed', answer: 'Yes: a local-first board fits Launch.', researchDocId: docId, round: 2 })
+    expect(await idea()).toMatchObject({ state: 'proposed', answer: 'Yes: a local-first board fits Launch.', researchDocId: docId, round: 2, forcedProjectId: null })
     const rows = await stored()
     expect(rows.map(r => [r.kind, r.state, r.round, r.sessionId])).toEqual([
       ['create_issues', 'pending', 2, sessionId], ['discard', 'pending', 2, sessionId], ['enrich_project', 'pending', 2, sessionId], ['new_project', 'pending', 2, sessionId]

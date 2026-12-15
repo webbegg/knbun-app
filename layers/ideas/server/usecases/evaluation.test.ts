@@ -370,7 +370,7 @@ describe('idea evaluation (S4)', () => {
       expect(ids).toHaveLength(10)
     })
 
-    it('always includes the forced project, and clears it once the session exists', async () => {
+    it('always includes the forced project, and keeps it while the evaluation runs (cleared when proposals are in)', async () => {
       evaluate = () => ({ messages: [init()], hang: true })
       const ids = await projects(10)
       decide = () => prose('no idea')
@@ -381,7 +381,7 @@ describe('idea evaluation (S4)', () => {
       await until(() => evaluationCalls().length === 1)
       expect(briefed(evaluationCalls()[0]!)).toContain(forced)
       expect(briefed(evaluationCalls()[0]!)).toHaveLength(8)
-      expect((await idea(id)).forcedProjectId).toBeNull()
+      expect((await idea(id)).forcedProjectId).toBe(forced)
     })
 
     it('never reports a failure clearing the forced project as startFailed: the idea stays evaluating with its running session (R4-005)', async () => {
