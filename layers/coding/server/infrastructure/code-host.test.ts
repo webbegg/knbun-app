@@ -65,6 +65,28 @@ describe('the code host', () => {
     ])
   })
 
+  it('reports gh\'s and git\'s own words, not their command lines, even with a long PR body (verify B2)', async () => {
+    const gh = join(root, 'gh')
+    writeFileSync(gh, '#!/bin/sh\nif [ "$2" = view ]; then exit 1; fi\necho "GraphQL: Resource not accessible by integration (createPullRequest)" >&2\nexit 1\n')
+    chmodSync(gh, 0o755)
+    const host = makeCodeHost({ transport: { remote: () => join(root, 'missing.git'), allowProtocol: 'file' }, gh, env: process.env })
+    const opened = await Effect.runPromise(Effect.flip(host.openPr({ repoUrl: 'https://github.com/acme/app.git', branch: 'b', title: 't', body: 'x'.repeat(2000) })))
+    expect(opened.reason).toContain('Resource not accessible by integration')
+    expect(opened.reason).not.toContain('xxxx')
+    const pushed = await Effect.runPromise(Effect.flip(host.push({ gitDir: join(root, 'nothing'), branch: 'b', repoUrl: 'https://github.com/acme/app.git' })))
+    expect(pushed.reason).not.toContain('Command failed')
+    expect(pushed.reason).not.toContain('--git-dir')
+  })
+
+  it('finds the PR gh already opened for the branch when creating it again fails (a retry after a crash)', async () => {
+    const gh = join(root, 'gh')
+    writeFileSync(gh, '#!/bin/sh\nif [ "$2" = view ]; then printf \'%s\\n\' "$@" > ' + join(root, 'view-args') + '; echo https://github.com/acme/app/pull/9; exit 0; fi\necho "a pull request for branch already exists" >&2\nexit 1\n')
+    chmodSync(gh, 0o755)
+    const host = makeCodeHost({ gh, env: process.env })
+    expect(await Effect.runPromise(host.openPr({ repoUrl: 'https://github.com/acme/app.git', branch: 'knbun/eng-1-abc123', title: 't', body: 'b' }))).toBe('https://github.com/acme/app/pull/9')
+    expect(readFileSync(join(root, 'view-args'), 'utf8').trim().split('\n')).toEqual(['pr', 'view', 'knbun/eng-1-abc123', '--repo', 'github.com/acme/app', '--json', 'url', '--jq', '.url'])
+  })
+
   it('fails with git\'s or gh\'s own message, and when gh prints no PR URL', async () => {
     const gh = join(root, 'gh')
     writeFileSync(gh, '#!/bin/sh\necho "a pull request for branch already exists" >&2\nexit 1\n')

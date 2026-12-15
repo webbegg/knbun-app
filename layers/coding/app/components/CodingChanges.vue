@@ -295,6 +295,12 @@ registerCommands('coding:session', () => ({
             >{{ line.text }}</div></pre>
           </details>
         </li>
+        <li
+          v-if="diff.omitted > 0"
+          class="px-2 text-small text-muted"
+        >
+          And {{ diff.omitted }} more file{{ diff.omitted === 1 ? '' : 's' }}, counted above but not shown. A missing <code>.gitignore</code> entry (such as <code>node_modules/</code>) often explains this.
+        </li>
       </ul>
     </template>
   </section>

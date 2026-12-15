@@ -25,6 +25,8 @@ export interface ChangeSummary {
 
 export interface WorkingCopyDiff {
   readonly files: CodingDiffFile[]
+  /** Changed files past `DIFF_FILES_MAX`, counted in `totals` but not listed. */
+  readonly omitted: number
   readonly totals: ChangeSummary
 }
 
@@ -64,22 +66,52 @@ export interface WorkingCopiesShape {
 }
 
 export class WorkingCopies extends Context.Service<WorkingCopies, WorkingCopiesShape>()('knbun/coding/WorkingCopies') {
-  static layer(config: { timeoutMs?: number } = {}) {
+  static layer(config: WorkingCopiesConfig = {}) {
     return Layer.sync(WorkingCopies, () => WorkingCopies.of(makeWorkingCopies(config)))
   }
 }
 
-function gitMessage(error: unknown): string {
-  const stderr = typeof error === 'object' && error !== null && 'stderr' in error ? String(error.stderr) : ''
-  return (stderr.trim().split('\n').filter(Boolean).at(-1) ?? (error instanceof Error ? error.message : String(error))).slice(0, 300)
+export interface WorkingCopiesConfig {
+  timeoutMs?: number
+  /** Where git's environment is picked from; default `process.env`. */
+  env?: NodeJS.ProcessEnv
 }
 
-export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingCopiesShape {
-  const env = gitEnv(PRODUCTION_PROTOCOLS)
+/** git's own last words (its stderr), never its command line, which holds knbun's paths. */
+function gitMessage(error: unknown): string {
+  const failure = (typeof error === 'object' && error !== null ? error : {}) as { stderr?: unknown, code?: unknown, killed?: boolean, message?: unknown }
+  const said = String(failure.stderr ?? '').trim().split('\n').filter(Boolean).at(-1)
+  if (said) return said.slice(0, 300)
+  if (failure.killed) return 'git took too long and was stopped'
+  if (typeof failure.code === 'number') return `git exited with code ${failure.code}`
+  // A failure of knbun's own (no git process), whose message holds no command line.
+  return (error instanceof Error && !error.message.startsWith('Command failed') ? error.message : 'git failed').slice(0, 300)
+}
+
+/** `added\tdeleted\tpath` (the path may hold tabs); `-` counts for a binary file; an empty path for a rename. */
+function numstatRecord(record: string): { added: string, removed: string, path: string } {
+  const first = record.indexOf('\t')
+  const second = record.indexOf('\t', first + 1)
+  return { added: record.slice(0, first), removed: record.slice(first + 1, second), path: record.slice(second + 1) }
+}
+
+/** A tree's or index's submodule links (`-z` listing), by path: their commit. */
+function gitlinks(listing: string, shaField: number): Map<string, string> {
+  const links = new Map<string, string>()
+  for (const line of listing.split('\0')) {
+    if (!line.startsWith('160000 ')) continue
+    const tab = line.indexOf('\t')
+    links.set(line.slice(tab + 1), line.slice(0, tab).split(' ')[shaField]!)
+  }
+  return links
+}
+
+export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopiesShape {
+  const env = gitEnv(PRODUCTION_PROTOCOLS, config.env)
   const timeout = config.timeoutMs ?? GIT_TIMEOUT_MS
   const git = (cwd: string, args: string[], options: { maxBuffer?: number, env?: Record<string, string>, raw?: boolean } = {}) => new Promise<string>((resolve, reject) => {
-    execFile('git', [...GIT_CONFIG, ...args], { cwd, env: { ...env, ...options.env }, timeout, killSignal: 'SIGKILL', maxBuffer: options.maxBuffer ?? 10 * 1024 * 1024 }, (error, stdout) => {
-      if (error) reject(error)
+    execFile('git', [...GIT_CONFIG, ...args], { cwd, env: { ...env, ...options.env }, timeout, killSignal: 'SIGKILL', maxBuffer: options.maxBuffer ?? 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) reject(Object.assign(error, { stderr }))
       else resolve(options.raw ? stdout : stdout.trim())
     })
   })
@@ -98,8 +130,11 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
       throw new Error('the working copy\'s git directory is missing')
     }
     // Pathspecs are literal (a file the agent named `*` is one file); no diff driver, external
-    // diff or text conversion runs on the agent's files.
-    return (args: string[], options?: Parameters<typeof git>[2]) => git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], options)
+    // diff or text conversion runs on the agent's files; and neither the workstation's nor the
+    // system's git config is read, so none of their filters (git-lfs and the like) can be picked
+    // by a `.gitattributes` the agent wrote. The commit's identity comes in the environment.
+    const isolated = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+    return (args: string[], options: Parameters<typeof git>[2] = {}) => git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], { ...options, env: { ...isolated, ...options.env } })
   }
   const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '-M']
 
@@ -165,18 +200,18 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
         const byPath = new Map(files.map(file => [file.path, file]))
         // `added\tdeleted\tpath`, or for a rename `added\tdeleted\t` then the old and new paths.
         for (let i = 0; i < counts.length - 1;) {
-          const [added = '0', removed = '0', path = ''] = counts[i++]!.split('\t')
+          const { added, removed, path } = numstatRecord(counts[i++]!)
           const target = path === '' ? (i++, counts[i++]!) : path
           const file = byPath.get(target)
           if (!file) continue
           Object.assign(file, added === '-' ? { binary: true } : { insertions: Number(added) || 0, deletions: Number(removed) || 0 })
         }
-        for (const [index, file] of files.entries()) {
+        // Totals count every file; at most DIFF_FILES_MAX are listed (setup's untracked output
+        // can be thousands), the rest only counted.
+        const totals = files.reduce((sum, f) => ({ files: sum.files + 1, insertions: sum.insertions + f.insertions, deletions: sum.deletions + f.deletions }), { files: 0, insertions: 0, deletions: 0 })
+        const listed = files.slice(0, DIFF_FILES_MAX)
+        for (const file of listed) {
           if (file.binary) continue
-          if (index >= DIFF_FILES_MAX) {
-            file.tooLarge = true
-            continue
-          }
           try {
             file.patch = await inCopy(['diff', ...DIFF, copy.base, '--', ...file.oldPath === null ? [] : [file.oldPath], file.path], { maxBuffer: PATCH_MAX, raw: true })
           } catch (error) {
@@ -184,8 +219,7 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
             file.tooLarge = true
           }
         }
-        const totals = files.reduce((sum, f) => ({ files: sum.files + 1, insertions: sum.insertions + f.insertions, deletions: sum.deletions + f.deletions }), { files: 0, insertions: 0, deletions: 0 })
-        return { files, totals }
+        return { files: listed, omitted: files.length - listed.length, totals }
       },
       catch: failed('Could not read the changes')
     }),
@@ -195,10 +229,12 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
         const inCopy = await worktreeGit(checkoutPath, copy)
         await inCopy(['add', '-A'])
         // A repository inside the copy is staged as a link to its commit: its content would not
-        // be in the PR, and its own git config is never to be trusted. Refused, the index left as it was.
-        const gitlinks = (tree: string) => new Set(tree.split('\0').filter(line => line.startsWith('160000 ')).map(line => line.slice(line.indexOf('\t') + 1)))
-        const inBase = gitlinks(await inCopy(['ls-tree', '-r', '-z', copy.base], { raw: true }))
-        const nested = [...gitlinks(await inCopy(['ls-files', '-s', '-z'], { raw: true }))].filter(path => !inBase.has(path))
+        // be in the PR, its own git config is never to be trusted, and the diff never enters it,
+        // so the person can't see it. A link added, moved to another commit or removed (a
+        // submodule's included) is refused, the index left as it was.
+        const inBase = gitlinks(await inCopy(['ls-tree', '-r', '-z', copy.base], { raw: true }), 2)
+        const staged = gitlinks(await inCopy(['ls-files', '-s', '-z'], { raw: true }), 1)
+        const nested = [...new Set([...inBase.keys(), ...staged.keys()])].filter(path => inBase.get(path) !== staged.get(path))
         if (nested.length > 0) {
           await inCopy(['reset', '-q'])
           return { type: 'nested', paths: nested.sort() }

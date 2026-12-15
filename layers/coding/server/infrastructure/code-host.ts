@@ -41,9 +41,13 @@ export function ghRepo(repoUrl: string): string | null {
   return parts.length === 2 && parts.every(part => /^[\w.-]+$/.test(part)) ? `${url.hostname}/${parts[0]}/${parts[1]}` : null
 }
 
-function lastLine(error: unknown): string {
-  const stderr = typeof error === 'object' && error !== null && 'stderr' in error ? String(error.stderr) : ''
-  return (stderr.trim().split('\n').filter(Boolean).at(-1) ?? (error instanceof Error ? error.message : String(error))).slice(0, 300)
+/** The program's own last words (its stderr), never its command line (the PR body, knbun's paths). */
+function lastLine(error: unknown, program: string): string {
+  const failure = (typeof error === 'object' && error !== null ? error : {}) as { stderr?: unknown, code?: unknown, killed?: boolean }
+  const said = String(failure.stderr ?? '').trim().split('\n').filter(Boolean).at(-1)
+  if (said) return said.slice(0, 300)
+  if (failure.killed) return `${program} took too long and was stopped`
+  return typeof failure.code === 'number' ? `${program} exited with code ${failure.code}` : `${program} could not run`
 }
 
 export function makeCodeHost(config: { transport?: Transport, gh?: string, env?: NodeJS.ProcessEnv, timeoutMs?: number } = {}): Context.Service.Shape<typeof CodeHost> {
@@ -51,7 +55,7 @@ export function makeCodeHost(config: { transport?: Transport, gh?: string, env?:
   const env = codeHostEnv(config.env, transport.allowProtocol)
   const timeout = config.timeoutMs ?? TIMEOUT_MS
   const run = (file: string, args: string[], cwd: string) => new Promise<string>((resolve, reject) => {
-    execFile(file, args, { cwd, env, timeout, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout))
+    execFile(file, args, { cwd, env, timeout, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => error ? reject(Object.assign(error, { stderr })) : resolve(stdout))
   })
 
   return {
@@ -62,7 +66,7 @@ export function makeCodeHost(config: { transport?: Transport, gh?: string, env?:
         '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', `--git-dir=${gitDir}`,
         'push', '--no-verify', '-q', transport.remote(repoUrl), `refs/heads/${branch}:refs/heads/${branch}`
       ], tmpdir()),
-      catch: error => new CodeHostFailed({ reason: `Could not push ${branch}: ${lastLine(error)}` })
+      catch: error => new CodeHostFailed({ reason: `Could not push ${branch}: ${lastLine(error, 'git')}` })
     }).pipe(Effect.asVoid),
 
     openPr: ({ repoUrl, branch, title, body }) => Effect.gen(function* () {
@@ -70,11 +74,20 @@ export function makeCodeHost(config: { transport?: Transport, gh?: string, env?:
       if (repo === null) {
         return yield* new CodeHostFailed({ reason: `knbun opens PRs with gh, on GitHub; ${repoUrl} names no GitHub repository` })
       }
-      const out = yield* Effect.tryPromise({
-        try: () => run(config.gh ?? 'gh', ['pr', 'create', '--draft', '--repo', repo, '--head', branch, '--title', title, '--body', body], tmpdir()),
-        catch: error => new CodeHostFailed({ reason: `gh could not open the PR: ${lastLine(error)}` })
-      })
-      const url = out.trim().split('\n').map(line => line.trim()).reverse().find(line => /^https:\/\/\S+$/.test(line))
+      const gh = config.gh ?? 'gh'
+      const urlIn = (out: string) => out.trim().split('\n').map(line => line.trim()).reverse().find(line => /^https:\/\/\S+$/.test(line))
+      const created = yield* Effect.tryPromise({
+        try: () => run(gh, ['pr', 'create', '--draft', '--repo', repo, '--head', branch, '--title', title, '--body', body], tmpdir()),
+        catch: error => new CodeHostFailed({ reason: `gh could not open the PR: ${lastLine(error, 'gh')}` })
+      }).pipe(
+        // A PR gh opened for this branch on an earlier press (knbun stopped before recording it) is
+        // the PR: the branch is knbun's own.
+        Effect.catch(failure => Effect.tryPromise({
+          try: () => run(gh, ['pr', 'view', branch, '--repo', repo, '--json', 'url', '--jq', '.url'], tmpdir()),
+          catch: () => failure
+        }).pipe(Effect.flatMap(out => urlIn(out) === undefined ? Effect.fail(failure) : Effect.succeed(out))))
+      )
+      const url = urlIn(created)
       if (url === undefined) {
         return yield* new CodeHostFailed({ reason: 'gh printed no PR URL' })
       }
