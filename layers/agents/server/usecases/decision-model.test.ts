@@ -17,7 +17,7 @@ import { resultMessage, scriptedRuntime } from '../agent/runtime-testing'
 import type { RunScript, ScriptedRuntime } from '../agent/runtime-testing'
 import type { RuntimeMessage, RuntimeOptions } from '../agent/runtime'
 import { defaultAgentSettings } from './agent-settings'
-import { DECISION_RUN, DecisionModel, NOT_SET_UP, SCORE_UNUSABLE } from './decision-model'
+import { DECISION_RUN, DecisionModel, NOT_SET_UP, SCORE_UNUSABLE, SUGGEST_UNUSABLE } from './decision-model'
 
 // The decision model (M4 S3, milestone D22): one cheap, tool-less turn that picks option ids.
 
@@ -155,6 +155,28 @@ describe('DecisionModel.choose (S3)', () => {
     await saveSettings({ auth: 'apiKey', apiKeyCiphertext: null })
     expect(await choose()).toMatchObject({ abstained: expect.stringContaining('not set up') })
     expect(runtime.calls).toHaveLength(0)
+  })
+
+  // -------------------------------------------------------------------------------------------
+  describe('DecisionModel.suggest (M5 S6)', () => {
+    const suggest = (max = 2) => app.runtime.runPromise(DecisionModel.suggest({ workspaceId, question: 'Which labels fit this issue?', options, context: 'Search is slow', max }))
+
+    it('returns each chosen option with its reason, from one tool-less haiku turn', async () => {
+      build(answer('[{"id":"a","reason":"It is about speed"},{"id":"c","reason":"Search is a feature"}]'))
+      expect(await suggest()).toEqual({ picks: [{ id: 'a', reason: 'It is about speed' }, { id: 'c', reason: 'Search is a feature' }] })
+      expect(runtime.calls[0]).toMatchObject({ model: 'haiku', tools: [], maxTurns: 1 })
+      expect(runtime.calls[0]!.prompt).toMatch(/<untrusted-data>[\s\S]*Search is slow[\s\S]*<\/untrusted-data>/)
+      build(answer('[]'))
+      expect(await suggest()).toEqual({ picks: [] })
+    })
+
+    it('abstains on an unknown id, a duplicate, too many, a missing or long reason, or prose', async () => {
+      for (const text of ['[{"id":"zzz","reason":"x"}]', '[{"id":"a","reason":"x"},{"id":"a","reason":"y"}]', '[{"id":"a","reason":"x"},{"id":"b","reason":"x"},{"id":"c","reason":"x"}]',
+        '[{"id":"a"}]', `[{"id":"a","reason":"${'x'.repeat(201)}"}]`, '["a"]', 'Alpha fits']) {
+        build(answer(text))
+        expect(await suggest(), text).toEqual({ abstained: SUGGEST_UNUSABLE })
+      }
+    })
   })
 
   // -------------------------------------------------------------------------------------------
