@@ -1,11 +1,11 @@
-import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { issues } from '#layers/issues/server/db/schema'
 import { teams, workflowStates } from '#layers/workspace/server/db/schema'
 import { documents } from '#layers/docs/server/db/schema'
 import type { Db } from '#layers/core/server/db/client'
 import type { ReadinessScores } from '../../shared/readiness'
 import type { DescriptionProposalRecord, ReadinessRecord, ReadinessRepository } from '../domain/ports'
-import { issueDescriptionProposals, issueReadiness } from '../db/schema'
+import { issueDescriptionProposals, issueReadiness, issueTriageSuggestions } from '../db/schema'
 
 const parseScores = (value: string | null): ReadinessScores | null => value === null ? null : JSON.parse(value) as ReadinessScores
 
@@ -23,7 +23,32 @@ export function createReadinessRepository(db: Db): ReadinessRepository {
       const { docId, docTitle, createdAt, ...rest } = row
       return { ...rest, researchDoc: docId === null ? null : { id: docId, title: docTitle! }, createdAt: createdAt.getTime() } satisfies DescriptionProposalRecord
     })
+  const s = issueTriageSuggestions
+  const suggestion = ({ value, createdAt, decidedBy: _by, decidedAt: _at, ...row }: typeof s.$inferSelect) =>
+    ({ ...row, value: JSON.parse(value) as unknown, createdAt: createdAt.getTime() })
   return {
+    async addSuggestions(issueId, suggestions) {
+      if (suggestions.length === 0) {
+        return
+      }
+      await db.insert(s).values(suggestions.map(({ id, field, value, reason, at }) => ({ id, issueId, field, value: JSON.stringify(value), reason, createdAt: new Date(at) })))
+    },
+
+    async pendingSuggestions(issueId) {
+      const rows = await db.select().from(s).where(and(eq(s.issueId, issueId), eq(s.state, 'pending'))).orderBy(asc(s.createdAt), asc(sql`rowid`))
+      return rows.map(suggestion)
+    },
+
+    async findSuggestion(issueId, id) {
+      const [row] = await db.select().from(s).where(and(eq(s.issueId, issueId), eq(s.id, id))).limit(1)
+      return row && suggestion(row)
+    },
+
+    async decideSuggestion(id, { state, decidedBy, at }) {
+      const rows = await db.update(s).set({ state, decidedBy, decidedAt: at }).where(and(eq(s.id, id), eq(s.state, 'pending'))).returning({ id: s.id })
+      return rows.length === 1
+    },
+
     pendingProposal: issueId => proposals(and(eq(p.issueId, issueId), eq(p.state, 'pending'))),
 
     findProposal: (issueId, id) => proposals(and(eq(p.issueId, issueId), eq(p.id, id))),

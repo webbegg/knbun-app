@@ -283,9 +283,11 @@ describe('scoring readiness (M5 S3)', () => {
   it('keeps a check pending when the agent is busy, for the job to try again', async () => {
     const slots = await app.runtime.runPromise(Effect.map(Effect.service(AgentSlots), s => [s.take(workspaceId, 2)!, s.take(workspaceId, 2)!]))
     const issue = await create('Add search')
-    await idle()
+    // The score finds the agent busy at once; the new issue's triage waits for a slot meanwhile.
+    for (let i = 0; i < 200 && (await readiness(issue.identifier)).body === null; i++) await new Promise(resolve => setTimeout(resolve, 10))
     expect((await readiness(issue.identifier)).body).toMatchObject({ state: 'pending' })
     for (const release of slots) release()
+    await idle()
   })
 
   it('never fails or holds up the issue write: a model that breaks, or a hook that dies', async () => {

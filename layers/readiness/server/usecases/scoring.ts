@@ -4,6 +4,7 @@ import { NotFound } from '#layers/core/shared/errors'
 import { teamTopic } from '#layers/core/shared/realtime'
 import { getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
 import { IssueEvents } from '#layers/issues/server/domain/ports'
+import type { Events } from '#layers/core/server/realtime/service'
 import { getIssue } from '#layers/issues/server/usecases/issues'
 import { issueEventsOn } from '#layers/issues/server/infrastructure/issues-layers'
 import { issueIdentifier } from '#layers/issues/shared/domain'
@@ -122,9 +123,9 @@ export const autoCheck = Effect.fn('readiness.autoCheck')(function* (issueId: st
  * Runs `effect` after the write or request that asked for it, in the app's scope, telling
  * every open stream (it is nobody's request). Nothing escapes: a failure is logged.
  */
-export const inBackground = Effect.fn(function* (what: string, effect: Effect.Effect<void, unknown, Readiness | ReadinessWork | IssueEvents | Effect.Services<ReturnType<typeof scoreReadiness>>>) {
+export const inBackground = <R>(what: string, effect: Effect.Effect<void, unknown, R>) => Effect.gen(function* () {
   const work = yield* ReadinessWork
-  const services = yield* Effect.context<Exclude<Effect.Services<ReturnType<typeof scoreReadiness>>, IssueEvents> | ReadinessWork>()
+  const services = yield* Effect.context<Exclude<R, IssueEvents> | Events>()
   yield* work.fork(effect.pipe(
     Effect.provide(issueEventsOn(null)),
     Effect.provide(services),

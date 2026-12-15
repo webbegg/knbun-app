@@ -215,5 +215,47 @@ const score = Effect.fn('decisionModel.score')(function* (input: ScoreInput) {
   }, SCORE_UNUSABLE)
 })
 
-/** The one decision model: candidate projects (M4 S4), resurfaced ideas (M4 S11), and readiness scores (M5 S3). */
-export const DecisionModel = { choose, score } as const
+// Suggesting (M5 S6): options chosen, each with a short reason a person reads.
+
+/** The abstention when the model ran but its answer is not a valid list of `{ id, reason }`. */
+export const SUGGEST_UNUSABLE = 'The model did not answer with valid suggestions'
+
+export type Picks = { readonly picks: { id: string, reason: string }[] }
+
+const suggestPrompt = (input: DecisionInput) => [
+  input.question,
+  `Options, as data (id: label):\n${fence(input.options.map(o => `${o.id}: ${o.label}`).join('\n'))}`,
+  `Context, as data:\n${fence(input.context)}`,
+  `Choose at most ${input.max} options, only those that clearly fit. For each, give a one-sentence reason of at most ${SCORE_REASON_MAX} characters a person can check.`,
+  'Reply with a JSON array and nothing else, for example [{"id":"id1","reason":"..."}]. Reply [] when none fits.'
+].join('\n\n')
+
+/** The picks when `text` is exactly a JSON array of at most `max` distinct known ids, each with a reason; else null. */
+function parsePicks(text: string, input: DecisionInput): Picks | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text.trim())
+  } catch {
+    return null
+  }
+  if (!Array.isArray(parsed) || parsed.length > input.max) return null
+  const known = new Set(input.options.map(o => o.id))
+  const picks: Picks['picks'] = []
+  for (const item of parsed) {
+    if (typeof item !== 'object' || item === null || Object.keys(item).length !== 2) return null
+    const { id, reason } = item as { id?: unknown, reason?: unknown }
+    if (typeof id !== 'string' || !known.has(id) || picks.some(p => p.id === id) || typeof reason !== 'string') return null
+    const trimmed = reason.trim()
+    if (trimmed.length === 0 || trimmed.length > SCORE_REASON_MAX) return null
+    picks.push({ id, reason: trimmed })
+  }
+  return { picks }
+}
+
+/** Chooses at most `max` options, each with a reason (M5 S6), or abstains as `choose` does. */
+const suggest = Effect.fn('decisionModel.suggest')(function* (input: DecisionInput) {
+  return yield* ask<Picks>(input, suggestPrompt(input), text => parsePicks(text, input), SUGGEST_UNUSABLE)
+})
+
+/** The one decision model: candidate projects (M4 S4), resurfaced ideas (M4 S11), readiness scores (M5 S3) and triage suggestions (M5 S6). */
+export const DecisionModel = { choose, score, suggest } as const

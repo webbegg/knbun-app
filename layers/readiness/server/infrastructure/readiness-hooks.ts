@@ -1,10 +1,12 @@
 import { Effect, Layer } from 'effect'
 import { IssueHooks } from '#layers/issues/server/domain/ports'
-import type { IssueHooksShape } from '#layers/issues/server/domain/ports'
+import type { IssueEvents, IssueHooksShape } from '#layers/issues/server/domain/ports'
+import type { Events } from '#layers/core/server/realtime/service'
 import { autoCheck, inBackground } from '../usecases/scoring'
+import { triageIssue } from '../usecases/triage'
 import type { ReadinessWork } from './readiness-work'
 
-type Services = Effect.Services<ReturnType<typeof inBackground>>
+type Services = Exclude<Effect.Services<ReturnType<typeof autoCheck>> | Effect.Services<ReturnType<typeof triageIssue>>, IssueEvents> | Events | ReadinessWork
 
 /**
  * The issues layer's hook port (M5 S3, D2): a Backlog issue created, or its title or
@@ -15,8 +17,10 @@ type Services = Effect.Services<ReturnType<typeof inBackground>>
 export const IssueHooksLive = Layer.effect(IssueHooks, Effect.gen(function* () {
   const services = yield* Effect.context<Services | ReadinessWork>()
   const check = (issueId: string) => inBackground(`checking ${issueId}`, autoCheck(issueId)).pipe(Effect.provide(services))
+  // A new issue, whatever its state, also gets its triage suggestions (M5 S6).
+  const triage = (issue: Parameters<IssueHooksShape['onCreated']>[0]) => inBackground(`triaging ${issue.issueId}`, triageIssue(issue)).pipe(Effect.provide(services))
   return {
-    onCreated: issue => issue.stateType === 'backlog' ? check(issue.issueId) : Effect.void,
+    onCreated: issue => Effect.andThen(issue.stateType === 'backlog' ? check(issue.issueId) : Effect.void, triage(issue)),
     onUpdated: (issue, { textChanged }) => issue.stateType === 'backlog' && textChanged ? check(issue.issueId) : Effect.void
   } satisfies IssueHooksShape
 }))

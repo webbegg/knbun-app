@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReadinessView } from '#layers/readiness/shared/api'
 import { READINESS_FIELDS } from '#layers/readiness/shared/readiness'
 import type { ReadinessScores } from '#layers/readiness/shared/readiness'
-import { READINESS_FILTER_OPTIONS, fieldRows, matchesReadiness, readinessStatus, teamKeyOf } from './readiness-display'
+import { READINESS_FILTER_OPTIONS, fieldRows, matchesReadiness, readinessStatus, suggestionLine, teamKeyOf } from './readiness-display'
 
 // What the issue page and the lists show of an issue's readiness (M5 S4).
 
@@ -52,6 +52,15 @@ describe('the readiness filter', () => {
     expect(matchesReadiness(undefined, 'unscored')).toBe(true)
     expect(matchesReadiness('ready', 'unscored')).toBe(false)
     expect(matchesReadiness(undefined, 'ready')).toBe(false)
+  })
+})
+
+describe('suggestionLine', () => {
+  it('names the field, then what it proposes', () => {
+    expect(suggestionLine({ field: 'project', label: 'Launch' })).toBe('Project: Launch')
+    expect(suggestionLine({ field: 'priority', label: 'High' })).toBe('Priority: High')
+    expect(suggestionLine({ field: 'labels', label: 'Bug' })).toBe('Label: Bug')
+    expect(suggestionLine({ field: 'duplicate', label: 'ENG-4 Add search' })).toBe('Possible duplicate of ENG-4 Add search')
   })
 })
 

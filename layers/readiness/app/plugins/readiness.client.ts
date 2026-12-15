@@ -14,6 +14,7 @@ export default defineNuxtPlugin({
   setup() {
     const queryCache = useQueryCache()
 
+    registerIssueSection({ id: 'triage', order: 5, component: defineAsyncComponent(() => import('../components/TriageSection.vue')) })
     registerIssueSection({ id: 'readiness', order: 10, component: defineAsyncComponent(() => import('../components/ReadinessSection.vue')) })
     registerIssueBadge({ id: 'readiness', order: 10, component: defineAsyncComponent(() => import('../components/ReadinessBadge.vue')) })
     registerIssueFilter({
@@ -31,6 +32,7 @@ export default defineNuxtPlugin({
         void queryCache.invalidateQueries({ key: readinessKeys.issue(slug, identifier) })
         void queryCache.invalidateQueries({ key: readinessKeys.proposal(slug, identifier) })
         void queryCache.invalidateQueries({ key: readinessKeys.team(slug, teamKey) })
+        void queryCache.invalidateQueries({ key: readinessKeys.suggestions(slug, identifier) })
       },
       onResync: slug => void queryCache.invalidateQueries({ key: readinessKeys.root(slug) })
     })
