@@ -1,4 +1,4 @@
-import { Context } from 'effect'
+import { Context, Effect } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { ProjectStatus } from '#layers/workspace/shared/domain'
 import type { Milestone } from '#layers/workspace/shared/types'
@@ -60,6 +60,24 @@ export interface ProjectUpdateRepository {
   /** Only the author's own update goes; false if there is none. */
   delete(id: string, authorId: string): Promise<boolean>
 }
+
+/** A project just created, with the workspace it is in. */
+export type CreatedProject = ProjectSummary & { workspaceId: string }
+
+/**
+ * What the projects layer tells others after a write (M4 S11, D2), so projects never imports
+ * them. The ideas layer provides it; by default every hook does nothing. A hook forks its work:
+ * it never blocks or fails the write that reported it (the use-case also guards against a hook
+ * that fails).
+ */
+export interface ProjectHooksShape {
+  /** A project was created and the response is built. */
+  readonly onCreated: (project: CreatedProject) => Effect.Effect<void>
+}
+
+export class ProjectHooks extends Context.Reference<ProjectHooksShape>('knbun/projects/ProjectHooks', {
+  defaultValue: (): ProjectHooksShape => ({ onCreated: () => Effect.void })
+}) {}
 
 // The same ports for Effect use-cases. A database failure is a defect.
 export class Projects extends Context.Service<Projects, Effectful<ProjectRepository>>()('knbun/projects/Projects') {}

@@ -1,11 +1,11 @@
-import { Clock, Effect } from 'effect'
+import { Cause, Clock, Effect } from 'effect'
 import { Conflict, Forbidden, Invalid, NotFound } from '#layers/core/shared/errors'
 import { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import { Workspaces } from '#layers/workspace/server/domain/ports'
 import type { Milestone } from '#layers/workspace/shared/types'
 import { canDeleteProjects } from '../../shared/projects'
 import type { MilestoneChanges, NewMilestoneInput, NewProjectInput, ProjectChanges, ProjectUpdate, ProjectUpdatePatch } from '../../shared/projects'
-import { ProjectMilestones, Projects, ProjectUpdates } from '../domain/ports'
+import { ProjectHooks, ProjectMilestones, Projects, ProjectUpdates } from '../domain/ports'
 
 /** The actor's membership and the teams they are in. Outsiders get not_found so slugs can't be probed. */
 const requireMember = Effect.fn(function* (actorId: string, slug: string) {
@@ -74,7 +74,12 @@ export const createProject = Effect.fn('projects.create')(function* (actorId: st
     return yield* taken(project.name)
   }
   yield* announce(workspace.id)
-  return yield* requireProject(workspace.id, project.id, teamIds)
+  const created = yield* requireProject(workspace.id, project.id, teamIds)
+  // Others (resurfacing, M4 S11) hear of it after the write: a hook never fails or blocks it.
+  yield* (yield* ProjectHooks).onCreated({ ...created, workspaceId: workspace.id }).pipe(
+    Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`[projects] the creation hook of ${created.id} failed`, cause))
+  )
+  return created
 })
 
 export const updateProject = Effect.fn('projects.update')(function* (actorId: string, slug: string, id: string, patch: ProjectChanges) {

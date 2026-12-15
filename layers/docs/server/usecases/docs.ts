@@ -1,4 +1,4 @@
-import { Clock, Effect } from 'effect'
+import { Cause, Clock, Effect } from 'effect'
 import { Conflict, Forbidden, Invalid, NotFound } from '#layers/core/shared/errors'
 import { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import { Workspaces } from '#layers/workspace/server/domain/ports'
@@ -8,7 +8,7 @@ import {
   DOC_DEPTH_MAX, REVISION_COALESCE_MS, SEARCH_QUERY_MAX, SEARCH_QUERY_MIN, SEARCH_RESULTS_MAX, snippetAround
 } from '../../shared/domain'
 import type { Doc, DocChanges, DocFilter, DocSearchResult, NewDocInput } from '../../shared/domain'
-import { Docs, DocsLimits, DocWriteLock } from '../domain/ports'
+import { DocHooks, Docs, DocsLimits, DocWriteLock } from '../domain/ports'
 import type { DocumentWrite, RevisionWrite } from '../domain/ports'
 
 /** The actor's membership. Outsiders get not_found so slugs can't be probed. */
@@ -181,6 +181,12 @@ export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, sl
   }))
   if (changed) {
     yield* announceDoc(workspace.id, doc)
+    if (doc.kind === 'spec' && doc.projectId !== null) {
+      // Others (resurfacing, M4 S11) hear of it after the write: a hook never fails or blocks it.
+      yield* (yield* DocHooks).onUpdated({ ...doc, workspaceId: workspace.id }).pipe(
+        Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`[docs] the update hook of ${doc.id} failed`, cause))
+      )
+    }
   }
   return doc
 })

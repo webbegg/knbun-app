@@ -15,6 +15,8 @@ export class IdeaWork extends Context.Service<IdeaWork, {
   readonly candidates: Map<string, readonly string[]>
   /** Ideas with a proposal being accepted or rejected right now: a second decision on any proposal of one is refused (S6). */
   readonly deciding: Set<string>
+  /** When each project was last resurfaced for (epoch ms): at most once per project per hour (S11, D21). */
+  readonly resurfaced: Map<string, number>
 }>()('knbun/ideas/IdeaWork') {
   static readonly layer = Layer.effect(IdeaWork, Effect.gen(function* () {
     const scope = yield* Effect.acquireRelease(Scope.make(), scope => Scope.close(scope, Exit.void))
@@ -27,7 +29,8 @@ export class IdeaWork extends Context.Service<IdeaWork, {
       }),
       settled: () => Effect.suspend(() => Effect.forEach([...running], fiber => Fiber.await(fiber), { discard: true })),
       candidates: new Map(),
-      deciding: new Set()
+      deciding: new Set(),
+      resurfaced: new Map()
     })
   }))
 }

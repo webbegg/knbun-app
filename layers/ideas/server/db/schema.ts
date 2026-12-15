@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 // Relative imports on purpose: drizzle-kit loads schema files without Nuxt aliases.
 import { users } from '../../../auth/server/db/schema'
@@ -98,6 +98,21 @@ export const ideaProposals = sqliteTable('idea_proposals', {
   asideDraft: text('aside_draft')
 }, t => [
   index('idea_proposals_idea_idx').on(t.ideaId, t.round, t.state)
+])
+
+/**
+ * An archived idea resurfaced for a project (M4 S11): one row per pair, kept once dismissed
+ * so the same idea is never suggested for the project again.
+ */
+export const ideaSuggestions = sqliteTable('idea_suggestions', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  ideaId: text('idea_id').notNull().references(() => ideas.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at'),
+  /** Epoch ms; set by Dismiss, and by Reopen (the suggestion has been acted on). */
+  dismissedAt: integer('dismissed_at', { mode: 'number' })
+}, t => [
+  primaryKey({ columns: [t.projectId, t.ideaId] }),
+  index('idea_suggestions_idea_idx').on(t.ideaId)
 ])
 
 /** The thread under a proposal: a person's replies and the agent's answers (S9). */

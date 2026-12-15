@@ -2,7 +2,7 @@ import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { ExtractedReference } from '../../shared/references'
 import type { SessionState } from '#layers/agents/shared/sessions'
-import type { AsideDraft, IdeaDetail, IdeaFilter, IdeaSummary } from '../../shared/domain'
+import type { AsideDraft, IdeaDetail, IdeaFilter, IdeaSuggestion, IdeaSummary } from '../../shared/domain'
 import type { IdeaState, MessageAuthorKind, ProposalKind, ProposalState } from '../../shared/ideas'
 import type { AppliedItem, ProposalPayload } from '../../shared/proposals'
 
@@ -121,6 +121,8 @@ export interface IdeaPatch {
   note?: string | null
   retryAt?: number | null
   archivedReason?: string | null
+  /** The project the next session keeps among its candidates (S11's Reopen). */
+  forcedProjectId?: string | null
 }
 
 /** Ideas with their references, proposals and evaluation (M4 S2). */
@@ -204,6 +206,21 @@ export interface IdeaRepository {
   settleProposal(ideaId: string, proposalId: string, message: NewMessage): Promise<boolean>
   /** Puts a pending current-round proposal aside with its draft (`null`: none), or brings it back (`false`). False when it is not such a proposal. */
   setAside(ideaId: string, proposalId: string, aside: { draft: AsideDraft | null } | false): Promise<boolean>
+  // Resurfacing (M4 S11).
+
+  /** The workspace's archived ideas, the most recently archived first (by `updated_at`), at most `limit`. */
+  recentlyArchived(workspaceId: string, limit: number): Promise<{ id: string, title: string, answer: string | null, archivedReason: string | null }[]>
+  /**
+   * Suggests the archived ideas of the workspace for the project, ignoring pairs already stored
+   * (dismissed ones included). Returns the ideas newly suggested.
+   */
+  addSuggestions(workspaceId: string, projectId: string, ideaIds: readonly string[], at: number): Promise<string[]>
+  /** The project's undismissed suggestions whose idea is still archived, newest suggestion first. */
+  suggestionsFor(projectId: string): Promise<IdeaSuggestion[]>
+  /** Whether the idea is suggested for the project and not dismissed. */
+  hasSuggestion(projectId: string, ideaId: string): Promise<boolean>
+  /** Settles an undismissed suggestion (Dismiss, or a Reopen that acted on it). False if there is none. */
+  dismissSuggestion(projectId: string, ideaId: string, at: number): Promise<boolean>
   submitProposals(ideaId: string, submission: { sessionId: string, answer: string, researchDocId: string, proposals: readonly NewProposal[], at: number }): Promise<boolean>
 }
 

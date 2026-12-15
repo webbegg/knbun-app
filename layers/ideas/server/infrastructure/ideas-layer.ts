@@ -6,6 +6,7 @@ import type { IdeaRepository } from '../domain/ports'
 import { createIdeaRepository } from './idea-repository'
 import { IdeaToolsLive } from './idea-tools'
 import { EvaluationHooksLive } from './evaluation-hooks'
+import { DocHooksLive, ProjectHooksLive } from './resurface-hooks'
 import { IdeaWork } from './idea-work'
 
 /** The live ideas services, over the app's database: the repository and the background work they share. */
@@ -16,9 +17,10 @@ export const IdeasPortsLive = Layer.mergeAll(
 
 /**
  * The ideas services plus what they provide to the agents layer (D2): the `IdeaTools` port
- * its MCP tools call and the `EvaluationHooks` its runner reports to.
+ * its MCP tools call and the `EvaluationHooks` its runner reports to, and to the projects and
+ * docs layers (`ProjectHooks`, `DocHooks`: resurfacing, S11).
  */
-export const IdeasLive = Layer.provideMerge(Layer.mergeAll(IdeaToolsLive, EvaluationHooksLive), IdeasPortsLive)
+export const IdeasLive = Layer.provideMerge(Layer.mergeAll(IdeaToolsLive, EvaluationHooksLive, ProjectHooksLive, DocHooksLive), IdeasPortsLive)
 
 /** Over a given repository, for the use-case tests. */
 export const ideasPortsLayer = (repository: IdeaRepository) => Layer.mergeAll(

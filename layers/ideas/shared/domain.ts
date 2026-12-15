@@ -195,6 +195,22 @@ export const IdeaDetail = Schema.Struct({
 })
 export type IdeaDetail = typeof IdeaDetail.Type
 
+/**
+ * An archived idea resurfaced for a project (S11): what the project page's "Related archived
+ * ideas" shows. Reopen and Dismiss act on `ideaId`.
+ */
+export const IdeaSuggestion = Schema.Struct({
+  ideaId: Schema.String,
+  title: Schema.String,
+  /** The research's one-sentence answer, if the idea was evaluated. */
+  answer: Schema.NullOr(Schema.String),
+  archivedReason: Schema.NullOr(Schema.String),
+  /** Epoch milliseconds: when it was suggested. */
+  createdAt: Schema.Number
+})
+export type IdeaSuggestion = typeof IdeaSuggestion.Type
+export const IdeaSuggestions = Schema.mutable(Schema.Array(IdeaSuggestion))
+
 export interface IdeaFilter {
   state?: typeof IdeaStateSchema.Type
   /** Matched with `LIKE` in the title, the note, and reference titles and URLs. */

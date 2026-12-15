@@ -7,8 +7,8 @@ import { workspaces } from '../../../workspace/server/db/schema'
 import { documents, documentRevisions } from '../../../docs/server/db/schema'
 import { agentSessionActivities, agentSessions } from '../../../agents/server/db/schema'
 import { likePattern } from '../../../docs/shared/domain'
-import { ideaProposalMessages, ideaProposals, ideaReferences, ideas } from '../db/schema'
-import type { IdeaDetail, IdeaFilter, IdeaProposal, IdeaSummary, ProposalMessage } from '../../shared/domain'
+import { ideaProposalMessages, ideaProposals, ideaReferences, ideaSuggestions, ideas } from '../db/schema'
+import type { IdeaDetail, IdeaFilter, IdeaProposal, IdeaSuggestion, IdeaSummary, ProposalMessage } from '../../shared/domain'
 import type { AppliedItem, ProposalPayload, StoredApplied } from '../../shared/proposals'
 import type { IdeaRepository } from '../domain/ports'
 
@@ -218,14 +218,15 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       return row
     },
 
-    async transition(id, from, to, { at, note, retryAt, archivedReason }) {
+    async transition(id, from, to, { at, note, retryAt, archivedReason, forcedProjectId }) {
       const rows = await db.update(ideas)
         .set({
           state: to,
           updatedAt: new Date(at),
           ...note !== undefined && { evaluationNote: note },
           ...retryAt !== undefined && { retryAt },
-          ...archivedReason !== undefined && { archivedReason }
+          ...archivedReason !== undefined && { archivedReason },
+          ...forcedProjectId !== undefined && { forcedProjectId }
         })
         .where(and(eq(ideas.id, id), eq(ideas.state, from)))
         .returning({ id: ideas.id })
@@ -263,6 +264,46 @@ export function createIdeaRepository(db: Db): IdeaRepository {
           AND NOT EXISTS (SELECT 1 FROM idea_proposals p WHERE p.idea_id = i.id AND p.round = i.round AND p.state = 'pending')
         ORDER BY i.updated_at, i.rowid LIMIT ${limit}`)
       return rows.map(row => row.id)
+    },
+
+    async recentlyArchived(workspaceId, limit) {
+      return db.select({ id: ideas.id, title: ideas.title, answer: ideas.answer, archivedReason: ideas.archivedReason }).from(ideas)
+        .where(and(eq(ideas.workspaceId, workspaceId), eq(ideas.state, 'archived')))
+        .orderBy(desc(ideas.updatedAt), desc(sql`${ideas}.rowid`)).limit(limit)
+    },
+
+    async addSuggestions(workspaceId, projectId, ideaIds, at) {
+      const added: string[] = []
+      for (const ideaId of ideaIds) {
+        // Only an archived idea of the workspace; a pair already stored (dismissed or not) stays as it is.
+        const rows = await db.all<{ id: string }>(sql`INSERT INTO idea_suggestions (project_id, idea_id, created_at)
+          SELECT ${projectId}, id, ${at} FROM ideas WHERE id = ${ideaId} AND workspace_id = ${workspaceId} AND state = 'archived'
+          ON CONFLICT DO NOTHING RETURNING idea_id AS id`)
+        added.push(...rows.map(row => row.id))
+      }
+      return added
+    },
+
+    async suggestionsFor(projectId) {
+      const rows = await db.select({
+        ideaId: ideas.id, title: ideas.title, answer: ideas.answer, archivedReason: ideas.archivedReason, createdAt: ideaSuggestions.createdAt
+      }).from(ideaSuggestions).innerJoin(ideas, eq(ideas.id, ideaSuggestions.ideaId))
+        .where(and(eq(ideaSuggestions.projectId, projectId), sql`${ideaSuggestions.dismissedAt} IS NULL`, eq(ideas.state, 'archived')))
+        .orderBy(desc(ideaSuggestions.createdAt), desc(sql`${ideaSuggestions}.rowid`))
+      return rows.map((row): IdeaSuggestion => ({ ...row, createdAt: row.createdAt.getTime() }))
+    },
+
+    async hasSuggestion(projectId, ideaId) {
+      const [row] = await db.select({ ideaId: ideaSuggestions.ideaId }).from(ideaSuggestions)
+        .where(and(eq(ideaSuggestions.projectId, projectId), eq(ideaSuggestions.ideaId, ideaId), sql`${ideaSuggestions.dismissedAt} IS NULL`)).limit(1)
+      return row !== undefined
+    },
+
+    async dismissSuggestion(projectId, ideaId, at) {
+      const rows = await db.update(ideaSuggestions).set({ dismissedAt: at })
+        .where(and(eq(ideaSuggestions.projectId, projectId), eq(ideaSuggestions.ideaId, ideaId), sql`${ideaSuggestions.dismissedAt} IS NULL`))
+        .returning({ ideaId: ideaSuggestions.ideaId })
+      return rows.length === 1
     },
 
     async sessionsOf(id) {

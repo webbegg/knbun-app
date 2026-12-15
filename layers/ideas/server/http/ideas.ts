@@ -14,6 +14,7 @@ import * as Evaluation from '../usecases/evaluation'
 import * as Decide from '../usecases/decide'
 import * as Replies from '../usecases/replies'
 import { keepGuidance } from '../usecases/keep-guidance'
+import * as Resurface from '../usecases/resurface'
 
 /**
  * The signed-in user's id, then `use`, answering domain failures; changes are tagged with the
@@ -42,4 +43,7 @@ export const IdeasHandlers = HttpApiBuilder.group(Api, 'ideas', handlers => Effe
   .handle('aside', ({ params, payload }) => asUser(userId => Replies.putProposalAside(userId, params.slug, params.ideaId, params.proposalId, payload.draft)))
   .handle('unaside', ({ params }) => asUser(userId => Replies.bringProposalBack(userId, params.slug, params.ideaId, params.proposalId)))
   .handle('keep', ({ params, payload }) => asUser(userId => keepGuidance(userId, params.slug, params.ideaId, params.proposalId, payload)))
+  .handle('suggestions', ({ params }) => asUser(userId => Resurface.listSuggestions(userId, params.slug, params.projectId)))
+  .handle('reopenSuggestion', ({ params }) => asUser(userId => Resurface.reopenSuggestedIdea(userId, params.slug, params.projectId, params.ideaId)))
+  .handle('dismissSuggestion', ({ params }) => asUser(userId => Resurface.dismissSuggestion(userId, params.slug, params.projectId, params.ideaId)))
 ))

@@ -13,7 +13,8 @@ import type { ProjectRepository } from '#layers/projects/server/domain/ports'
 import { withoutUndefined } from '#layers/issues/shared/domain'
 import { CreateDocPayload, DocCommentPayload, UpdateDocPayload } from '../../shared/domain'
 import type { CreateDocInput, Doc, DocComment, DocCommentInput, DocFilter, DocRevision, DocRevisionSummary, DocSearchResult, DocSummary, UpdateDocInput } from '../../shared/domain'
-import type { DocCommentRepository, DocCommentsPort, Docs, DocsLimits, DocumentRepository, DocWriteLock } from '../domain/ports'
+import { DocHooks } from '../domain/ports'
+import type { DocCommentRepository, DocCommentsPort, DocHooksShape, Docs, DocsLimits, DocumentRepository, DocWriteLock } from '../domain/ports'
 import { docsPortsLayer } from '../infrastructure/docs-layer'
 import * as UseCases from './docs'
 import * as CommentUseCases from './comments'
@@ -26,6 +27,8 @@ export interface DocDeps {
   comments: DocCommentRepository
   projects: ProjectRepository
   workspaces: WorkspaceRepository
+  /** What the use-cases tell others after a write; the no-op default when not given (M4 S11). */
+  hooks?: DocHooksShape
   /** Defaults to DOCS_PER_WORKSPACE_MAX. */
   maxDocsPerWorkspace?: number
   /** Epoch ms; defaults to Date.now. */
@@ -39,6 +42,7 @@ type Services = Docs | DocCommentsPort | DocsLimits | DocWriteLock | Projects | 
 const run = <A, E>(deps: DocDeps, effect: Effect.Effect<A, E, Services>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
     docsPortsLayer(deps, { maxDocsPerWorkspace: deps.maxDocsPerWorkspace }),
+    deps.hooks === undefined ? Layer.empty : Layer.succeed(DocHooks, deps.hooks),
     Layer.succeed(Projects, Projects.of(effectPort(Effect.succeed(deps.projects)))),
     workspacesLayer(deps.workspaces),
     liveUpdatesFrom({ revoke: () => {}, workspaceEvents: { publish: () => {} }, docsEvents: deps.docsEvents })
