@@ -12,6 +12,7 @@ import { registerLiveHandler } from '#layers/core/app/utils/live'
 export default defineNuxtPlugin({
   name: 'ideas:setup',
   setup() {
+    const nuxtApp = useNuxtApp()
     const route = useRoute()
     const queryCache = useQueryCache()
     const refresh = (slug: string) => queryCache.invalidateQueries({ key: ideaKeys.root(slug) })
@@ -49,7 +50,8 @@ export default defineNuxtPlugin({
     // Notes waiting on this device go out as soon as the browser is back online.
     window.addEventListener('online', () => {
       const slug = route.params.workspace
-      if (typeof slug === 'string' && slug) void ideaQueue(slug).drain()
+      // The store reads the signed-in user, which needs the app's context; an event handler has none.
+      if (typeof slug === 'string' && slug) void nuxtApp.runWithContext(() => ideaQueue(slug).drain())
     })
   }
 })

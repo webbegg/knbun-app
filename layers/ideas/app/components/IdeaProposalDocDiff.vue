@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { wordDiff } from '#layers/ideas/app/utils/word-diff'
+import { DOC_FAILED_MESSAGE, DOC_GONE_MESSAGE, docLoad } from '#layers/ideas/app/utils/doc-load'
 import { DOC_KINDS } from '#layers/docs/shared/domain'
 
 /**
  * One document of an `enrich_project` proposal (M4 S8): the current text beside the proposed one as
  * a word diff (removed words struck through, added words highlighted), or, past 3000 words, links.
- * Says which version it showed through `shown`, so accepting can name it as the base.
+ * Says which version it showed through `shown`, so accepting can name it as the base. A document
+ * that is gone (404) says `null` (accepting then asks to reload); any other failed fetch says
+ * nothing, so Accept and Edit stay off until a retry loads the text.
  */
 const props = defineProps<{
   document: { documentId: string | null, title: string, kind: string, body: string }
@@ -13,13 +16,14 @@ const props = defineProps<{
 const emit = defineEmits<{ shown: [documentId: string, version: number | null] }>()
 
 const { slug } = useCurrentWorkspace()
-const { data: current, error, isPending } = useProposalDocQuery(slug, () => props.document.documentId)
+const { data: current, error, isPending, refetch } = useProposalDocQuery(slug, () => props.document.documentId)
+const load = computed(() => docLoad({ data: current.value, error: error.value }))
 
 // `documentId` null: a new document; nothing is shown against it.
-watch([current, error], () => {
+watch(load, (now) => {
   if (props.document.documentId === null) return
-  if (current.value) emit('shown', props.document.documentId, current.value.version)
-  else if (error.value) emit('shown', props.document.documentId, null)
+  if (now.state === 'loaded') emit('shown', props.document.documentId, now.version)
+  else if (now.state === 'gone') emit('shown', props.document.documentId, null)
 }, { immediate: true })
 
 const diff = computed(() => current.value ? wordDiff(current.value.body, props.document.body) : null)
@@ -50,11 +54,28 @@ const kindLabel = computed(() => DOC_KINDS.find(k => k.value === props.document.
       v-else-if="isPending"
       class="h-16 w-full"
     />
+    <div
+      v-else-if="load.state === 'failed'"
+      class="flex flex-wrap items-center gap-2"
+      role="alert"
+    >
+      <p class="text-small text-error">
+        {{ DOC_FAILED_MESSAGE }}
+      </p>
+      <UButton
+        label="Retry"
+        icon="i-lucide-refresh-cw"
+        size="xs"
+        color="neutral"
+        variant="subtle"
+        @click="refetch()"
+      />
+    </div>
     <p
-      v-else-if="error || !current"
+      v-else-if="!current"
       class="text-small text-error"
     >
-      This document no longer exists. Accepting will ask you to reload.
+      {{ DOC_GONE_MESSAGE }}
     </p>
     <template v-else>
       <p

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   QUEUE_MAX, QUEUE_FULL_MESSAGE, NETWORK_MESSAGE, BUSY_MESSAGE, LOGIN_MESSAGE,
-  addNote, cap, editNote, emptyQueue, failed, loadQueue, next, queueKey, refused, removeNote, saveQueue, sendResult, sent, waitingLabel, waitingCount
+  addNote, cap, editNote, emptyQueue, failed, isForeign, loadQueue, withOwner, next, queueKey, refused, removeNote, saveQueue, sendResult, sent, waitingLabel, waitingCount
 } from './capture-queue'
 import type { QueueState, QueueStorage } from './capture-queue'
 
@@ -247,5 +247,27 @@ describe('captureQueue: storage adapter', () => {
       throw new Error('denied')
     }, setItem: () => {}, removeItem: () => {} }
     expect(loadQueue(storage, 'acme')).toEqual(emptyQueue())
+  })
+})
+
+describe('captureQueue: owner (R1-001)', () => {
+  it('keeps the owner through every step and through storage', () => {
+    const added = addNote(withOwner(emptyQueue(), 'user-a'), draft('one'), key(1))
+    if (!added.ok) throw new Error('refused')
+    const storage = memoryStorage()
+    saveQueue(storage, 'acme', failed(added.state, key(1), { kind: 'network' }))
+    expect(loadQueue(storage, 'acme').owner).toBe('user-a')
+    expect(sent(added.state, key(1)).owner).toBe('user-a')
+    expect(editNote(added.state, key(1), draft('two')).owner).toBe('user-a')
+    expect(refused(added.state, key(1), 'no').owner).toBe('user-a')
+  })
+
+  it('calls a queue foreign unless it is the current user\'s; an empty queue is nobody\'s', () => {
+    const mine = withOwner(queueOf(1), 'user-a')
+    expect(isForeign(mine, 'user-a')).toBe(false)
+    expect(isForeign(mine, 'user-b')).toBe(true)
+    expect(isForeign(mine, null)).toBe(true)
+    expect(isForeign(queueOf(1), 'user-a')).toBe(true)
+    expect(isForeign(withOwner(emptyQueue(), 'user-a'), 'user-b')).toBe(false)
   })
 })

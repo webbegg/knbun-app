@@ -10,6 +10,9 @@ export const BUSY_MESSAGE = 'Not sent yet: knbun is busy. Your note is saved on 
 export const LOGIN_MESSAGE = 'Log in again to send your saved notes.'
 export const QUEUE_FULL_MESSAGE = `This device already holds ${QUEUE_MAX} unsent notes. Send or delete some first.`
 export const REFUSED_MESSAGE = 'knbun did not accept this note.'
+export const FOREIGN_MESSAGE = 'Saved notes from another account are waiting on this device.'
+/** A send that has not answered by then counts as a network failure, so one hung request never blocks the queue. */
+export const SEND_TIMEOUT_MS = 20_000
 const EMPTY_NOTE_MESSAGE = 'Write a note'
 
 export interface QueueReference { url: string, title?: string }
@@ -28,8 +31,11 @@ export interface QueuedNote {
   message?: string
 }
 
-/** The serialisable state stored under `knbun:idea-queue:<slug>`, oldest note first. */
-export interface QueueState { items: QueuedNote[] }
+/**
+ * The serialisable state stored under `knbun:idea-queue:<slug>`, oldest note first. `owner` is the
+ * id of the user who queued the notes: they are private, so only that user's session sends them.
+ */
+export interface QueueState { items: QueuedNote[], owner?: string }
 
 export const emptyQueue = (): QueueState => ({ items: [] })
 
@@ -42,7 +48,7 @@ export type AddResult
 
 const replace = (state: QueueState, clientKey: string, change: (item: QueuedNote) => QueuedNote): QueueState =>
   state.items.some(item => item.clientKey === clientKey)
-    ? { items: state.items.map(item => item.clientKey === clientKey ? change(item) : item) }
+    ? { ...state, items: state.items.map(item => item.clientKey === clientKey ? change(item) : item) }
     : state
 
 const cleanReferences = (references: readonly QueueReference[]): QueueReference[] => references
@@ -55,8 +61,19 @@ export function addNote(state: QueueState, draft: NoteDraft, clientKey: string):
   const note = draft.note.trim()
   if (note === '') return { ok: false, reason: 'empty', message: EMPTY_NOTE_MESSAGE }
   if (state.items.length >= QUEUE_MAX) return { ok: false, reason: 'full', message: QUEUE_FULL_MESSAGE }
-  return { ok: true, state: { items: [...state.items, { clientKey, note, references: cleanReferences(draft.references), status: 'waiting' }] } }
+  return { ok: true, state: { ...state, items: [...state.items, { clientKey, note, references: cleanReferences(draft.references), status: 'waiting' }] } }
 }
+
+/** Stamp the queue with the user it belongs to. */
+export const withOwner = (state: QueueState, owner: string): QueueState => ({ ...state, owner })
+
+/**
+ * Notes that are not the current user's: they wait on this device but are never sent, shown or
+ * edited by this session. An empty queue belongs to nobody; a queue with no owner (written before
+ * owners existed) or a signed-out session counts as foreign, so the notes stay private.
+ */
+export const isForeign = (state: QueueState, userId: string | null): boolean =>
+  state.items.length > 0 && (userId === null || state.owner !== userId)
 
 /**
  * The note to send now: the oldest one that is not refused. A refused note does not block the ones
@@ -71,7 +88,7 @@ export function next(state: QueueState): QueuedNote | null {
 /** The note was accepted (a 200 for a key knbun already holds counts): drop it. Repeating this changes nothing. */
 export function sent(state: QueueState, clientKey: string): QueueState {
   return state.items.some(item => item.clientKey === clientKey)
-    ? { items: state.items.filter(item => item.clientKey !== clientKey) }
+    ? { ...state, items: state.items.filter(item => item.clientKey !== clientKey) }
     : state
 }
 
@@ -168,7 +185,8 @@ export function loadQueue(storage: QueueStorage, slug: string): QueueState {
       seen.add(item.clientKey)
       valid.push(item)
     }
-    return { items: valid.slice(0, QUEUE_MAX) }
+    const owner = isRecord(parsed) && typeof parsed.owner === 'string' && parsed.owner !== '' ? parsed.owner : undefined
+    return { ...owner !== undefined && { owner }, items: valid.slice(0, QUEUE_MAX) }
   } catch {
     return emptyQueue()
   }

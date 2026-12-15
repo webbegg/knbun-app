@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { FOREIGN_MESSAGE } from '#layers/ideas/app/utils/capture-queue'
 import type { QueuedNote } from '#layers/ideas/app/utils/capture-queue'
 
 /**
  * The notes kept on this device (M4 S7): how many wait to send, why the oldest has not gone out,
- * "Send now", and each note with its refusal, to edit or delete.
+ * "Send now", and each note with its refusal, to edit or delete. Notes saved by another account
+ * are only counted and can be deleted: they are private, so they are never shown or sent.
  */
 const props = withDefaults(defineProps<{ canEdit?: boolean }>(), { canEdit: true })
 const emit = defineEmits<{ edit: [item: QueuedNote] }>()
@@ -19,7 +21,17 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
     aria-label="Notes kept on this device"
     class="space-y-2 rounded-md border border-default p-3"
   >
-    <div class="flex items-center justify-between gap-2">
+    <p
+      v-if="queue.foreign.value"
+      class="text-small text-warning"
+      role="alert"
+    >
+      {{ FOREIGN_MESSAGE }}
+    </p>
+    <div
+      v-else
+      class="flex items-center justify-between gap-2"
+    >
       <p
         class="text-small font-medium text-highlighted"
         role="status"
@@ -38,7 +50,7 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
       />
     </div>
     <p
-      v-if="queue.problem.value"
+      v-if="queue.problem.value && !queue.foreign.value"
       class="text-small text-warning"
       role="alert"
     >
@@ -59,10 +71,16 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
       >
         <div class="min-w-0 flex-1">
           <p class="truncate text-small text-highlighted">
-            {{ excerpt(item.note) }}
+            {{ queue.foreign.value ? 'A saved note' : excerpt(item.note) }}
           </p>
           <p
-            v-if="item.status === 'refused'"
+            v-if="queue.foreign.value"
+            class="text-mini text-muted"
+          >
+            Not sent from this account
+          </p>
+          <p
+            v-else-if="item.status === 'refused'"
             class="text-mini text-error"
           >
             Not accepted: {{ item.message }}
@@ -75,7 +93,7 @@ const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== 
           </p>
         </div>
         <UButton
-          v-if="props.canEdit"
+          v-if="props.canEdit && !queue.foreign.value"
           icon="i-lucide-pencil"
           size="xs"
           color="neutral"
