@@ -1,0 +1,30 @@
+# Keeps the GitHub Actions and the npm packages current. Each update is a pull
+# request through the same checks as any other. The cooldown waits a week after
+# a release before proposing it: hijacked versions are usually caught and
+# yanked within days.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # Minor and patch bumps in one pull request; majors one by one.
+    groups:
+      packages:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore(deps)

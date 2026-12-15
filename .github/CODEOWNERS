@@ -1,0 +1,21 @@
+# Who must approve a pull request (with branch protection's "Require review
+# from Code Owners"). Later lines win over earlier ones for the same file.
+# Owners need write access to the repository, or GitHub ignores the line.
+
+# Everything.
+*                                   @webbegg
+
+# What runs on CI, decides which code is built, holds stored data, or guards
+# who can do what. Keep this list to people trusted with releases, even when
+# the line above grows.
+/.github/                           @webbegg
+/package.json                       @webbegg
+/pnpm-lock.yaml                     @webbegg
+/pnpm-workspace.yaml                @webbegg
+/nuxt.config.ts                     @webbegg
+/layers/*/nuxt.config.ts            @webbegg
+/drizzle.config.ts                  @webbegg
+/layers/core/server/db/             @webbegg
+/layers/auth/                       @webbegg
+/layers/agents/                     @webbegg
+/layers/members/                    @webbegg
