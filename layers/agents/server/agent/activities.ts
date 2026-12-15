@@ -55,7 +55,7 @@ export function actionLabel(name: string, input: unknown, cwd?: string): string 
 /** Plain reasons for the SDK's assistant-message errors. */
 const ASSISTANT_ERRORS: Record<string, string> = {
   authentication_failed: 'Claude rejected the login or API key',
-  oauth_org_not_allowed: 'This Claude login\'s organization is not allowed',
+  oauth_org_not_allowed: 'This Claude account\'s organization is not allowed',
   billing_error: 'Claude billing failed for this login or key',
   rate_limit: 'Claude usage limit reached',
   overloaded: 'Claude is overloaded; try again later',
