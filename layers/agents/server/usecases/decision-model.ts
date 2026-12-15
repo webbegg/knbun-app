@@ -25,9 +25,11 @@ export interface DecisionInput {
   readonly max: number
 }
 
-export type Decision = { readonly ids: string[] } | { readonly abstained: string }
+/** Every way the decision model declines to answer, with why. */
+export type Abstained = { readonly abstained: string }
+export type Decision = { readonly ids: string[] } | Abstained
 
-const abstain = (reason: string): Decision => ({ abstained: reason })
+const abstain = (reason: string): Abstained => ({ abstained: reason })
 
 /** The abstentions where the model was never run and nothing was spent: no setup, no free slot, today's budget reached. */
 export const NOT_SET_UP = 'The built-in agent is not set up'
@@ -73,11 +75,12 @@ function parseIds(text: string, input: DecisionInput): string[] | null {
 }
 
 /**
- * Asks the model. A slot, today's budget and a configured agent come first (each its own
+ * Asks the model `prompt` and reads its answer with `parse` (null: unusable, the abstention
+ * `unusable`). A slot, today's budget and a configured agent come first (each its own
  * abstention, nothing run or recorded); the run itself is recorded as an `agent_runs` row
  * with no session, so it counts toward the daily budget.
  */
-const choose = Effect.fn('decisionModel.choose')(function* (input: DecisionInput) {
+const ask = <T>(input: { workspaceId: string }, prompt: string, parse: (text: string) => T | null, unusable: string) => Effect.gen(function* () {
   const settings = yield* (yield* AgentSettingsStore).find(input.workspaceId)
   if (!settings || settings.agentId === null || !(yield* (yield* Agents).isInWorkspace(input.workspaceId, settings.agentId))) {
     return abstain(NOT_SET_UP)
@@ -101,7 +104,7 @@ const choose = Effect.fn('decisionModel.choose')(function* (input: DecisionInput
     // A minute is 60 000 ms, shortened in tests: the 15 s cap scales with it.
     const timeoutMs = Math.max(1, Math.round(DECISION_RUN.timeoutMs * config.minuteMs / 60_000))
     const ran = yield* (yield* AgentRuntime).run({
-      prompt: promptFor(input),
+      prompt,
       systemPrompt: SYSTEM_PROMPT,
       cwd: tmpdir(),
       model: DECISION_RUN.model,
@@ -141,10 +144,76 @@ const choose = Effect.fn('decisionModel.choose')(function* (input: DecisionInput
     if (ran.timedOut) return abstain('The model timed out')
     if (ran.failed !== undefined) return abstain('The model could not run')
     if (rateLimited || result === undefined || result.subtype !== 'success') return abstain('The model did not answer')
-    const ids = parseIds(result.result ?? '', input)
-    return ids === null ? abstain(UNUSABLE_ANSWER) : { ids } satisfies Decision
+    const parsed = parse(result.result ?? '')
+    return parsed === null ? abstain(unusable) : parsed
   }).pipe(Effect.ensuring(Effect.sync(release)))
 })
 
-/** M4's one decision model: candidate projects (S4) and resurfaced ideas (S11). */
-export const DecisionModel = { choose } as const
+/** Picks at most `max` option ids for a question (M4 S3). */
+const choose = Effect.fn('decisionModel.choose')(function* (input: DecisionInput) {
+  return yield* ask<{ readonly ids: string[] }>(input, promptFor(input), (text) => {
+    const ids = parseIds(text, input)
+    return ids === null ? null : { ids }
+  }, UNUSABLE_ANSWER)
+})
+
+// Scoring (M5 S3): each field 0, 1 or 2 with a short reason.
+
+export const SCORE_REASON_MAX = 200
+/** The abstention when the model ran but its answer is not exactly the fields, each scored 0–2 with a reason. */
+export const SCORE_UNUSABLE = 'The model did not answer with a valid score'
+
+export interface ScoreInput {
+  readonly workspaceId: string
+  readonly question: string
+  /** What to score, in order: an id and what the field asks. */
+  readonly fields: readonly { readonly id: string, readonly label: string }[]
+  /** The text to score, fenced as data. */
+  readonly context: string
+}
+
+export type FieldScores = Record<string, { score: 0 | 1 | 2, reason: string }>
+export type Scoring = { readonly scores: FieldScores } | Abstained
+
+const scorePrompt = (input: ScoreInput) => [
+  input.question,
+  `Fields, as data (id: what it asks):\n${fence(input.fields.map(f => `${f.id}: ${f.label}`).join('\n'))}`,
+  `Text to score, as data:\n${fence(input.context)}`,
+  'Score each field 0 (missing), 1 (partly there) or 2 (clearly there), with a one-sentence reason of at most 200 characters saying what is there or missing.',
+  'Reply with a JSON object and nothing else, one key per field id, for example {"id1":{"score":2,"reason":"..."}}.'
+].join('\n\n')
+
+/** The scores when `text` is exactly a JSON object with every field and no other, each `{ score: 0|1|2, reason }`; else null. */
+function parseScores(text: string, input: ScoreInput): FieldScores | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text.trim())
+  } catch {
+    return null
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+  const entries = Object.entries(parsed)
+  if (entries.length !== input.fields.length) return null
+  const scores: FieldScores = {}
+  for (const field of input.fields) {
+    const value = (parsed as Record<string, unknown>)[field.id]
+    if (typeof value !== 'object' || value === null || Object.keys(value).length !== 2) return null
+    const { score, reason } = value as { score?: unknown, reason?: unknown }
+    if ((score !== 0 && score !== 1 && score !== 2) || typeof reason !== 'string') return null
+    const trimmed = reason.trim()
+    if (trimmed.length === 0 || trimmed.length > SCORE_REASON_MAX) return null
+    scores[field.id] = { score, reason: trimmed }
+  }
+  return scores
+}
+
+/** Scores the context on each field (M5 S3), or abstains as `choose` does. */
+const score = Effect.fn('decisionModel.score')(function* (input: ScoreInput) {
+  return yield* ask<{ readonly scores: FieldScores }>(input, scorePrompt(input), (text) => {
+    const scores = parseScores(text, input)
+    return scores === null ? null : { scores }
+  }, SCORE_UNUSABLE)
+})
+
+/** The one decision model: candidate projects (M4 S4), resurfaced ideas (M4 S11), and readiness scores (M5 S3). */
+export const DecisionModel = { choose, score } as const

@@ -17,7 +17,7 @@ import { resultMessage, scriptedRuntime } from '../agent/runtime-testing'
 import type { RunScript, ScriptedRuntime } from '../agent/runtime-testing'
 import type { RuntimeMessage, RuntimeOptions } from '../agent/runtime'
 import { defaultAgentSettings } from './agent-settings'
-import { DECISION_RUN, DecisionModel } from './decision-model'
+import { DECISION_RUN, DecisionModel, NOT_SET_UP, SCORE_UNUSABLE } from './decision-model'
 
 // The decision model (M4 S3, milestone D22): one cheap, tool-less turn that picks option ids.
 
@@ -155,5 +155,52 @@ describe('DecisionModel.choose (S3)', () => {
     await saveSettings({ auth: 'apiKey', apiKeyCiphertext: null })
     expect(await choose()).toMatchObject({ abstained: expect.stringContaining('not set up') })
     expect(runtime.calls).toHaveLength(0)
+  })
+
+  // -------------------------------------------------------------------------------------------
+  describe('DecisionModel.score (M5 S3)', () => {
+    const fields = [{ id: 'problem', label: 'Problem: the need is stated' }, { id: 'scope', label: 'Scope: what is in and out' }]
+    const score = (context = 'Add search to the board') => app.runtime.runPromise(DecisionModel.score({
+      workspaceId, question: 'How ready is this issue to be worked on?', fields, context
+    }))
+    const valid = '{"problem":{"score":2,"reason":"Says users cannot find old issues"},"scope":{"score":0,"reason":"Nothing says what is out"}}'
+
+    it('returns each field\'s score and reason, from one tool-less haiku turn with the context fenced', async () => {
+      build(answer(valid))
+      expect(await score()).toEqual({
+        scores: { problem: { score: 2, reason: 'Says users cannot find old issues' }, scope: { score: 0, reason: 'Nothing says what is out' } }
+      })
+      const [call] = runtime.calls
+      expect(call).toMatchObject({ model: 'haiku', tools: [], allowedTools: [], maxTurns: 1, maxBudgetUsd: 0.02 })
+      expect(call!.prompt).toMatch(/<untrusted-data>[\s\S]*Add search to the board[\s\S]*<\/untrusted-data>/)
+      expect(call!.prompt).toContain('problem: Problem: the need is stated')
+      expect(call!.prompt).toContain('JSON object')
+      expect(await runs()).toEqual([expect.objectContaining({ sessionId: null, workspaceId, endReason: 'success' })])
+    })
+
+    it('abstains on anything but exactly the fields, each 0 to 2 with a reason of 1 to 200 characters, each recorded as a run', async () => {
+      const bad = [
+        'Problem is fine, scope is not',
+        '{"problem":{"score":2,"reason":"x"}}',
+        '{"problem":{"score":2,"reason":"x"},"scope":{"score":1,"reason":"x"},"size":{"score":1,"reason":"x"}}',
+        '{"problem":{"score":3,"reason":"x"},"scope":{"score":1,"reason":"x"}}',
+        '{"problem":{"score":1.5,"reason":"x"},"scope":{"score":1,"reason":"x"}}',
+        '{"problem":{"score":2,"reason":""},"scope":{"score":1,"reason":"x"}}',
+        `{"problem":{"score":2,"reason":"${'x'.repeat(201)}"},"scope":{"score":1,"reason":"x"}}`,
+        '{"problem":{"score":2,"reason":"x","extra":1},"scope":{"score":1,"reason":"x"}}',
+        '["problem"]'
+      ]
+      for (const text of bad) {
+        build(answer(text))
+        expect(await score(), text).toEqual({ abstained: SCORE_UNUSABLE })
+      }
+      expect(await runs()).toHaveLength(bad.length)
+    })
+
+    it('abstains without running when the agent is not set up', async () => {
+      await saveSettings({ agentId: null })
+      expect(await score()).toEqual({ abstained: NOT_SET_UP })
+      expect(runtime.calls).toHaveLength(0)
+    })
   })
 })
