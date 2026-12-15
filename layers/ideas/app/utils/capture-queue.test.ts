@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   QUEUE_MAX, QUEUE_FULL_MESSAGE, NETWORK_MESSAGE, BUSY_MESSAGE, LOGIN_MESSAGE,
-  addNote, cap, editNote, emptyQueue, failed, isForeign, loadQueue, mergeQueues, withOwner, next, queueKey, refused, removeNote, saveQueue, sendResult, sent, waitingLabel, waitingCount
+  addNote, cap, editNote, emptyQueue, failed, isForeign, loadQueue, mergeQueues, ownedByOther, withOwner, next, queueKey, refused, removeNote, saveQueue, sendResult, sent, waitingLabel, waitingCount
 } from './capture-queue'
 import type { QueueState, QueueStorage } from './capture-queue'
 
@@ -308,5 +308,14 @@ describe('captureQueue: owner (R1-001)', () => {
     expect(isForeign(mine, null)).toBe(true)
     expect(isForeign(queueOf(1), 'user-a')).toBe(true)
     expect(isForeign(withOwner(emptyQueue(), 'user-a'), 'user-b')).toBe(false)
+  })
+
+  it('says notes are another account\'s only when a signed-in user is not their owner (round-2 R4-001)', () => {
+    const mine = withOwner(queueOf(1), 'user-a')
+    expect(ownedByOther(mine, 'user-b')).toBe(true)
+    expect(ownedByOther(mine, 'user-a')).toBe(false)
+    expect(ownedByOther(mine, null)).toBe(false)
+    expect(ownedByOther(queueOf(1), 'user-a')).toBe(false)
+    expect(ownedByOther(withOwner(emptyQueue(), 'user-a'), 'user-b')).toBe(false)
   })
 })

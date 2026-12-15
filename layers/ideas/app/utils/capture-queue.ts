@@ -82,6 +82,14 @@ export const isForeign = (state: QueueState, userId: string | null): boolean =>
   state.items.length > 0 && (userId === null || state.owner !== userId)
 
 /**
+ * The notes belong to another signed-in account: only then may this session delete them unread.
+ * Signed out, or with no owner yet, they may be the person's own (a 401 signs them out), so they
+ * are never offered for deletion as someone else's.
+ */
+export const ownedByOther = (state: QueueState, userId: string | null): boolean =>
+  userId !== null && state.items.length > 0 && state.owner !== undefined && state.owner !== userId
+
+/**
  * This tab's queue joined with what storage now holds, for the first write after storage refused
  * some: storage's order first, then the notes only this tab has. This tab's copy wins for a key both
  * hold. `removed` are the keys this tab sent or deleted meanwhile: storage still has them, and they

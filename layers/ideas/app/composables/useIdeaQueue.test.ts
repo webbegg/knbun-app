@@ -240,6 +240,20 @@ describe('ideaQueue: whose notes they are (R1-001)', () => {
     expect(sentNotes()).toEqual(['mine'])
   })
 
+  it('never deletes a person\'s own notes: not while signed out, not once the owner is back (round-2 R4-001)', async () => {
+    const slug = freshSlug()
+    stored(slug, 'user-a', ['my unsent note'])
+    user = null
+    const store = ideaQueue(slug)
+    store.clear()
+    expect(store.view.state.items.map(i => i.note)).toEqual(['my unsent note'])
+    user = { id: 'user-a' }
+    store.clear()
+    expect(JSON.parse(data.get(queueKey(slug))!).items).toHaveLength(1)
+    await store.drain()
+    expect(sentNotes()).toEqual(['my unsent note'])
+  })
+
   it('words the refusal so a person knows the way out', () => {
     expect(FOREIGN_MESSAGE).toBe('Saved notes from another account are waiting on this device. Delete them to capture here.')
   })

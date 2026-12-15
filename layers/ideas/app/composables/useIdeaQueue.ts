@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import {
   FOREIGN_MESSAGE, LOGIN_MESSAGE, SEND_TIMEOUT_MS,
-  addNote, editNote, emptyQueue, isForeign, loadQueue, mergeQueues, next, queueKey, removeNote, saveQueue, sendResult, waitingLabel, withOwner
+  addNote, editNote, emptyQueue, isForeign, loadQueue, mergeQueues, next, ownedByOther, queueKey, removeNote, saveQueue, sendResult, waitingLabel, withOwner
 } from '#layers/ideas/app/utils/capture-queue'
 import type { NoteDraft, QueuedNote, QueueState, SendResult } from '#layers/ideas/app/utils/capture-queue'
 
@@ -200,8 +200,11 @@ function createStore(slug: string): QueueStore {
     remove(clientKey) {
       update(state => removeNote(state, clientKey))
     },
+    /** Delete another signed-in account's notes, unread. Never the person's own (signed out included). */
     clear() {
-      update(state => state.items.length === 0 ? state : emptyQueue())
+      refresh()
+      if (!ownedByOther(view.state, userId())) return
+      update(state => ownedByOther(state, userId()) ? emptyQueue() : state)
     },
     drain
   }
@@ -233,7 +236,7 @@ export function useIdeaQueue(slug: MaybeRefOrGetter<string>) {
   return {
     items,
     /** The notes belong to another account: they wait here, unread and never sent, until deleted. */
-    foreign: computed(() => isForeign(store.value.view.state, user.value?.id ?? null)),
+    foreign: computed(() => ownedByOther(store.value.view.state, user.value?.id ?? null)),
     /** "N notes waiting to send" while any wait. */
     label: computed(() => waitingLabel(store.value.view.state)),
     /** Why the oldest waiting note has not gone out (the network, a busy server, a login). */
