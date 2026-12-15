@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
@@ -78,13 +78,34 @@ describe('the code host', () => {
     expect(pushed.reason).not.toContain('--git-dir')
   })
 
-  it('finds the PR gh already opened for the branch when creating it again fails (a retry after a crash)', async () => {
+  /** A gh whose `pr create` fails with `createError`, and whose `pr view` records its arguments and prints `viewJson`. */
+  function fakeGh(createError: string, viewJson: string) {
     const gh = join(root, 'gh')
-    writeFileSync(gh, '#!/bin/sh\nif [ "$2" = view ]; then printf \'%s\\n\' "$@" > ' + join(root, 'view-args') + '; echo https://github.com/acme/app/pull/9; exit 0; fi\necho "a pull request for branch already exists" >&2\nexit 1\n')
+    writeFileSync(gh, `#!/bin/sh\nif [ "$2" = view ]; then printf '%s\\n' "$@" > ${join(root, 'view-args')}; echo '${viewJson}'; exit 0; fi\necho "${createError}" >&2\nexit 1\n`)
     chmodSync(gh, 0o755)
-    const host = makeCodeHost({ gh, env: process.env })
-    expect(await Effect.runPromise(host.openPr({ repoUrl: 'https://github.com/acme/app.git', branch: 'knbun/eng-1-abc123', title: 't', body: 'b' }))).toBe('https://github.com/acme/app/pull/9')
-    expect(readFileSync(join(root, 'view-args'), 'utf8').trim().split('\n')).toEqual(['pr', 'view', 'knbun/eng-1-abc123', '--repo', 'github.com/acme/app', '--json', 'url', '--jq', '.url'])
+    return makeCodeHost({ gh, env: process.env })
+  }
+  const pr = { repoUrl: 'https://github.com/acme/app.git', branch: 'knbun/eng-1-abc123', title: 't', body: 'b' }
+
+  it('finds the open PR gh already opened for the branch when creating it again says it exists (a retry after a crash)', async () => {
+    const host = fakeGh('a pull request for branch "knbun/eng-1-abc123" into branch "main" already exists:', '{"url":"https://github.com/acme/app/pull/9","state":"OPEN"}')
+    expect(await Effect.runPromise(host.openPr(pr))).toBe('https://github.com/acme/app/pull/9')
+    expect(readFileSync(join(root, 'view-args'), 'utf8').trim().split('\n')).toEqual(['pr', 'view', 'knbun/eng-1-abc123', '--repo', 'github.com/acme/app', '--json', 'url,state'])
+  })
+
+  it('never takes a closed or merged PR for the branch as the one opened (review follow-up)', async () => {
+    for (const state of ['CLOSED', 'MERGED']) {
+      const host = fakeGh('a pull request for branch already exists', `{"url":"https://github.com/acme/app/pull/9","state":"${state}"}`)
+      const failure = await Effect.runPromise(Effect.flip(host.openPr(pr)))
+      expect(failure.reason).toContain('already exists')
+    }
+  })
+
+  it('looks for an existing PR only when gh says one exists, not after any failure (review follow-up)', async () => {
+    const host = fakeGh('HTTP 401: Bad credentials', '{"url":"https://github.com/acme/app/pull/9","state":"OPEN"}')
+    const failure = await Effect.runPromise(Effect.flip(host.openPr(pr)))
+    expect(failure.reason).toContain('Bad credentials')
+    expect(existsSync(join(root, 'view-args'))).toBe(false)
   })
 
   it('fails with git\'s or gh\'s own message, and when gh prints no PR URL', async () => {

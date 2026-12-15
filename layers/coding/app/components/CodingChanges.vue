@@ -2,7 +2,7 @@
 import { isFinalSessionState } from '#layers/agents/shared/sessions'
 import type { SessionDetail } from '#layers/agents/shared/sessions'
 import { PR_BODY_MAX, PR_TITLE_MAX } from '#layers/coding/shared/api'
-import { FILE_STATUS_DISPLAY, patchLines } from '#layers/coding/app/utils/coding-display'
+import { FILE_STATUS_DISPLAY, patchLines, unseenFilesNote } from '#layers/coding/app/utils/coding-display'
 
 /**
  * A coding session's Changes (M6 S5, S6): its working copy against the commit it started from,
@@ -20,6 +20,7 @@ const { openPr, discard } = useCodingActions(slug)
 watch(() => [props.session.activities.length, props.session.running], () => void refetch())
 
 const ended = computed(() => isFinalSessionState(props.session.state))
+const unseenNote = computed(() => unseenFilesNote(diff.value?.files.length ?? 0))
 const canAct = computed(() => props.canManage && !ended.value && diff.value?.open === true)
 const blocked = computed(() => props.session.running
   ? 'The agent is still working'
@@ -241,6 +242,13 @@ registerCommands('coding:session', () => ({
         </div>
       </form>
 
+      <UAlert
+        v-if="diff.open && unseenNote"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-eye-off"
+        :description="unseenNote"
+      />
       <p
         v-if="diff.open && diff.files.length === 0"
         class="text-small text-muted"
@@ -294,12 +302,6 @@ registerCommands('coding:session', () => ({
               :class="['px-2 whitespace-pre', LINE_CLASS[line.kind]]"
             >{{ line.text }}</div></pre>
           </details>
-        </li>
-        <li
-          v-if="diff.omitted > 0"
-          class="px-2 text-small text-muted"
-        >
-          And {{ diff.omitted }} more file{{ diff.omitted === 1 ? '' : 's' }}, counted above but not shown. A missing <code>.gitignore</code> entry (such as <code>node_modules/</code>) often explains this.
         </li>
       </ul>
     </template>

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { FILE_STATUS_DISPLAY, codingStart, patchLines } from './coding-display'
+import { DIFF_FILES_MAX } from '#layers/coding/shared/api'
+import { FILE_STATUS_DISPLAY, codingStart, patchLines, unseenFilesNote } from './coding-display'
+
+describe('the unseen files note', () => {
+  it('says nothing while every patch is shown, and warns that Open PR commits the files listed without one (review follow-up)', () => {
+    expect(unseenFilesNote(0)).toBeNull()
+    expect(unseenFilesNote(DIFF_FILES_MAX)).toBeNull()
+    expect(unseenFilesNote(DIFF_FILES_MAX + 1)).toBe(`1 file past the first ${DIFF_FILES_MAX} is listed without its changes, and Open PR commits it too. A missing .gitignore entry (such as node_modules/) often explains this.`)
+    expect(unseenFilesNote(DIFF_FILES_MAX + 40)).toMatch(/^40 files past the first \d+ are listed without their changes, and Open PR commits them too\./)
+  })
+})
 
 describe('patchLines', () => {
   it('shows hunks, added, removed and context lines, without git\'s file header', () => {

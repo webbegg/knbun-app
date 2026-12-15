@@ -50,6 +50,16 @@ function lastLine(error: unknown, program: string): string {
   return typeof failure.code === 'number' ? `${program} exited with code ${failure.code}` : `${program} could not run`
 }
 
+/** The URL in gh's `--json url,state` answer when the PR is open; null otherwise. */
+function openPrUrl(out: string): string | null {
+  try {
+    const pr = JSON.parse(out) as { url?: unknown, state?: unknown }
+    return pr.state === 'OPEN' && typeof pr.url === 'string' && /^https:\/\/\S+$/.test(pr.url) ? pr.url : null
+  } catch {
+    return null
+  }
+}
+
 export function makeCodeHost(config: { transport?: Transport, gh?: string, env?: NodeJS.ProcessEnv, timeoutMs?: number } = {}): Context.Service.Shape<typeof CodeHost> {
   const transport = config.transport ?? { remote: (url: string) => url, allowProtocol: PRODUCTION_PROTOCOLS }
   const env = codeHostEnv(config.env, transport.allowProtocol)
@@ -80,12 +90,18 @@ export function makeCodeHost(config: { transport?: Transport, gh?: string, env?:
         try: () => run(gh, ['pr', 'create', '--draft', '--repo', repo, '--head', branch, '--title', title, '--body', body], tmpdir()),
         catch: error => new CodeHostFailed({ reason: `gh could not open the PR: ${lastLine(error, 'gh')}` })
       }).pipe(
-        // A PR gh opened for this branch on an earlier press (knbun stopped before recording it) is
-        // the PR: the branch is knbun's own.
-        Effect.catch(failure => Effect.tryPromise({
-          try: () => run(gh, ['pr', 'view', branch, '--repo', repo, '--json', 'url', '--jq', '.url'], tmpdir()),
-          catch: () => failure
-        }).pipe(Effect.flatMap(out => urlIn(out) === undefined ? Effect.fail(failure) : Effect.succeed(out))))
+        // When gh says a PR for the branch exists, the open one gh made on an earlier press (knbun
+        // stopped before recording it) is the PR: the branch is knbun's own. A closed or merged
+        // one is not, and no other failure is looked past.
+        Effect.catch(failure => !/already exists/i.test(failure.reason)
+          ? Effect.fail(failure)
+          : Effect.tryPromise({
+              try: () => run(gh, ['pr', 'view', branch, '--repo', repo, '--json', 'url,state'], tmpdir()),
+              catch: () => failure
+            }).pipe(Effect.flatMap((out) => {
+              const found = openPrUrl(out)
+              return found === null ? Effect.fail(failure) : Effect.succeed(found)
+            })))
       )
       const url = urlIn(created)
       if (url === undefined) {

@@ -25,8 +25,6 @@ export interface ChangeSummary {
 
 export interface WorkingCopyDiff {
   readonly files: CodingDiffFile[]
-  /** Changed files past `DIFF_FILES_MAX`, counted in `totals` but not listed. */
-  readonly omitted: number
   readonly totals: ChangeSummary
 }
 
@@ -134,7 +132,18 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
     // system's git config is read, so none of their filters (git-lfs and the like) can be picked
     // by a `.gitattributes` the agent wrote. The commit's identity comes in the environment.
     const isolated = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-    return (args: string[], options: Parameters<typeof git>[2] = {}) => git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], { ...options, env: { ...isolated, ...options.env } })
+    return async (args: string[], options: Parameters<typeof git>[2] = {}) => {
+      try {
+        return await git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], { ...options, env: { ...isolated, ...options.env } })
+      } catch (error) {
+        // A git stopped on timeout can't remove the index lock it held, and every later git on
+        // the working copy would fail on it. Only knbun runs git here (the sandbox can't write
+        // the checkout), and a git that can't take the lock fails at once rather than waiting
+        // long enough to be stopped, so the lock is the stopped git's.
+        if ((error as { killed?: boolean }).killed) await rm(join(gitDir, 'index.lock'), { force: true })
+        throw error
+      }
+    }
   }
   const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '-M']
 
@@ -206,12 +215,15 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
           if (!file) continue
           Object.assign(file, added === '-' ? { binary: true } : { insertions: Number(added) || 0, deletions: Number(removed) || 0 })
         }
-        // Totals count every file; at most DIFF_FILES_MAX are listed (setup's untracked output
-        // can be thousands), the rest only counted.
+        // Every file is listed, as Open PR commits every one (D8); patches are read for the first
+        // DIFF_FILES_MAX only (setup's untracked output can be thousands), the rest too large.
         const totals = files.reduce((sum, f) => ({ files: sum.files + 1, insertions: sum.insertions + f.insertions, deletions: sum.deletions + f.deletions }), { files: 0, insertions: 0, deletions: 0 })
-        const listed = files.slice(0, DIFF_FILES_MAX)
-        for (const file of listed) {
+        for (const [index, file] of files.entries()) {
           if (file.binary) continue
+          if (index >= DIFF_FILES_MAX) {
+            file.tooLarge = true
+            continue
+          }
           try {
             file.patch = await inCopy(['diff', ...DIFF, copy.base, '--', ...file.oldPath === null ? [] : [file.oldPath], file.path], { maxBuffer: PATCH_MAX, raw: true })
           } catch (error) {
@@ -219,7 +231,7 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
             file.tooLarge = true
           }
         }
-        return { files: listed, omitted: files.length - listed.length, totals }
+        return { files, totals }
       },
       catch: failed('Could not read the changes')
     }),

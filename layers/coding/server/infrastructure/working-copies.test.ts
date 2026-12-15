@@ -101,7 +101,7 @@ describe('working copies', () => {
   it('shows each changed file with its status and patch: added, modified, deleted, renamed, binary, too large (M6 S5)', async () => {
     push({ 'old-name.txt': 'one\ntwo\nthree\nfour\n', 'gone.txt': 'bye\n' })
     const { copy, checkoutPath } = await freshCopy()
-    expect(await Effect.runPromise(copies().diff(checkoutPath, copy))).toEqual({ files: [], omitted: 0, totals: { files: 0, insertions: 0, deletions: 0 } })
+    expect(await Effect.runPromise(copies().diff(checkoutPath, copy))).toEqual({ files: [], totals: { files: 0, insertions: 0, deletions: 0 } })
     writeFileSync(join(copy.path, 'README.md'), 'hello\nworld\n')
     writeFileSync(join(copy.path, 'new file.txt'), 'a\nb\n')
     rmSync(join(copy.path, 'gone.txt'))
@@ -169,7 +169,39 @@ describe('working copies', () => {
     expect(git(copy.path, 'rev-parse', 'HEAD')).toBe(copy.base)
   })
 
-  it('counts files whose names have tabs, and lists at most DIFF_FILES_MAX files with the rest counted (review)', async () => {
+  it('removes the index lock a git it stopped on timeout left, so the session\'s next diff works (review follow-up)', async () => {
+    const { copy, checkoutPath } = await freshCopy()
+    writeFileSync(join(copy.path, 'README.md'), 'hello\nworld\n')
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    // A git that takes the index lock on `add` and hangs, as a slow add on a huge tree does.
+    writeFileSync(join(bin, 'git'), `#!/bin/sh
+for a in "$@"; do case "$a" in --git-dir=*) d="\${a#--git-dir=}";; add) hang=1;; esac; done
+if [ -n "$hang" ]; then : > "$d/index.lock"; exec sleep 30; fi
+exec ${realGit} "$@"
+`)
+    chmodSync(join(bin, 'git'), 0o755)
+    const slow = makeWorkingCopies({ timeoutMs: 500, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+    const stopped = await Effect.runPromise(Effect.flip(slow.diff(checkoutPath, copy)))
+    expect(stopped.reason).toContain('took too long')
+    expect(existsSync(join(checkoutPath, '.git', 'worktrees', 'abc123ff', 'index.lock'))).toBe(false)
+    expect((await Effect.runPromise(copies().diff(checkoutPath, copy))).totals.files).toBe(1)
+  })
+
+  it('lists every changed file, past DIFF_FILES_MAX too (marked too large, without a patch), so Open PR commits nothing unseen (review follow-up)', async () => {
+    const { copy, checkoutPath } = await freshCopy()
+    mkdirSync(join(copy.path, 'many'))
+    for (let i = 0; i < DIFF_FILES_MAX + 5; i++) writeFileSync(join(copy.path, 'many', `f${i}.txt`), 'x\n')
+    const big = await Effect.runPromise(copies().diff(checkoutPath, copy))
+    expect(big.files).toHaveLength(DIFF_FILES_MAX + 5)
+    expect(big.totals.files).toBe(DIFF_FILES_MAX + 5)
+    expect(big.files.filter(f => f.patch === null).every(f => f.tooLarge)).toBe(true)
+    expect(big.files.filter(f => f.tooLarge)).toHaveLength(5)
+    expect(big).not.toHaveProperty('omitted')
+  })
+
+  it('counts files whose names have tabs (review)', async () => {
     const { copy, checkoutPath } = await freshCopy()
     writeFileSync(join(copy.path, 'a\tb.txt'), '1\n2\n')
     writeFileSync(join(copy.path, '\tlead.txt'), '1\n2\n3\n')
@@ -177,14 +209,21 @@ describe('working copies', () => {
     const small = await Effect.runPromise(copies().diff(checkoutPath, copy))
     expect(Object.fromEntries(small.files.map(f => [f.path, f.insertions]))).toEqual({ 'a\tb.txt': 2, '\tlead.txt': 3, 'plain.txt': 1 })
     expect(small.totals).toEqual({ files: 3, insertions: 6, deletions: 0 })
-    expect(small.omitted).toBe(0)
+  })
 
-    mkdirSync(join(copy.path, 'many'))
-    for (let i = 0; i < DIFF_FILES_MAX + 5; i++) writeFileSync(join(copy.path, 'many', `f${i}.txt`), 'x\n')
-    const big = await Effect.runPromise(copies().diff(checkoutPath, copy))
-    expect(big.files).toHaveLength(DIFF_FILES_MAX)
-    expect(big.omitted).toBe(8)
-    expect(big.totals.files).toBe(DIFF_FILES_MAX + 8)
+  it('refuses to commit a removed submodule link (review follow-up)', async () => {
+    const sub = join(root, 'sub-remote')
+    git(root, 'init', '-q', sub)
+    writeFileSync(join(sub, 'x.txt'), 'x\n')
+    git(sub, 'add', '-A')
+    git(sub, '-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-q', '-m', 'x')
+    git(work, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'sub')
+    push({})
+    const { copy, checkoutPath } = await freshCopy()
+    rmSync(join(copy.path, 'sub'), { recursive: true, force: true })
+    writeFileSync(join(copy.path, 'README.md'), 'hello\nworld\n')
+    expect(await Effect.runPromise(copies().commit(checkoutPath, copy, { title: 't', body: '', author: { name: 'Ana', email: 'ana@example.com' } }))).toEqual({ type: 'nested', paths: ['sub'] })
+    expect(git(copy.path, 'rev-parse', 'HEAD')).toBe(copy.base)
   })
 
   it('never runs a filter or diff driver from the workstation\'s git config on the agent\'s files (verify)', async () => {
