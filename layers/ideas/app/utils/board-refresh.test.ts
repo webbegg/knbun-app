@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { assembleDetails, batchChanges, boardFetchPlan, createBoardHints } from './board-refresh'
+import type { IdeaDetail, IdeaSummary } from '#layers/ideas/shared/domain'
+
+const summary = (id: string, updatedAt = 1): IdeaSummary => ({
+  id, title: id, state: 'proposed', evaluationNote: null, answer: null, archivedReason: null, round: 1, createdBy: null, createdAt: 0, updatedAt
+})
+const detail = (id: string, updatedAt = 1): IdeaDetail => ({
+  ...summary(id, updatedAt), note: '', references: [], proposals: [], evaluation: null, replyingProposalId: null, researchDoc: null
+})
+
+describe('boardFetchPlan (follow-up R4-002: no refetch storm)', () => {
+  it('fetches every active idea on a full refresh', () => {
+    expect(boardFetchPlan([summary('a'), summary('b')], [detail('a'), detail('b')], 'all').fetch).toEqual(['a', 'b'])
+  })
+
+  it('fetches every active idea when nothing was loaded before', () => {
+    expect(boardFetchPlan([summary('a'), summary('b')], undefined, new Set(['a'])).fetch).toEqual(['a', 'b'])
+  })
+
+  it('on a live change, fetches only the changed idea and keeps the others as loaded', () => {
+    const plan = boardFetchPlan([summary('a'), summary('b'), summary('c')], [detail('a'), detail('b'), detail('c')], new Set(['b']))
+    expect(plan.fetch).toEqual(['b'])
+    expect([...plan.keep.keys()]).toEqual(['a', 'c'])
+  })
+
+  it('also fetches an idea that is new to the board or whose summary moved on', () => {
+    const plan = boardFetchPlan([summary('a', 2), summary('b'), summary('new')], [detail('a', 1), detail('b')], new Set())
+    expect(plan.fetch).toEqual(['a', 'new'])
+  })
+
+  it('ignores a changed id that is not active (archived, deleted, or not in play)', () => {
+    expect(boardFetchPlan([summary('a')], [detail('a')], new Set(['gone'])).fetch).toEqual([])
+  })
+})
+
+describe('assembleDetails', () => {
+  it('lists details in the order of the active ideas, fetched ones replacing kept ones', () => {
+    const keep = new Map([['a', detail('a')], ['c', detail('c')]])
+    const fetched = [detail('b', 5)]
+    expect(assembleDetails([summary('a'), summary('b', 5), summary('c')], keep, fetched).map(d => [d.id, d.updatedAt]))
+      .toEqual([['a', 1], ['b', 5], ['c', 1]])
+  })
+})
+
+describe('createBoardHints', () => {
+  const loaded = (hints: ReturnType<typeof createBoardHints>, slug: string) => {
+    const fetch = hints.begin(slug)
+    fetch.done()
+    return fetch.hint
+  }
+
+  it('loads everything first, then only what live changes named since the last successful fetch', () => {
+    const hints = createBoardHints()
+    expect(loaded(hints, 'ws')).toBe('all')
+    expect(loaded(hints, 'ws')).toEqual(new Set())
+    hints.changed('ws', ['a'])
+    hints.changed('ws', ['b'])
+    expect(loaded(hints, 'ws')).toEqual(new Set(['a', 'b']))
+    expect(loaded(hints, 'ws')).toEqual(new Set())
+  })
+
+  it('a full refresh wins over pending live changes, per workspace', () => {
+    const hints = createBoardHints()
+    loaded(hints, 'ws')
+    loaded(hints, 'other')
+    hints.changed('ws', ['a'])
+    hints.all('ws')
+    hints.changed('ws', ['b'])
+    hints.changed('other', ['x'])
+    expect(loaded(hints, 'ws')).toBe('all')
+    expect(loaded(hints, 'other')).toEqual(new Set(['x']))
+  })
+
+  it('keeps what a fetch was asked to load until one succeeds: a failed or overlapping fetch loses nothing', () => {
+    const hints = createBoardHints()
+    loaded(hints, 'ws')
+    hints.changed('ws', ['a'])
+    const first = hints.begin('ws')
+    hints.changed('ws', ['b'])
+    const second = hints.begin('ws')
+    expect(second.hint).toEqual(new Set(['a', 'b']))
+    // The first never finishes (failed or discarded); the second does.
+    second.done()
+    expect(loaded(hints, 'ws')).toEqual(new Set())
+    // A full refresh asked for while a fetch is out is kept for the next one.
+    const third = hints.begin('ws')
+    hints.all('ws')
+    third.done()
+    expect(loaded(hints, 'ws')).toBe('all')
+    void first
+  })
+})
+
+describe('batchChanges', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('turns a burst of live changes into one refresh per workspace with every changed id', () => {
+    vi.useFakeTimers()
+    const flush = vi.fn<(slug: string, ids: string[]) => void>()
+    const add = batchChanges(200, flush)
+    add('ws', 'a')
+    add('ws', 'b')
+    add('ws', 'a')
+    add('other', 'x')
+    expect(flush).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(200)
+    expect(flush.mock.calls).toEqual([['ws', ['a', 'b']], ['other', ['x']]])
+    add('ws', 'c')
+    vi.advanceTimersByTime(200)
+    expect(flush).toHaveBeenLastCalledWith('ws', ['c'])
+  })
+})

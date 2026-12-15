@@ -2,6 +2,20 @@ import type { MaybeRefOrGetter } from 'vue'
 import { docKeys } from '#layers/docs/app/composables/useDocs'
 import type { AcceptProposalInput, AsideDraft, AsideProposalInput, IdeaDetail, IdeaSummary, KeepGuidanceInput, RejectProposalInput } from '#layers/ideas/shared/domain'
 import type { KeepOffer } from '#layers/ideas/app/utils/keep-offer'
+import { assembleDetails, boardFetchPlan, createBoardHints } from '#layers/ideas/app/utils/board-refresh'
+
+/**
+ * What each workspace's next board fetch must load again. Live changes narrow it to the ideas they
+ * name; everything else (this tab's actions, resyncs, workspace changes) asks for every detail.
+ * Module scope is safe: the app is client-only, one user per tab.
+ */
+export const boardHints = createBoardHints()
+
+/** Refresh every idea query, the board loading every detail again. */
+export function refreshIdeas(queryCache: ReturnType<typeof useQueryCache>, slug: string) {
+  boardHints.all(slug)
+  return queryCache.invalidateQueries({ key: ideaKeys.root(slug) })
+}
 
 export const ideaKeys = {
   /** Everything ideas; live `ideas` changes and workspace changes refresh it. */
@@ -21,18 +35,27 @@ export interface IdeaBoard {
   details: IdeaDetail[]
 }
 
-/** Every idea, plus the full detail of those still in play. A list does not carry proposals, so the deck needs this. */
+/**
+ * Every idea, plus the full detail of those still in play. A list does not carry proposals, so the
+ * deck needs this. After a live change only the changed ideas' details are fetched again; the rest
+ * are kept as loaded (see `boardFetchPlan`).
+ */
 export function useIdeaBoardQuery(slug: MaybeRefOrGetter<string>) {
   const api = useApiClient()
+  const queryCache = useQueryCache()
   return useQuery({
     key: () => ideaKeys.board(toValue(slug)),
     enabled: () => toValue(slug) !== '',
     query: async (): Promise<IdeaBoard> => {
       const params = { slug: toValue(slug) }
+      const fetch = boardHints.begin(params.slug)
       const ideas = await api.ideas.list({ params, query: {} })
       const active = ideas.filter(idea => idea.state === 'evaluating' || idea.state === 'proposed')
-      const details = await Promise.all(active.map(idea => api.ideas.get({ params: { ...params, ideaId: idea.id } })))
-      return { ideas, details }
+      const previous = queryCache.getQueryData<IdeaBoard>(ideaKeys.board(params.slug))?.details
+      const plan = boardFetchPlan(active, previous, fetch.hint)
+      const fetched = await Promise.all(plan.fetch.map(ideaId => api.ideas.get({ params: { ...params, ideaId } })))
+      fetch.done()
+      return { ideas, details: assembleDetails(active, plan.keep, fetched) }
     }
   })
 }
@@ -71,7 +94,7 @@ export function useIdeaSuggestionsQuery(slug: MaybeRefOrGetter<string>, projectI
 export function useIdeaSuggestionActions(slug: MaybeRefOrGetter<string>, projectId: MaybeRefOrGetter<string>) {
   const api = useApiClient()
   const queryCache = useQueryCache()
-  const refresh = () => queryCache.invalidateQueries({ key: ideaKeys.root(toValue(slug)) })
+  const refresh = () => refreshIdeas(queryCache, toValue(slug))
   const params = (ideaId: string) => ({ slug: toValue(slug), projectId: toValue(projectId), ideaId })
   const reopen = useMutation({ mutation: (ideaId: string) => api.ideas.reopenSuggestion({ params: params(ideaId) }), onSettled: refresh })
   const dismiss = useMutation({ mutation: (ideaId: string) => api.ideas.dismissSuggestion({ params: params(ideaId) }), onSettled: refresh })
@@ -121,7 +144,7 @@ export function useProposalDocQuery(slug: MaybeRefOrGetter<string>, id: MaybeRef
 export function useIdeaActions(slug: MaybeRefOrGetter<string>) {
   const api = useApiClient()
   const queryCache = useQueryCache()
-  const refresh = () => queryCache.invalidateQueries({ key: ideaKeys.root(toValue(slug)) })
+  const refresh = () => refreshIdeas(queryCache, toValue(slug))
   const idea = (ideaId: string) => ({ slug: toValue(slug), ideaId })
   const proposal = (ideaId: string, proposalId: string) => ({ ...idea(ideaId), proposalId })
 
