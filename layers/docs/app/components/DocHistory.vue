@@ -66,6 +66,16 @@ const isCurrent = computed(() => selectedId.value !== null && revisions.value?.[
           class="h-24 w-full"
         />
         <template v-else>
+          <UAlert
+            v-if="selectedState === 'stale'"
+            role="alert"
+            icon="i-lucide-circle-alert"
+            color="warning"
+            variant="subtle"
+            title="Could not refresh this version"
+            description="Showing what was loaded before."
+            :actions="[{ label: 'Retry', icon: 'i-lucide-refresh-cw', color: 'neutral', variant: 'subtle', loading: selectedLoading, onClick: () => void refetchSelected() }]"
+          />
           <h3 class="font-semibold text-highlighted">
             {{ selected.title }}
           </h3>
@@ -124,8 +134,19 @@ const isCurrent = computed(() => selectedId.value !== null && revisions.value?.[
           class="h-10 w-full"
         />
       </div>
+      <UAlert
+        v-if="!selectedId && listState === 'stale'"
+        role="alert"
+        icon="i-lucide-circle-alert"
+        color="warning"
+        variant="subtle"
+        class="mb-2"
+        title="Could not refresh the history"
+        description="Showing what was loaded before."
+        :actions="[{ label: 'Retry', icon: 'i-lucide-refresh-cw', color: 'neutral', variant: 'subtle', loading: revisionsLoading, onClick: () => void refetchRevisions() }]"
+      />
       <ul
-        v-else
+        v-if="!selectedId && listState !== 'failed' && revisions"
         class="space-y-1"
       >
         <li
