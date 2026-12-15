@@ -351,9 +351,11 @@ describe('ideaQueue: a request that is still out (follow-up R3-001)', () => {
     expect(capture).toHaveBeenCalledTimes(2)
   }, 2000)
 
-  it('releases a request that never settles after a minute: the note can be edited and sent again with its key', async () => {
+  it('releases a request that never settles after a minute: the edit goes out as a new note, so a late answer cannot drop it', async () => {
     vi.useFakeTimers()
-    capture.mockImplementationOnce(() => new Promise(() => {}))
+    const gate = deferred()
+    capture.mockImplementationOnce(() => gate.promise)
+    capture.mockRejectedValueOnce(network())
     const store = ideaQueue(freshSlug())
     const saving = store.save({ note: 'one', references: [] })
     await vi.advanceTimersByTimeAsync(20_000)
@@ -361,11 +363,12 @@ describe('ideaQueue: a request that is still out (follow-up R3-001)', () => {
     const key = store.view.state.items[0]!.clientKey
     expect(await store.save({ note: 'one, edited', references: [] }, key)).toMatchObject({ ok: false })
     await vi.advanceTimersByTimeAsync(40_000)
-    expect(await store.save({ note: 'one, edited', references: [] }, key)).toMatchObject({ ok: true, sent: true })
-    expect(capture.mock.calls.map(([call]) => call.payload)).toMatchObject([
-      { note: 'one', clientKey: key },
-      { note: 'one, edited', clientKey: key }
-    ])
+    expect(await store.save({ note: 'one, edited', references: [] }, key)).toMatchObject({ ok: true, sent: false })
+    expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
+    expect(store.view.state.items[0]!.clientKey).not.toBe(key)
+    gate.resolve({})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
   }, 2000)
 })
 

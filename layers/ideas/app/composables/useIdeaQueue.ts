@@ -61,6 +61,8 @@ function createStore(slug: string): QueueStore {
    * latest after `IN_FLIGHT_MAX_MS`: one that never settles must not lock its note for good.
    */
   const inFlight = new Map<string, number>()
+  /** Keys whose request was released at `IN_FLIGHT_MAX_MS` and has not answered: it may still land. */
+  const unanswered = new Set<string>()
   let running: Promise<void> | null = null
   /** Keys sent or deleted while storage refused writes: storage may still hold them, and the merge must not bring them back. */
   const removed = new Set<string>()
@@ -133,7 +135,10 @@ function createStore(slug: string): QueueStore {
     const timeout = new Promise<SendResult>((resolve) => {
       timer = setTimeout(() => {
         timedOut = true
-        release = setTimeout(leave, IN_FLIGHT_MAX_MS - SEND_TIMEOUT_MS)
+        release = setTimeout(() => {
+          unanswered.add(key)
+          leave()
+        }, IN_FLIGHT_MAX_MS - SEND_TIMEOUT_MS)
         resolve({ kind: 'network' })
       }, SEND_TIMEOUT_MS)
     })
@@ -147,6 +152,7 @@ function createStore(slug: string): QueueStore {
     })().then((result) => {
       clearTimeout(release)
       leave()
+      unanswered.delete(key)
       // The drain gave up on this request at the timeout, but it still landed: fold in its answer (a success removes the note).
       if (timedOut) update(state => sendResult(state, key, result))
       return result
@@ -205,11 +211,13 @@ function createStore(slug: string): QueueStore {
       const waiting = editing !== undefined && view.state.items.some(i => i.clientKey === editing)
       if (waiting && inFlight.has(editing)) return { ok: false, message: IN_FLIGHT_MESSAGE }
       // A note edited after it went out (or was deleted elsewhere) is queued again as a new note: the text is never dropped.
-      const key = waiting ? editing : crypto.randomUUID()
+      // So is one whose request was released unanswered: a late success for its key would otherwise drop the edit.
+      const replacing = waiting && unanswered.has(editing) ? editing : undefined
+      const key = waiting && replacing === undefined ? editing : crypto.randomUUID()
       let refusal = ''
       update((state) => {
-        if (waiting) return editNote(state, key, draft)
-        const added = addNote(state, draft, key)
+        if (waiting && replacing === undefined) return editNote(state, key, draft)
+        const added = addNote(replacing === undefined ? state : removeNote(state, replacing), draft, key)
         if (!added.ok) {
           refusal = added.message
           return state
