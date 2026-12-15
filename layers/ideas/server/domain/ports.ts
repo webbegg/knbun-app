@@ -190,8 +190,13 @@ export interface IdeaRepository {
   startReply(ideaId: string, proposalId: string, message: NewMessage): Promise<boolean>
   /** Takes back a reply whose run could not start: its message goes and the marker clears. */
   cancelReply(ideaId: string, messageId: string): Promise<void>
-  /** Clears the reply marker. */
+  /** Clears the reply marker unconditionally: a run's end (its session still runs, so no other reply can have started). */
   clearReply(ideaId: string): Promise<void>
+  /**
+   * Clears a marker found with no run behind it, in one statement: only while it still equals
+   * `marker` (the value read) and no non-final session of the idea runs. False when it did not apply.
+   */
+  clearStaleReply(ideaId: string, marker: string): Promise<boolean>
   /** The newest message in the proposal's thread. */
   latestMessage(proposalId: string): Promise<{ authorKind: MessageAuthorKind } | undefined>
   /** Adds a message to the proposal's thread. */

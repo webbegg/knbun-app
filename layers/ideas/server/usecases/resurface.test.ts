@@ -69,8 +69,7 @@ describe('resurfacing archived ideas (S11)', () => {
   }
   /** Waits for the background work, then for every run to have recorded its end. */
   const idle = async () => {
-    // The hooks are forked by the write, which answers first: let that fork reach IdeaWork.
-    await new Promise(resolve => setTimeout(resolve, 5))
+    // A hook is forked as its write ends and reaches IdeaWork at once, so what it forked is already counted.
     await app.runtime.runPromise(Effect.flatMap(Effect.service(IdeaWork), work => work.settled()))
     for (const session of await db.select().from(agentSessions)) await settledRun(session.id)
   }
@@ -275,7 +274,7 @@ describe('resurfacing archived ideas (S11)', () => {
       expect(announced).toEqual([])
     })
 
-    it('keeps the project\'s hour after a real abstain, and releases it after a transient failure (R4-003)', async () => {
+    it('keeps the project\'s hour whenever the model ran, and releases it only for the no-cost conditions (R4-003)', async () => {
       await store('archived')
       const hourOf = (projectId: string) => app.runtime.runPromise(Effect.map(Effect.service(IdeaWork), work => work.resurfaced.get(projectId)))
       const answered = async (answer: RunScript) => {
@@ -285,12 +284,11 @@ describe('resurfacing archived ideas (S11)', () => {
         return created.id
       }
 
-      // The model answered: prose, an unknown id, an empty list. The hour is used.
-      for (const answer of [prose('I would pick the first'), prose('["no-such-idea"]'), prose('[]')]) {
-        expect(await hourOf(await answered(answer)), 'abstain').toBeGreaterThan(0)
+      // The model ran (it cost something): prose, an unknown id, an empty list, an error result. The hour is used.
+      for (const answer of [prose('I would pick the first'), prose('["no-such-idea"]'), prose('[]'), [init(), resultMessage({ subtype: 'error_max_turns' })] as RunScript]) {
+        expect(await hourOf(await answered(answer)), 'the model ran').toBeGreaterThan(0)
       }
-      // It did not (an error result, a timeout-like failure): the hour is given back.
-      expect(await hourOf(await answered([init(), resultMessage({ subtype: 'error_max_turns' })])), 'error result').toBeUndefined()
+      // Nothing ran (no cost): the hour is given back.
       await db.insert(agentRuns).values({ id: 'spent', sessionId: null, workspaceId, startedAt: Date.now(), endedAt: Date.now(), endReason: 'success', costUsd: 50, turns: 1, durationMs: 1 })
       expect(await hourOf(await answered(prose('[]'))), 'budget reached').toBeUndefined()
       await db.delete(agentRuns).where(eq(agentRuns.id, 'spent'))

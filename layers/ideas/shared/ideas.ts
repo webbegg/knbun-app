@@ -35,10 +35,38 @@ export const REFERENCE_TITLE_MAX = 200
 /** A reply or an agent's answer in a proposal's thread (S9). */
 export const MESSAGE_MAX = 2000
 /**
- * The most characters the JSON of a put-aside draft's edits may take (S9, R1-002). Above the largest
- * valid payload (three enrich bodies of `ENRICH_BODY_MAX` = 50 000 each), so no real edit is refused.
+ * The most characters a put-aside draft's edits may hold (S9, R1-002), counted by `editsSize`:
+ * above the largest valid payload (three enrich bodies of `ENRICH_BODY_MAX` = 50 000 each, with
+ * their titles), so no real edit is refused.
  */
 export const ASIDE_EDITS_MAX = 160_000
+/**
+ * The size of a draft's edits: the characters of every string, keys included, and 1 for each
+ * other value. Not the JSON length, which escaping (newlines, quotes, control characters)
+ * inflates by up to 6 times, so a valid body would be refused for what it contains.
+ */
+export function editsSize(value: unknown): number {
+  let size = 0
+  const pending: unknown[] = [value]
+  while (pending.length > 0) {
+    const item = pending.pop()
+    if (typeof item === 'string') {
+      size += item.length
+    } else if (Array.isArray(item)) {
+      size += 1
+      pending.push(...item)
+    } else if (typeof item === 'object' && item !== null) {
+      size += 1
+      for (const [key, child] of Object.entries(item)) {
+        size += key.length
+        pending.push(child)
+      }
+    } else {
+      size += 1
+    }
+  }
+  return size
+}
 /** The line a person keeps as guidance (S10). */
 export const KEEP_TEXT_MAX = 500
 /** What the agent's thread message says when a reply run changed nothing (S9). */

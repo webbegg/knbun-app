@@ -1,8 +1,9 @@
 import { Effect } from 'effect'
 import { Conflict, Invalid, NotFound } from '#layers/core/shared/errors'
-import { createDoc, deleteDoc, getDoc, listDocs, updateDoc } from '#layers/docs/server/usecases/docs'
+import { createDoc, getDoc, listDocs, updateDoc } from '#layers/docs/server/usecases/docs'
 import type { KeepGuidanceInput } from '../../shared/domain'
 import { Ideas } from '../domain/ports'
+import { IdeaWork } from '../infrastructure/idea-work'
 import { notFound, requireManager } from './common'
 import { DISCARDED_REASON } from './decide'
 
@@ -11,6 +12,8 @@ import { DISCARDED_REASON } from './decide'
 
 /** The title of a guidance document this creates. */
 export const GUIDANCE_TITLE = 'Guidance'
+/** How many times a keep reads again and retries after a version conflict. */
+const KEEP_RETRIES = 3
 /** `reason` of the 409 for a proposal that has nothing to keep. */
 export const NOT_KEEPABLE_REASON = 'NotKeepable'
 
@@ -20,9 +23,9 @@ export const NOT_KEEPABLE_REASON = 'NotKeepable'
  * as the person, the revision citing the idea. Only for an `edited` proposal or a `rejected`
  * one with a reason a person gave (409 `NotKeepable`; the reason an accepted discard gives the
  * others is not one); `project` scope needs a proposal with a project (400). Keeping is
- * idempotent: a line already in the document is not added again, a concurrent write (the
- * version check) is retried once after reading again, and two keeps that both created a
- * "Guidance" document settle on the oldest.
+ * idempotent: a line already in the document is not added again. Keeps of one workspace run
+ * one at a time (an in-process lock), and a version conflict from a concurrent edit by a
+ * person is retried up to 3 times, reading again each time.
  */
 export const keepGuidance = Effect.fn('ideas.keepGuidance')(function* (actorId: string, slug: string, ideaId: string, proposalId: string, input: KeepGuidanceInput) {
   const { workspace } = yield* requireManager(actorId, slug, 'keep guidance')
@@ -67,15 +70,13 @@ export const keepGuidance = Effect.fn('ideas.keepGuidance')(function* (actorId: 
       return yield* append(oldest)
     }
     const created = yield* createDoc(actorId, slug, { title: GUIDANCE_TITLE, kind: 'guidance', body: line, ...projectId !== null && { projectId } }, { ideaId })
-    // Another keep may have created one too: the oldest keeps the lines, the later one goes.
-    const first = yield* oldestGuidance
-    if (first !== undefined && first.id !== created.id) {
-      const result = yield* append(first)
-      yield* Effect.ignore(deleteDoc(actorId, slug, created.id))
-      return result
-    }
     return { documentId: created.id, created: true }
   })
-  // A concurrent write moved the document's version on: read again and try once more.
-  return yield* attempt.pipe(Effect.catchTag('Conflict', () => attempt))
+  // Keeps of one workspace run one at a time, so two never both create "Guidance" or race on
+  // its version. A person editing the document meanwhile moves its version on: read again and
+  // retry, up to 3 times.
+  const { keeping } = yield* IdeaWork
+  return yield* keeping(workspace.id, attempt.pipe(
+    Effect.retry({ times: KEEP_RETRIES, while: error => error._tag === 'Conflict' })
+  ))
 })

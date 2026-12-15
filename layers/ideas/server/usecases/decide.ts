@@ -200,7 +200,10 @@ export const requirePending = Effect.fn(function* (workspaceId: string, ideaId: 
       return yield* conflict('The agent is revising this idea\'s proposals; wait for it to finish', 'ProposalRevising')
     }
     if (idea.replyingProposalId !== null) {
-      yield* ideas.clearReply(ideaId)
+      // Compare and clear: a live run's marker, set after the read above, survives (and then the decision still waits).
+      if (!(yield* ideas.clearStaleReply(ideaId, idea.replyingProposalId)) && (yield* ideas.startInfo(ideaId))?.replyingProposalId !== null) {
+        return yield* conflict('The agent is revising this idea\'s proposals; wait for it to finish', 'ProposalRevising')
+      }
       current = { ...idea, replyingProposalId: null }
     }
   }

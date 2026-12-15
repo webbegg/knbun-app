@@ -49,7 +49,7 @@ export const replyToProposal = Effect.fn('ideas.reply')(function* (actorId: stri
     }
     if (idea.replyingProposalId !== null) {
       // No run is going, so the marker is stale (a run's end that could not be recorded): not a lock.
-      yield* ideas.clearReply(ideaId)
+      yield* ideas.clearStaleReply(ideaId, idea.replyingProposalId)
     }
     const { activitiesPerSession } = yield* SessionLimits
     const record = yield* (yield* AgentSessions).find(open.id)

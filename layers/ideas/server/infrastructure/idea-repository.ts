@@ -401,6 +401,20 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       await db.update(ideas).set({ replyingProposalId: null }).where(eq(ideas.id, ideaId))
     },
 
+    async clearStaleReply(ideaId, marker) {
+      // Compare and clear in one statement: only the marker that was read, and only while no
+      // non-final session of the idea runs, so a live run's marker is never wiped (R4-001).
+      const cleared = await db.update(ideas).set({ replyingProposalId: null })
+        .where(and(
+          eq(ideas.id, ideaId),
+          eq(ideas.replyingProposalId, marker),
+          sql`NOT EXISTS (SELECT 1 FROM agent_sessions WHERE agent_sessions.target_idea_id = ${ideas.id}
+            AND agent_sessions.kind = 'evaluation' AND agent_sessions.state NOT IN ('complete', 'error', 'stale') AND agent_sessions.running_since IS NOT NULL)`
+        ))
+        .returning({ id: ideas.id })
+      return cleared.length === 1
+    },
+
     async latestMessage(proposalId) {
       const [row] = await db.select({ authorKind: ideaProposalMessages.authorKind }).from(ideaProposalMessages)
         .where(eq(ideaProposalMessages.proposalId, proposalId))

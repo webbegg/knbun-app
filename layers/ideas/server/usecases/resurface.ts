@@ -2,7 +2,7 @@ import { Cause, Clock, Effect } from 'effect'
 import { NotFound } from '#layers/core/shared/errors'
 import { Projects } from '#layers/projects/server/domain/ports'
 import { getProject } from '#layers/projects/server/usecases/projects'
-import { DecisionModel, UNUSABLE_ANSWER } from '#layers/agents/server/usecases/decision-model'
+import { abstainedFree, DecisionModel } from '#layers/agents/server/usecases/decision-model'
 import { oneLine } from '#layers/agents/shared/briefing'
 import { Ideas } from '../domain/ports'
 import { IdeaWork } from '../infrastructure/idea-work'
@@ -67,9 +67,11 @@ export const resurface = Effect.fn('ideas.resurface')(function* (project: Resurf
     }
   }
   work.resurfaced.set(project.projectId, startedAt)
-  // The hour stays used only when the model really answered (a pick, or its own abstention);
-  // a failure, a busy agent, a reached budget or a failed store gives it back for the next trigger.
-  let answered = false
+  // The hour stays used whenever the model ran (it cost something, even if it errored, timed
+  // out or ran out of turns), so a failing model is not asked again by every edit (D21). It is
+  // given back only when nothing was spent: no free slot, the agent not set up, the budget
+  // reached, or the suggestions could not be stored.
+  let release = false
   yield* Effect.gen(function* () {
     const choice = yield* DecisionModel.choose({
       workspaceId: project.workspaceId,
@@ -79,20 +81,22 @@ export const resurface = Effect.fn('ideas.resurface')(function* (project: Resurf
       max: RESURFACE_CHOSEN_MAX
     })
     if (!('ids' in choice)) {
-      answered = choice.abstained === UNUSABLE_ANSWER
+      release = abstainedFree(choice.abstained)
       return
     }
     if (choice.ids.length === 0) {
-      answered = true
       return
     }
-    const added = yield* (yield* Ideas).addSuggestions(project.workspaceId, project.projectId, choice.ids, yield* Clock.currentTimeMillis)
-    answered = true
+    const added = yield* (yield* Ideas).addSuggestions(project.workspaceId, project.projectId, choice.ids, yield* Clock.currentTimeMillis).pipe(
+      Effect.tapCause(() => Effect.sync(() => {
+        release = true
+      }))
+    )
     for (const ideaId of added) {
       yield* announceIdea(project.workspaceId, ideaId)
     }
   }).pipe(Effect.ensuring(Effect.sync(() => {
-    if (!answered && work.resurfaced.get(project.projectId) === startedAt) {
+    if (release && work.resurfaced.get(project.projectId) === startedAt) {
       work.resurfaced.delete(project.projectId)
     }
   })))

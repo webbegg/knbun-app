@@ -10,6 +10,7 @@ import { users } from '#layers/auth/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { ideaProposals, ideas } from '../db/schema'
 import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
+import { Docs } from '#layers/docs/server/domain/ports'
 import { DISCARDED_REASON } from './decide'
 import { keepGuidance } from './keep-guidance'
 
@@ -175,6 +176,68 @@ describe('keeping a correction as guidance (S10)', () => {
     expect(docs).toHaveLength(1)
     expect((await doc(docs[0]!.id)).body.split('\n').sort()).toEqual(['- First', '- Second'])
     expect(results.map(r => r.success?.documentId)).toEqual([docs[0]!.id, docs[0]!.id])
+  })
+
+  it('keeps three concurrent keeps of different lines in one document, all succeeding (R4-002, round 2)', async () => {
+    const guidance = (await (await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId })).json()).id
+    const seeds = await Promise.all([1, 2, 3].map(() => seed({ kind: 'enrich_project', state: 'edited' })))
+
+    const results = await keepTogether(seeds.map((s, i) => ({ id: s.id, proposalId: s.proposalId, scope: 'project' as const, text: `Line ${i + 1}` })))
+
+    expect(results.map(r => r._tag), JSON.stringify(results)).toEqual(['Success', 'Success', 'Success'])
+    expect((await doc(guidance)).body.split('\n').sort()).toEqual(['- Line 1', '- Line 2', '- Line 3', 'Be brief'])
+    expect(await guidanceDocs(projectId)).toHaveLength(1)
+  })
+
+  it('makes one document out of three concurrent keeps that would each create "Guidance", with all three lines (R4-002, round 2)', async () => {
+    const seeds = await Promise.all([1, 2, 3].map(() => seed({ kind: 'enrich_project', state: 'edited' })))
+
+    const results = await keepTogether(seeds.map((s, i) => ({ id: s.id, proposalId: s.proposalId, scope: 'workspace' as const, text: `Line ${i + 1}` })))
+
+    expect(results.map(r => r._tag), JSON.stringify(results)).toEqual(['Success', 'Success', 'Success'])
+    const docs = await guidanceDocs(null)
+    expect(docs).toHaveLength(1)
+    expect((await doc(docs[0]!.id)).body.split('\n').sort()).toEqual(['- Line 1', '- Line 2', '- Line 3'])
+    expect(results.filter(r => r.success?.created).length).toBe(1)
+  })
+
+  /**
+   * Keeps once while the next `times` document writes find the version moved on, as a person's
+   * edit between the keep's read and its write would (the write is guarded by the version).
+   */
+  const keepAmid = (outside: { documentId: string, times: number }, c: { id: string, proposalId: string, text: string }) =>
+    app.runtime.runPromise(Effect.gen(function* () {
+      const docs = yield* Docs
+      let left = outside.times
+      const bumped = new Proxy(docs, {
+        get: (target, method) => method !== 'update'
+          ? target[method as keyof typeof target]
+          : (...args: Parameters<typeof target.update>) => Effect.suspend(() => left-- > 0
+              ? Effect.promise(() => db.run(sql`UPDATE documents SET version = version + 1, body = body || char(10) || ${`Outside ${outside.times - left}`} WHERE id = ${outside.documentId}`))
+                  .pipe(Effect.andThen(target.update(...args)))
+              : target.update(...args))
+      })
+      return yield* Effect.result(keepGuidance(ana.id, 'acme', c.id, c.proposalId, { scope: 'project', text: c.text }).pipe(Effect.provideService(Docs, bumped)))
+    }).pipe(Effect.provide(liveUpdatesOn(null))) as never) as Promise<{ _tag: 'Success' | 'Failure' }>
+
+  it('retries a version conflict, re-reading each time, up to 3 times: a person editing the document meanwhile loses nothing (R4-002, round 2)', async () => {
+    const guidance = (await (await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId })).json()).id
+    const { id, proposalId } = await seed({ kind: 'enrich_project', state: 'edited' })
+
+    const result = await keepAmid({ documentId: guidance, times: 3 }, { id, proposalId, text: 'Prefer small' })
+
+    expect(result._tag).toBe('Success')
+    expect((await doc(guidance)).body).toBe('Be brief\nOutside 1\nOutside 2\nOutside 3\n- Prefer small')
+  })
+
+  it('gives up with the 409 after 3 retries (R4-002, round 2)', async () => {
+    const guidance = (await (await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId })).json()).id
+    const { id, proposalId } = await seed({ kind: 'enrich_project', state: 'edited' })
+
+    const result = await keepAmid({ documentId: guidance, times: 4 }, { id, proposalId, text: 'Prefer small' })
+
+    expect(result._tag).toBe('Failure')
+    expect((await doc(guidance)).body).not.toContain('Prefer small')
   })
 
   it('keeps for the workspace: a workspace-level Guidance document, created or appended to', async () => {

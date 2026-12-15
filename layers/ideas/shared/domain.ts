@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { SESSION_STATES } from '#layers/agents/shared/sessions'
 import {
-  ASIDE_EDITS_MAX, AXIS_LEVELS, IDEA_STATES, KEEP_TEXT_MAX, MESSAGE_AUTHOR_KINDS, MESSAGE_MAX, NOTE_MAX, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS, REFERENCE_TITLE_MAX, REFERENCE_URL_MAX, REFERENCES_MAX
+  ASIDE_EDITS_MAX, AXIS_LEVELS, editsSize, IDEA_STATES, KEEP_TEXT_MAX, MESSAGE_AUTHOR_KINDS, MESSAGE_MAX, NOTE_MAX, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS, REFERENCE_TITLE_MAX, REFERENCE_URL_MAX, REFERENCES_MAX
 } from './ideas'
 import { isHttpUrl } from './references'
 import { DISCARD_REASON_MAX, ProposalPayload } from './proposals'
@@ -72,7 +72,7 @@ export const AsideDraft = Schema.Struct({
   edits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
 }).check(
   Schema.makeFilter((draft: { reply?: string, edits?: unknown }) => draft.reply !== undefined || draft.edits !== undefined || 'A draft holds a reply or edits'),
-  Schema.makeFilter((draft: { edits?: unknown }) => draft.edits === undefined || JSON.stringify(draft.edits).length <= ASIDE_EDITS_MAX || `Keep the edits under ${ASIDE_EDITS_MAX} characters`)
+  Schema.makeFilter((draft: { edits?: unknown }) => draft.edits === undefined || editsSize(draft.edits) <= ASIDE_EDITS_MAX || `Keep the edits under ${ASIDE_EDITS_MAX} characters`)
 )
 export type AsideDraft = typeof AsideDraft.Type
 

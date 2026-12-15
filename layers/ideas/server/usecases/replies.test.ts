@@ -29,6 +29,7 @@ import { connectMcp } from '#layers/agents/server/mcp/testing'
 import { ACTIVITIES_PER_SESSION_MAX } from '#layers/agents/shared/sessions'
 import { ideaProposalMessages, ideaProposals, ideas } from '../db/schema'
 import { IdeaWork } from '../infrastructure/idea-work'
+import { createIdeaRepository } from '../infrastructure/idea-repository'
 
 // Replies to a proposal and putting it aside (M4 S9) through the whole app: the real runner,
 // hooks and /mcp, over the scripted runtime. A scripted run acts as the agent over its own token.
@@ -607,6 +608,34 @@ describe('replies and put aside (S9)', () => {
       expect((await idea(seeded.id)).replyingProposalId).toBeNull()
     })
 
+    it('clears a stale marker only if it is still the one read and no session runs, in one statement (R4-001, round 2)', async () => {
+      const seeded = await seed()
+      const repository = createIdeaRepository(db)
+      const runningSince = (value: number | null) => db.update(agentSessions).set({ runningSince: value }).where(eq(agentSessions.id, seeded.sessionId))
+
+      // The read saw `pitch`; a live reply run then took the marker (its own proposal) and runs.
+      await db.update(ideas).set({ replyingProposalId: seeded.pitch }).where(eq(ideas.id, seeded.id))
+      const read = (await idea(seeded.id)).replyingProposalId!
+      await db.update(ideas).set({ replyingProposalId: seeded.discard }).where(eq(ideas.id, seeded.id))
+      await runningSince(Date.now())
+      expect(await repository.clearStaleReply(seeded.id, read)).toBe(false)
+      expect((await idea(seeded.id)).replyingProposalId).toBe(seeded.discard)
+
+      // Same marker as read, but a session of the idea runs: kept.
+      await db.update(ideas).set({ replyingProposalId: seeded.pitch }).where(eq(ideas.id, seeded.id))
+      expect(await repository.clearStaleReply(seeded.id, seeded.pitch)).toBe(false)
+      expect((await idea(seeded.id)).replyingProposalId).toBe(seeded.pitch)
+
+      // A different marker than the one read, nothing running: kept.
+      await runningSince(null)
+      expect(await repository.clearStaleReply(seeded.id, seeded.discard)).toBe(false)
+      expect((await idea(seeded.id)).replyingProposalId).toBe(seeded.pitch)
+
+      // Still the marker read and nothing runs: cleared.
+      expect(await repository.clearStaleReply(seeded.id, seeded.pitch)).toBe(true)
+      expect((await idea(seeded.id)).replyingProposalId).toBeNull()
+    })
+
     it('clears the marker even when the "No change made" message cannot be written (R4-001)', async () => {
       const seeded = await seed()
       await db.run(sql`CREATE TRIGGER no_agent_messages BEFORE INSERT ON idea_proposal_messages WHEN NEW.author_kind = 'agent' BEGIN SELECT RAISE(ABORT, 'busy'); END`)
@@ -676,6 +705,11 @@ describe('replies and put aside (S9)', () => {
       // full-length enrich bodies can be set aside.
       const fullEnrich = { documents: [0, 1, 2].map(() => ({ documentId: null, title: 't', kind: 'note', body: 'x'.repeat(ENRICH_BODY_MAX) })) }
       expect((await putAside(seeded.id, seeded.pitch, { draft: { edits: fullEnrich } })).status).toBe(200)
+      await bringBack(seeded.id, seeded.pitch)
+      // Escaping does not count against it: bodies of newlines and quotes double in JSON (R1-001, round 2).
+      const escaped = { documents: [0, 1, 2].map(() => ({ documentId: null, title: 't', kind: 'note', body: '"\n'.repeat(ENRICH_BODY_MAX / 2) })) }
+      expect(JSON.stringify(escaped).length).toBeGreaterThan(ASIDE_EDITS_MAX)
+      expect((await putAside(seeded.id, seeded.pitch, { draft: { edits: escaped } })).status).toBe(200)
       await bringBack(seeded.id, seeded.pitch)
       const bigEdits = await putAside(seeded.id, seeded.pitch, { draft: { edits: { name: 'x'.repeat(ASIDE_EDITS_MAX) } } })
       expect(bigEdits.status).toBe(400)

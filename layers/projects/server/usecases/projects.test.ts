@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Effect } from 'effect'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { Deferred, Effect } from 'effect'
 import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
@@ -175,11 +175,10 @@ describe('projects', () => {
 
       const launch = await createProject(deps, 'mia', 'acme', { name: 'Launch', description: 'Ship it' })
 
-      // The hook runs forked, just after the write answered.
-      await vi.waitFor(() => expect(reported).toEqual([expect.objectContaining({ workspaceId, id: launch.id, name: 'Launch', description: 'Ship it' })]))
+      // The hook is forked as the write ends and starts at once (R3-001): nothing to wait for.
+      expect(reported).toEqual([expect.objectContaining({ workspaceId, id: launch.id, name: 'Launch', description: 'Ship it' })])
       // A refused creation reports nothing.
       await expect(createProject(deps, 'mia', 'acme', { name: 'launch' })).rejects.toMatchObject({ code: 'conflict' })
-      await new Promise(resolve => setTimeout(resolve, 10))
       expect(reported).toHaveLength(1)
     })
 
@@ -192,9 +191,15 @@ describe('projects', () => {
     })
 
     it('answers while a hook never completes (the hook is forked, whatever the provider)', async () => {
-      deps.hooks = { onCreated: () => Effect.never }
+      const gate = Deferred.makeUnsafe<null>()
+      let began = false
+      deps.hooks = { onCreated: () => Effect.sync(() => void (began = true)).pipe(Effect.andThen(Deferred.await(gate))) }
 
       await expect(createProject(deps, 'mia', 'acme', { name: 'Slow hook' })).resolves.toMatchObject({ name: 'Slow hook' })
+
+      // The hook began and is still waiting; letting it go ends its fiber.
+      expect(began).toBe(true)
+      Deferred.doneUnsafe(gate, Effect.succeed(null))
     }, 2000)
 
     it('does nothing by default', async () => {
