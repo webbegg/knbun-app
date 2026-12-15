@@ -289,6 +289,17 @@ describe('captureQueue: merging with another tab\'s copy (R4-002)', () => {
     expect(mergeQueues(mine, withOwner(queueOf(1), 'user-b'), none)).toBeNull()
   })
 
+  it('merges with a side that has no owner and keeps the known owner', () => {
+    const ownerless = addNoteOrThrow(emptyQueue(), 'mine', key(9))
+    expect(mergeQueues(ownerless, withOwner(queueOf(1), 'user-b'), none)).toMatchObject({ owner: 'user-b', items: [{ note: 'n1' }, { note: 'mine' }] })
+    expect(mergeQueues(withOwner(ownerless, 'user-a'), queueOf(1), none)).toMatchObject({ owner: 'user-a', items: [{ note: 'n1' }, { note: 'mine' }] })
+  })
+
+  it('writes this tab\'s notes over another owner\'s empty queue', () => {
+    const mine = withOwner(addNoteOrThrow(emptyQueue(), 'mine', key(9)), 'user-a')
+    expect(mergeQueues(mine, withOwner(emptyQueue(), 'user-b'), none)).toBe(mine)
+  })
+
   it('keeps another account\'s stored notes when this tab has none left', () => {
     const merged = mergeQueues(withOwner(emptyQueue(), 'user-a'), withOwner(queueOf(2), 'user-b'), none)
     expect(merged).toMatchObject({ owner: 'user-b', items: [{ note: 'n1' }, { note: 'n2' }] })

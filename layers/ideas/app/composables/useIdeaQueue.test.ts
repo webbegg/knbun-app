@@ -392,6 +392,33 @@ describe('ideaQueue: a released request and its resends (round 2)', () => {
     expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
   }, 2000)
 
+  it('keeps the key unanswered until every released request for it has answered', async () => {
+    vi.useFakeTimers()
+    const first = deferred()
+    const second = deferred()
+    capture.mockImplementationOnce(() => first.promise)
+    capture.mockImplementationOnce(() => second.promise)
+    capture.mockRejectedValue(network())
+    const store = ideaQueue(freshSlug())
+    const saving = store.save({ note: 'one', references: [] })
+    await vi.advanceTimersByTimeAsync(20_000)
+    await saving
+    const key = store.view.state.items[0]!.clientKey
+    const draining = store.drain()
+    await vi.advanceTimersByTimeAsync(20_000)
+    await draining
+    // Both requests for the key are released, neither has answered.
+    await vi.advanceTimersByTimeAsync(40_000)
+    first.reject(network())
+    await vi.advanceTimersByTimeAsync(0)
+    await store.save({ note: 'one, edited', references: [] }, key)
+    expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
+    expect(store.view.state.items[0]!.clientKey).not.toBe(key)
+    second.resolve({})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
+  }, 2000)
+
   it('replaces a released note in a full queue without refusing the edit', async () => {
     vi.useFakeTimers()
     const slug = freshSlug()
