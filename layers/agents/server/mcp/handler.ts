@@ -210,6 +210,39 @@ export async function outOfScopeCall(request: Request, kind: ServerSessionKind):
   })
 }
 
+/** Whether the request is a single JSON-RPC `tools/list`. */
+async function isToolsList(request: Request): Promise<boolean> {
+  try {
+    const body = await request.clone().json() as { method?: unknown } | null
+    return body !== null && !Array.isArray(body) && body.method === 'tools/list'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * McpServer's `tools/list` answer for a server session's token, keeping only the tools of its
+ * `kind` (backlog B1): its agent is not shown tools /mcp would refuse. Anything else (an error,
+ * a non-JSON answer) is passed on as it is; the calls stay refused by `outOfScopeCall` either way.
+ */
+export async function scopedToolList(response: Response, kind: ServerSessionKind): Promise<Response> {
+  if (!/^application\/json\b/i.test(response.headers.get('content-type') ?? '')) return response
+  const text = await response.text()
+  const passOn = () => new Response(text, { status: response.status, headers: response.headers })
+  let body: { result?: { tools?: unknown } }
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return passOn()
+  }
+  if (!Array.isArray(body?.result?.tools)) return passOn()
+  const allowed: ReadonlySet<string> = new Set(serverSessionTools(kind))
+  body.result.tools = body.result.tools.filter(tool => allowed.has((tool as { name?: unknown }).name as string))
+  const headers = new Headers(response.headers)
+  headers.delete('content-length')
+  return new Response(JSON.stringify(body), { status: response.status, headers })
+}
+
 /**
  * Whether McpServer would take the request (sent without a session id) as an initialize
  * that opens a session: its transport checks pass and the body is a single JSON-RPC
@@ -375,6 +408,9 @@ export function makeMcpHandler<E>(
       if (refused !== null) {
         return refused
       }
+    }
+    if (serverSession !== null && sessionId !== null && await isToolsList(request)) {
+      return scopedToolList(await serve(request, user), serverSession)
     }
     if (sessionId !== null || !(await isInitialize(request))) {
       return serve(request, user)

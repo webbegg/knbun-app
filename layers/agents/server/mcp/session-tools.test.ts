@@ -202,6 +202,16 @@ describe('MCP session tools (S3, S4)', () => {
     }
   })
 
+  it('lists to a server session\'s token only the tools it may call (backlog B1)', async () => {
+    for (const kind of ['chat', 'research'] as const) {
+      const client = await connectMcp(app.mcp, (await serverSession(kind)).token)
+      const listed = await client.listTools()
+      expect(listed.map(tool => tool.name).sort(), kind).toEqual([...serverSessionTools(kind)].sort())
+      // Each tool keeps its description, schema and hints.
+      expect(listed.find(tool => tool.name === 'get_workspace')?.annotations).toMatchObject({ readOnlyHint: true })
+    }
+  })
+
   it('refuses a batch holding an out-of-scope call, and answers a call without params, running nothing (M3 S5)', async () => {
     const { token } = await serverSession()
     const client = await connectMcp(app.mcp, token)
