@@ -77,7 +77,12 @@ On 2026-12-15, `layers/coding/server/usecases/coding.live.test.ts` (run with `KN
 | The Edit tool outside | Stopped earlier by Claude Code ("File has not been read yet"); reading it would be denied by the guard. The guard's Edit check is covered by unit tests |
 | Write and Edit inside | Land |
 
-One fix came out of it: with `TMPDIR` in a long session directory (here under the workstation's `~/.cache/tmp`), the sandbox could not start ("Failed to create bridge sockets"), because it puts its sockets there and a socket's path is limited to about 104 bytes. The run then failed closed, as it should. A coding run's `TMPDIR` is now a short `/tmp/knbun-<session id>`, removed with the session.
+One fix came out of it: with `TMPDIR` in a long session directory (here under the workstation's `~/.cache/tmp`), the sandbox could not start ("Failed to create bridge sockets"), because it puts its sockets there and a socket's path is limited to about 104 bytes. The run then failed closed, as it should. A coding run's `TMPDIR` is now a short `/tmp/knbun-coding/<session id>`, removed with the session.
+
+The branch's verification found two more holes, fixed and rerun live the same day ($0.008):
+
+- A sandboxed command could make a dangling symlink in the working copy (`ln -s <outside>/x link.txt`) and the Write tool, which runs outside the sandbox, would create its target. knbun's guard now refuses any path through a dangling symlink; live, Write on `link.txt` was refused and nothing was created.
+- The temp directories of all coding sessions were readable from each other's sandbox (`/tmp` is mounted read-only, not hidden). They now share the parent `/tmp/knbun-coding` (mode 0700, knbun's own), which the sandbox may not read apart from the session's own directory; live, another session's temp file was "No such file" and only the own directory showed in the parent.
 
 ## The worktree question
 

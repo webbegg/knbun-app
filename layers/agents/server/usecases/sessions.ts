@@ -234,9 +234,11 @@ export const closeSession = Effect.fn('sessions.close')(function* (sessionId: st
 /**
  * A coding run's `TMPDIR` (M6 L7). The sandbox makes its network bridges' sockets there, and a
  * socket's path has at most ~104 bytes, so it is short and fixed rather than in a session
- * directory whose length depends on where knbun keeps them.
+ * directory whose length depends on where knbun keeps them. They share one parent, which a
+ * coding run may not read (only its own directory in it), and which only knbun's user can enter.
  */
-export const codingTmpDir = (sessionId: string) => `/tmp/knbun-${sessionId}`
+export const CODING_TMP_ROOT = '/tmp/knbun-coding'
+export const codingTmpDir = (sessionId: string) => join(CODING_TMP_ROOT, sessionId)
 
 /** Removes a chat's stable working directory (and a coding run's temp directory) once the session has ended (S5). */
 export const removeSessionDir = Effect.fn(function* (sessionId: string) {

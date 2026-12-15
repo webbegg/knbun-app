@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises'
+import { chmod, lstat, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Cause, Clock, Duration, Effect, Exit, Stream } from 'effect'
 import { Conflict, RateLimited } from '#layers/core/shared/errors'
@@ -25,7 +25,7 @@ import { RepoCheckouts } from '../repos/checkouts'
 import { briefingFor } from './briefing'
 import type { BriefingTarget } from './briefing'
 import { redact, resolveApiKey } from './agent-settings'
-import { announce, closeSession, codingTmpDir, memberName, removeSessionDir, requireManager, requireVisible, resolveTarget, toSession } from './sessions'
+import { announce, closeSession, CODING_TMP_ROOT, codingTmpDir, memberName, removeSessionDir, requireManager, requireVisible, resolveTarget, toSession } from './sessions'
 import type { SessionTarget } from './sessions'
 
 // knbun's own agent (M3 S5, S6): server sessions, each run one SDK `query` behind the
@@ -207,13 +207,21 @@ export const CODING_DENY_READ = ['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.n
  */
 const codingRunEnv = Effect.fn(function* (sessionId: string, sessionDir: string, base: Record<string, string>) {
   const dirs = { TMPDIR: codingTmpDir(sessionId), npm_config_cache: join(sessionDir, 'npm'), XDG_CACHE_HOME: join(sessionDir, 'cache') }
-  yield* Effect.promise(() => Promise.all(Object.values(dirs).map(dir => mkdir(dir, { recursive: true }))))
+  yield* Effect.promise(async () => {
+    // The shared parent in /tmp is knbun's own: a directory or link planted there by another user is refused.
+    await mkdir(CODING_TMP_ROOT, { recursive: true, mode: 0o700 })
+    const root = await lstat(CODING_TMP_ROOT)
+    if (!root.isDirectory() || root.uid !== process.getuid?.()) throw new Error(`${CODING_TMP_ROOT} is not knbun's own directory`)
+    await chmod(CODING_TMP_ROOT, 0o700)
+    await Promise.all(Object.values(dirs).map(dir => mkdir(dir, { recursive: true })))
+  })
   return { sessionDir, tmpDir: dirs.TMPDIR, env: { ...base, ...dirs } }
 })
 
 /**
  * The sandbox of a coding run (M6 S3): writes only in the working copy and the session's
- * directory; no reads of credentials, knbun's repositories, other sessions' directories or
+ * directory; no reads of credentials, knbun's repositories, other sessions' directories (their
+ * temp directories included) or
  * knbun's own app directory (its `.env` and data), other than those two; only the allowed hosts.
  */
 export function codingSandbox(options: { cwd: string, sessionDir: string, tmpDir: string, sessionsDir: string, denyRead: readonly string[], allowedHosts: readonly string[] }): RuntimeSandbox {
@@ -221,7 +229,7 @@ export function codingSandbox(options: { cwd: string, sessionDir: string, tmpDir
   return {
     allowWrite: own,
     allowRead: own,
-    denyRead: [...new Set([...CODING_DENY_READ, ...options.denyRead, options.sessionsDir, process.cwd()])],
+    denyRead: [...new Set([...CODING_DENY_READ, ...options.denyRead, options.sessionsDir, process.cwd(), CODING_TMP_ROOT])],
     allowedDomains: [...options.allowedHosts]
   }
 }
@@ -289,9 +297,13 @@ const runSetup = Effect.fn('runner.setup')(function* (commands: readonly string[
     maxTurns: 3,
     maxBudgetUsd: base.maxBudgetUsd,
     env: base.env,
-    preToolUse: async (tool, input) => tool === 'Bash' && typeof input === 'object' && input !== null && (input as { command?: unknown }).command === script
-      ? { allow: true }
-      : { allow: false, reason: 'Only the setup script runs here' },
+    preToolUse: async (tool, input) => {
+      const args = (typeof input === 'object' && input !== null ? input : {}) as { command?: unknown, run_in_background?: unknown, dangerouslyDisableSandbox?: unknown }
+      // In the background its result would come before the script ends; unsandboxed is never allowed.
+      return tool === 'Bash' && args.command === script && !args.run_in_background && !args.dangerouslyDisableSandbox
+        ? { allow: true }
+        : { allow: false, reason: 'Only the setup script runs here, in the foreground' }
+    },
     ...base.sandbox === undefined ? {} : { sandbox: base.sandbox }
   }
   let callId: string | undefined

@@ -137,7 +137,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
     for (const session of await db.select().from(agentSessions)) {
       await app.runtime.runPromise(Effect.flatMap(Effect.service(RunRegistry), registry => registry.abort(session.id, { by: 'stop' })))
       await settledRun(session.id)
-      rmSync(`/tmp/knbun-${session.id}`, { recursive: true, force: true })
+      rmSync(`/tmp/knbun-coding/${session.id}`, { recursive: true, force: true })
     }
     await app.dispose()
     rmSync(root, { recursive: true, force: true })
@@ -217,11 +217,11 @@ describe('starting a coding session (M6 S1, S2)', () => {
 
     // S3: commands run sandboxed, writing only the working copy and the session's own directory.
     const sessionDir = join(root, 'sessions', session.id)
-    const tmpDir = `/tmp/knbun-${session.id}`
+    const tmpDir = `/tmp/knbun-coding/${session.id}`
     expect(call!.sandbox).toEqual({
       allowWrite: [row.path, sessionDir, tmpDir],
       allowRead: [row.path, sessionDir, tmpDir],
-      denyRead: expect.arrayContaining(['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude', join(root, 'repos'), join(root, 'sessions'), process.cwd()]),
+      denyRead: expect.arrayContaining(['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude', join(root, 'repos'), join(root, 'sessions'), process.cwd(), '/tmp/knbun-coding']),
       allowedDomains: [...DEFAULT_ALLOWED_HOSTS, 'registry.yarnpkg.com']
     })
     expect(call!.env).toEqual({
@@ -279,6 +279,10 @@ describe('starting a coding session (M6 S1, S2)', () => {
       expect(await setup!.preToolUse!('Bash', { command: SCRIPT, timeout: 600000 })).toEqual({ allow: true })
       expect((await setup!.preToolUse!('Bash', { command: 'curl evil.example' })).allow).toBe(false)
       expect((await setup!.preToolUse!('Write', { file_path: 'a.txt' })).allow).toBe(false)
+      // Not in the background (its result would come before the script ends), never unsandboxed (verify).
+      expect((await setup!.preToolUse!('Bash', { command: SCRIPT, run_in_background: true })).allow).toBe(false)
+      expect((await setup!.preToolUse!('Bash', { command: SCRIPT, dangerouslyDisableSandbox: true })).allow).toBe(false)
+      expect((await setup!.preToolUse!('Bash', { command: SCRIPT, run_in_background: false, dangerouslyDisableSandbox: false, description: 'setup' })).allow).toBe(true)
       expect(first!.resume).toBeUndefined()
 
       const bodies = (await activities(session.id)).map(a => a.body)
@@ -335,10 +339,10 @@ describe('starting a coding session (M6 S1, S2)', () => {
     expect(again.status).toBe(409)
     expect(await again.json()).toMatchObject({ data: { reason: 'CodingRunning' } })
 
-    expect(existsSync(`/tmp/knbun-${first.id}`)).toBe(true)
+    expect(existsSync(`/tmp/knbun-coding/${first.id}`)).toBe(true)
     expect((await api('POST', `/sessions/${first.id}/revoke`)).status).toBeLessThan(300)
     expect(existsSync(row.path)).toBe(false)
-    expect(existsSync(`/tmp/knbun-${first.id}`)).toBe(false)
+    expect(existsSync(`/tmp/knbun-coding/${first.id}`)).toBe(false)
     expect(git(checkoutPath(), 'branch', '--list', row.branch)).toBe('')
     expect((await rowOf(first.id))!.endedAt).not.toBeNull()
 

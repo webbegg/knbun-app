@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { ToolDecision } from './runtime'
@@ -11,11 +11,25 @@ const DENY_HOST = 'Local and private network addresses can\'t be fetched'
 
 const inside = (root: string, path: string) => path === root || path.startsWith(root + sep)
 
-/** `path` with symlinks resolved on its longest existing prefix (the rest kept as written). */
+/** Whether `path` is a symlink whose target does not exist (`existsSync` follows it and says no). */
+function danglingLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `path` with symlinks resolved on its longest existing prefix (the rest kept as written).
+ * Throws on a dangling symlink in the way: a write through it would create its target,
+ * wherever that is (M6 verify B1).
+ */
 function realpathOfLongestPrefix(path: string): string {
   let existing = path
   const rest: string[] = []
   while (!existsSync(existing)) {
+    if (danglingLink(existing)) throw new Error(`dangling symlink: ${existing}`)
     const parent = dirname(existing)
     if (parent === existing) break
     rest.unshift(existing.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)))

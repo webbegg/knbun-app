@@ -119,6 +119,18 @@ describe('path guard', () => {
     }
   })
 
+  it('denies a dangling symlink, whose target a write would create outside (M6 verify B1)', async () => {
+    symlinkSync(join(outside, 'new.txt'), join(cwd, 'dangling.txt'))
+    symlinkSync(join(outside, 'missing'), join(cwd, 'dangling-dir'))
+    const coding = toolGuard(cwd, { edits: true, sandboxed: true })
+    for (const tool of ['Edit', 'Write', 'Read'] as const) {
+      for (const path of ['dangling.txt', join(cwd, 'dangling.txt'), 'dangling-dir/x.txt']) {
+        expect((await coding(tool, { file_path: path })).allow, `${tool} ${path}`).toBe(false)
+      }
+    }
+    expect(existsSync(join(outside, 'new.txt'))).toBe(false)
+  })
+
   it('denies a path that is not a string', () => {
     expect(pathInside(cwd, 42, { pattern: false })).toBe(false)
   })
