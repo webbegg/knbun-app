@@ -1,7 +1,7 @@
 import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { ReadinessScores, ReadinessVerdict } from '../../shared/readiness'
-import type { DescriptionProposalState, ReadinessState } from '../../shared/domain'
+import type { DescriptionProposalState, ReadinessState, SuggestionField, SuggestionState } from '../../shared/domain'
 import type { WorkflowStateType } from '#layers/workspace/shared/domain'
 
 /** An issue's readiness as stored (M5 S2). */
@@ -71,8 +71,25 @@ export interface NewDescriptionProposal {
   at: number
 }
 
+/** A triage suggestion as stored (M5 S6). `value`: a project id, a priority, label ids, or a duplicate's issue id. */
+export interface TriageSuggestionRecord {
+  id: string
+  issueId: string
+  field: SuggestionField
+  value: unknown
+  reason: string
+  state: SuggestionState
+  createdAt: number
+}
+
 /** Readiness rows, one per issue, beside it (M5 S2, D4). */
 export interface ReadinessRepository {
+  addSuggestions(issueId: string, suggestions: readonly { id: string, field: SuggestionField, value: unknown, reason: string, at: number }[]): Promise<void>
+  /** The issue's pending suggestions, oldest first. */
+  pendingSuggestions(issueId: string): Promise<TriageSuggestionRecord[]>
+  findSuggestion(issueId: string, id: string): Promise<TriageSuggestionRecord | undefined>
+  /** Decides a pending suggestion; false when it is no longer pending. */
+  decideSuggestion(id: string, decision: { state: 'accepted' | 'dismissed', decidedBy: string, at: number }): Promise<boolean>
   /** The issue's pending description proposal, if any (at most one). */
   pendingProposal(issueId: string): Promise<DescriptionProposalRecord | undefined>
   findProposal(issueId: string, id: string): Promise<DescriptionProposalRecord | undefined>

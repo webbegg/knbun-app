@@ -1,9 +1,9 @@
 import { Schema } from 'effect'
-import { HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
+import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { READINESS_FIELDS, READINESS_VERDICTS, ReadinessScores } from './readiness'
-import { DESCRIPTION_PROPOSAL_STATES, READINESS_STATES } from './domain'
+import { DESCRIPTION_PROPOSAL_STATES, READINESS_STATES, SUGGESTION_FIELDS } from './domain'
 import { DESCRIPTION_MAX } from '#layers/issues/shared/domain'
 import { CreatedServerSession } from '#layers/agents/shared/sessions'
 
@@ -65,8 +65,21 @@ export const RejectDescriptionPayload = Schema.Struct({
   reason: Schema.optionalKey(Schema.Trim.check(Schema.isMaxLength(REJECT_REASON_MAX, { message: `Use at most ${REJECT_REASON_MAX} characters` })))
 })
 
+/** A triage suggestion as people decide it (M5 S6): what it proposes, its reason, and a label to read. */
+export const TriageSuggestionView = Schema.Struct({
+  id: Schema.String,
+  field: Schema.Literals(SUGGESTION_FIELDS),
+  /** A project id, a priority, label ids, or a duplicate's issue id. */
+  value: Schema.Unknown,
+  reason: Schema.String,
+  /** The project's name, the priority, the labels' names, or the duplicate's identifier and title. */
+  label: Schema.String
+})
+export type TriageSuggestionView = typeof TriageSuggestionView.Type
+
 const issue = { slug: Schema.String, identifier: Schema.String }
 const proposal = { ...issue, proposalId: Schema.String }
+const suggestion = { ...issue, suggestionId: Schema.String }
 const team = { slug: Schema.String, teamKey: Schema.String }
 
 /**
@@ -95,5 +108,13 @@ export class ReadinessApi extends HttpApiGroup.make('readiness').add(
    * the issue's description is still the proposal's base (409 `ProposalStale`).
    */
   HttpApiEndpoint.post('accept', '/api/workspaces/:slug/issues/:identifier/readiness/proposal/:proposalId/accept', { params: proposal, payload: AcceptDescriptionPayload, success: DescriptionProposalView }),
-  HttpApiEndpoint.post('reject', '/api/workspaces/:slug/issues/:identifier/readiness/proposal/:proposalId/reject', { params: proposal, payload: RejectDescriptionPayload, success: DescriptionProposalView })
+  HttpApiEndpoint.post('reject', '/api/workspaces/:slug/issues/:identifier/readiness/proposal/:proposalId/reject', { params: proposal, payload: RejectDescriptionPayload, success: DescriptionProposalView }),
+  /** The issue's triage suggestions that still apply (M5 S6); anyone who can see the issue. */
+  HttpApiEndpoint.get('suggestions', '/api/workspaces/:slug/issues/:identifier/suggestions', { params: issue, success: Schema.Array(TriageSuggestionView) }),
+  /**
+   * Applies it as the person (their rights to edit the issue apply). 409 `SuggestionDecided`, or
+   * `SuggestionStale` when it no longer applies.
+   */
+  HttpApiEndpoint.post('acceptSuggestion', '/api/workspaces/:slug/issues/:identifier/suggestions/:suggestionId/accept', { params: suggestion, success: TriageSuggestionView }),
+  HttpApiEndpoint.post('dismissSuggestion', '/api/workspaces/:slug/issues/:identifier/suggestions/:suggestionId/dismiss', { params: suggestion, success: HttpApiSchema.NoContent })
 ).middleware(JsonBody).middleware(Authentication) {}
