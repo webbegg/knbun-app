@@ -3,6 +3,7 @@ import { isFinalSessionState } from '#layers/agents/shared/sessions'
 import type { SessionDetail } from '#layers/agents/shared/sessions'
 import { DIFF_FILES_MAX, PR_BODY_MAX, PR_TITLE_MAX } from '#layers/coding/shared/api'
 import { FILE_STATUS_DISPLAY, patchLines, unseenFilesNote } from '#layers/coding/app/utils/coding-display'
+import { diffRefetcher } from '#layers/coding/app/utils/diff-refetch'
 
 /**
  * A coding session's Changes (M6 S5, S6): its working copy against the commit it started from,
@@ -16,8 +17,13 @@ const toast = useToast()
 const { data: diff, isPending, error, refetch } = useCodingDiffQuery(slug, () => props.session.id)
 const { openPr, discard } = useCodingActions(slug)
 
-// Each run's end (and each message) changes the activities: the copy may have changed too.
-watch(() => [props.session.activities.length, props.session.running], () => void refetch())
+// Each activity may have changed the copy: refetched, throttled during a run; at once when it ends.
+const refetcher = diffRefetcher(() => void refetch())
+watch(() => props.session.activities.length, () => refetcher.activity())
+watch(() => props.session.running, (running, was) => {
+  if (was && !running) refetcher.runEnded()
+})
+onBeforeUnmount(refetcher.dispose)
 
 const ended = computed(() => isFinalSessionState(props.session.state))
 const unseenNote = computed(() => unseenFilesNote(diff.value?.files.length ?? 0))
