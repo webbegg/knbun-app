@@ -85,6 +85,15 @@ describe('createBoardHints', () => {
     hints.begin('ws', stored)
     expect(hints.begin('ws', stored).hint).toBe('all')
   })
+
+  it('still knows a change when an older board ends up stored after a newer one (re-review R3-001)', () => {
+    const hints = createBoardHints()
+    const older = hints.begin('ws', undefined).seen
+    hints.changed('ws', ['a'])
+    const newer = hints.begin('ws', older).seen
+    hints.begin('ws', newer)
+    expect(hints.begin('ws', older).hint).toEqual(new Set(['a']))
+  })
 })
 
 describe('batchChanges', () => {

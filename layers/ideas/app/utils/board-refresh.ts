@@ -61,11 +61,8 @@ export function createBoardHints() {
       const ideas = changedAt.get(slug) ?? new Map<string, number>()
       if (stored === undefined || (allAt.get(slug) ?? 0) > stored) return { hint: 'all', seen }
       const hint = new Set<string>()
-      for (const [id, at] of ideas) {
-        if (at > stored) hint.add(id)
-        // Older than the stored board: no later fetch needs it.
-        else ideas.delete(id)
-      }
+      // Never pruned: one number per idea that changed this session, and a stored board may be older.
+      for (const [id, at] of ideas) if (at > stored) hint.add(id)
       return { hint, seen }
     }
   }
