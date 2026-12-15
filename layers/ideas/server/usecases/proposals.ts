@@ -6,7 +6,7 @@ import { getDoc } from '#layers/docs/server/usecases/docs'
 import { AgentSessions } from '#layers/agents/server/domain/ports'
 import { attachSessionArtifact } from '#layers/agents/server/usecases/sessions'
 import { IDEA_SEARCH_MAX } from '../../shared/domain'
-import { ReviseProposalPayload, SettleProposalPayload, SubmitProposalsPayload } from '../../shared/proposals'
+import { enrichTargetProblem, ReviseProposalPayload, SettleProposalPayload, SubmitProposalsPayload } from '../../shared/proposals'
 import type { ProposalInput, ProposalPayload } from '../../shared/proposals'
 import { Ideas } from '../domain/ports'
 import type { IdeaStart, NewMessage, NewProposal } from '../domain/ports'
@@ -56,6 +56,10 @@ const validate = Effect.fn('ideas.validateProposal')(function* (agentId: string,
         )
         if (existing.projectId !== projectId) {
           return yield* refuse(`Document ${document.documentId} does not belong to project ${projectId}`)
+        }
+        const problem = enrichTargetProblem(existing, document.kind)
+        if (problem !== null) {
+          return yield* refuse(problem)
         }
         withBases.push({ ...document, baseVersion: existing.version })
       }

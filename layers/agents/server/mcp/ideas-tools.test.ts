@@ -277,6 +277,21 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     expect((await idea()).state).toBe('evaluating')
   })
 
+  it('refuses an enrich of a guidance document, or of an existing document under another kind (backlog A4)', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    const guidance = (await json(await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId }))).id
+    const enrichOne = (document: Record<string, unknown>) => submit(client, { researchDocumentId: docId, answer: 'Yes.', proposals: [proposal('enrich_project', { projectId, documents: [document] })] })
+
+    const onGuidance = await enrichOne({ documentId: guidance, title: 'Rules', kind: 'note', body: 'Be long' })
+    expect(onGuidance.isError).toBe(true)
+    expect(onGuidance.text).toContain('guidance')
+    const otherKind = await enrichOne({ documentId: specId, title: 'Board spec', kind: 'note', body: 'x' })
+    expect(otherKind.isError).toBe(true)
+    expect(otherKind.text).toContain('is a spec')
+    expect(await stored()).toEqual([])
+  })
+
   it('refuses a research document that is not a workspace-level research document the agent wrote in this evaluation', async () => {
     const client = await connectMcp(app.mcp, token)
     const submitWith = async (researchDocumentId: string) => submit(client, { researchDocumentId, answer: 'Yes.', proposals: [discardProposal()] })
