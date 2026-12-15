@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ACTIVITY_KINDS, AGENT_ACTIVITY_KINDS, effectiveSessionState, EVALUATION_SESSION_TOOLS, EXTERNAL_SESSION_TOOLS, nextSessionState, RESEARCH_SESSION_TOOLS, SERVER_SESSION_TOOLS, serverSessionTools, SESSION_KINDS, SESSION_STATES, SESSION_TOOLS, STALE_IDLE_MS, STALE_PENDING_MS } from './sessions'
+import { ACTIVITY_KINDS, AGENT_ACTIVITY_KINDS, CODING_SESSION_TOOLS, effectiveSessionState, EVALUATION_SESSION_TOOLS, EXTERNAL_SESSION_TOOLS, nextSessionState, RESEARCH_SESSION_TOOLS, SERVER_SESSION_TOOLS, serverSessionTools, SESSION_KINDS, SESSION_STATES, SESSION_TOOLS, STALE_IDLE_MS, STALE_PENDING_MS } from './sessions'
 import type { SessionEvent, SessionState } from './sessions'
 
 const events: SessionEvent[] = [
@@ -165,5 +165,23 @@ describe('the evaluation kind (M4 S4, D23)', () => {
       }
     }
     expect(effectiveSessionState({ state: 'active', tool: 'knbun', lastCallAt: 0, expiresAt: 1 }, 10 * STALE_IDLE_MS)).toBe('active')
+  })
+})
+
+describe('the coding kind (M6 S1, S3)', () => {
+  it('is a session kind whose knbun tools are M3\'s without create_doc', () => {
+    expect(SESSION_KINDS).toContain('coding')
+    expect([...CODING_SESSION_TOOLS]).toEqual(SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc'))
+    expect(CODING_SESSION_TOOLS).toContain('post_session_activity')
+    expect(CODING_SESSION_TOOLS).toContain('attach_artifact')
+    expect(serverSessionTools('coding')).toBe(CODING_SESSION_TOOLS)
+  })
+
+  it('stays open after a run, whatever its outcome (Discard or Open PR ends it)', () => {
+    for (const state of ['active', 'awaitingInput'] as const) {
+      for (const outcome of ['success', 'failed'] as const) {
+        expect(nextSessionState(state, { type: 'runEnded', kind: 'coding', outcome })).toBe(state)
+      }
+    }
   })
 })

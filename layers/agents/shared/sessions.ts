@@ -26,9 +26,11 @@ export const EXTERNAL_SESSION_TOOLS = ['claude-code', 'codex'] as const satisfie
 export type ExternalSessionTool = typeof EXTERNAL_SESSION_TOOLS[number]
 /**
  * `external` for M2's sessions; a server session is a `chat`, a `research`, or an idea's
- * `evaluation` (M4 S4), which stays open across its answer and reply runs like a chat.
+ * `evaluation` (M4 S4), which stays open across its answer and reply runs like a chat, or a
+ * `coding` session (M6 S1), which changes a project's code for one issue in its own working copy
+ * and stays open until Discard or Open PR.
  */
-export const SESSION_KINDS = ['external', 'chat', 'research', 'evaluation'] as const
+export const SESSION_KINDS = ['external', 'chat', 'research', 'evaluation', 'coding'] as const
 export type SessionKind = typeof SESSION_KINDS[number]
 export type ServerSessionKind = Exclude<SessionKind, 'external'>
 /** What a session works on: an issue or project (M2), or an idea being evaluated (M4). */
@@ -60,9 +62,24 @@ export const EVALUATION_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'search_ideas'
  */
 export const RESEARCH_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'propose_description'] as const
 
+/**
+ * A coding session (M6 S3) gets M3's list without `create_doc`: its output is a diff a person
+ * reviews, not documents. It keeps `post_session_activity` and `attach_artifact`.
+ */
+export const CODING_SESSION_TOOLS = SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc')
+
 /** The knbun tools a server session of `kind` may call: the runner's allowlist and /mcp's scope both read it. */
 export function serverSessionTools(kind: ServerSessionKind): readonly string[] {
-  return kind === 'evaluation' ? EVALUATION_SESSION_TOOLS : kind === 'research' ? RESEARCH_SESSION_TOOLS : SERVER_SESSION_TOOLS
+  switch (kind) {
+    case 'evaluation':
+      return EVALUATION_SESSION_TOOLS
+    case 'research':
+      return RESEARCH_SESSION_TOOLS
+    case 'coding':
+      return CODING_SESSION_TOOLS
+    case 'chat':
+      return SERVER_SESSION_TOOLS
+  }
 }
 
 /**
@@ -109,8 +126,9 @@ export type SessionEvent
  * only starts a pending one.
  *
  * Server sessions (M3 S4): `runStarted` makes an open session active. `runEnded` keeps a
- * chat's or an evaluation's state (awaiting stays awaiting until a person answers) and ends
- * research as `complete` or `error` by outcome; a pending session never ran, so it refuses it.
+ * chat's, an evaluation's or a coding session's state (awaiting stays awaiting until a person
+ * answers) and ends research as `complete` or `error` by outcome; a pending session never ran,
+ * so it refuses it.
  */
 export function nextSessionState(state: SessionState, event: SessionEvent): SessionState | null {
   if (isFinalSessionState(state)) {
@@ -131,7 +149,7 @@ export function nextSessionState(state: SessionState, event: SessionEvent): Sess
       if (state === 'pending') {
         return null
       }
-      if (event.kind === 'chat' || event.kind === 'evaluation') {
+      if (event.kind !== 'research') {
         return state
       }
       return event.outcome === 'success' ? 'complete' : 'error'

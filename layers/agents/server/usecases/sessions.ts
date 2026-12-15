@@ -13,7 +13,7 @@ import {
   nextSessionState, SESSION_TOKEN_TTL_MS, SUMMARY_MAX
 } from '../../shared/sessions'
 import type { ActivityKind, ArtifactKind, CreateSessionInput, Session, SessionDetail, SessionOutcome, SessionState, SessionTargetKind } from '../../shared/sessions'
-import { AgentConfig, Agents, AgentSessions, EvaluationHooks, SessionLimits } from '../domain/ports'
+import { AgentConfig, Agents, AgentSessions, CodingWorkspace, EvaluationHooks, SessionLimits } from '../domain/ports'
 import { RunRegistry } from '../agent/run-registry'
 import type { SessionRecord } from '../domain/ports'
 
@@ -194,6 +194,10 @@ export const revokeRecord = Effect.fn('sessions.revokeRecord')(function* (record
   if (record.tool === 'knbun') {
     const stopped = yield* (yield* RunRegistry).abort(record.id, { by: 'revoke', actorName })
     yield* removeSessionDir(record.id)
+    if (record.kind === 'coding') {
+      // Its working copy and branch go with it (M6 S2).
+      yield* (yield* CodingWorkspace).onEnded(record)
+    }
     if (record.kind === 'evaluation' && !stopped) {
       const latest = (yield* (yield* AgentSessions).find(record.id)) ?? record
       yield* (yield* EvaluationHooks).onRevokedIdle(latest, actorName)
@@ -217,6 +221,9 @@ export const closeSession = Effect.fn('sessions.close')(function* (sessionId: st
     if (yield* sessions.transition(sessionId, record.state, { state: end.state, at, summary: end.summary, outcome: end.outcome, completed: true })) {
       yield* revokeSessionTokens(sessionId)
       yield* removeSessionDir(sessionId)
+      if (record.kind === 'coding') {
+        yield* (yield* CodingWorkspace).onEnded(record)
+      }
       yield* announce(record)
       return true
     }

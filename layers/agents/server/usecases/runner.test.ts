@@ -15,7 +15,7 @@ import { apiTokens, users } from '#layers/auth/server/db/schema'
 import { issueSessionToken } from '#layers/auth/server/usecases/tokens'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { AGENT_REFUSALS } from '../../shared/agent-settings'
-import { EVALUATION_SESSION_TOOLS, SERVER_SESSION_TOOLS } from '../../shared/sessions'
+import { CODING_SESSION_TOOLS, EVALUATION_SESSION_TOOLS, SERVER_SESSION_TOOLS } from '../../shared/sessions'
 import { agentRuns, agentSessionActivities, agentSessions } from '../db/schema'
 import { SessionLimits } from '../domain/ports'
 import type { AgentSettingsRecord } from '../domain/ports'
@@ -766,5 +766,14 @@ describe('runTools (M4 D23)', () => {
     expect(runTools('research', false).allowedTools).toEqual(['WebFetch', 'WebSearch', ...SERVER_SESSION_TOOLS.map(name => `mcp__knbun__${name}`), 'mcp__knbun__propose_description'])
     expect(runTools('chat', false).allowedTools).not.toContain('mcp__knbun__submit_proposals')
     expect(runTools('chat', false).allowedTools).not.toContain('mcp__knbun__propose_description')
+  })
+
+  it('gives a coding session its working copy\'s code tools and no web tools (M6 D9)', () => {
+    const coding = runTools('coding', true)
+    expect(coding.tools).not.toContain('WebFetch')
+    expect(coding.tools).not.toContain('WebSearch')
+    expect(coding.tools).toEqual(expect.arrayContaining(['Read', 'Grep', 'Glob']))
+    expect(coding.allowedTools).toEqual([...coding.tools, ...CODING_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
+    expect(coding.allowedTools).not.toContain('mcp__knbun__create_doc')
   })
 })
