@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { wordDiff } from '#layers/ideas/app/utils/word-diff'
+import { wordDiff } from '#layers/ui/app/utils/word-diff'
 import { DOC_FAILED_MESSAGE, DOC_GONE_MESSAGE, docLoad, shownVersion } from '#layers/ideas/app/utils/doc-load'
 import { DOC_KINDS } from '#layers/docs/shared/domain'
 

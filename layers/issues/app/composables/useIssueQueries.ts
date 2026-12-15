@@ -3,7 +3,7 @@ import type { CreateIssueInput, UpdateIssueInput } from '#layers/issues/shared/d
 import type { CommentInput } from '#layers/issues/shared/detail'
 import type { Issue, TimelineEntry } from '#layers/issues/shared/types'
 import { parseLiveChange } from '#layers/issues/shared/events'
-import { dispatchLiveChange, resyncLiveHandlers } from '#layers/core/app/utils/live'
+import { dispatchLiveChange, notifyIssueChange, resyncLiveHandlers } from '#layers/core/app/utils/live'
 import { workspaceKeys } from '#layers/workspace/app/composables/useWorkspaceQueries'
 
 export const issueKeys = {
@@ -80,6 +80,8 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
         refresh(issueKeys.detail(current, event.identifier))
         // A delete or restore moves it in or out of the trash.
         refresh(issueKeys.trash(current))
+        // Data other layers keep beside issues (readiness, M5 S4).
+        notifyIssueChange(event, current)
       }
       refresh(timelineKey(current, event.identifier))
     },
@@ -93,6 +95,7 @@ export function useIssueLiveUpdates(slug: MaybeRefOrGetter<string | undefined>) 
         refresh(issueKeys.workspace(current))
         refresh(['issue-timeline', current])
         resyncLiveHandlers(current)
+        notifyIssueChange(null, current)
       }
     }
   })

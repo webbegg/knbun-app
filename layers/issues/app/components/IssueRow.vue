@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Issue } from '#layers/issues/shared/types'
 import type { DisplayProperty } from '../utils/view'
+import { issueBadges } from '#layers/workspace/app/utils/issue-extensions'
 
 // One dense list row: priority · ID · status · title ……… labels · project · assignee · date.
 // `properties` picks which of those show (display options).
@@ -22,6 +23,8 @@ const isDraft = computed(() => props.issue.number === 0)
 const createdLabel = computed(() => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(props.issue.createdAt))
 
 const show = (property: DisplayProperty) => props.properties.includes(property)
+// Badges other layers add (e.g. readiness' "Needs info").
+const badges = issueBadges()
 
 function set(kind: IssuePropertyKind, value: string | number | null) {
   update([props.issue], propertyPatch(kind, value))
@@ -80,6 +83,17 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
     />
 
     <span class="min-w-0 flex-1 truncate font-medium text-highlighted">{{ issue.title }}</span>
+
+    <template v-if="!isDraft">
+      <component
+        :is="badge.component"
+        v-for="badge in badges"
+        :key="badge.id"
+        :issue-id="issue.id"
+        :identifier="issue.identifier"
+        class="shrink-0"
+      />
+    </template>
 
     <IssueLabels
       v-if="show('labels') && issue.labelIds.length > 0"

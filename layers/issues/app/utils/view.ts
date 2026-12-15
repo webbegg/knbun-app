@@ -27,10 +27,18 @@ export interface IssueFilters {
   label: (string | null)[]
   /** null = issues in no project. */
   project: (string | null)[]
+  /**
+   * Filters other layers add (`registerIssueFilter`, e.g. readiness), by their id: the values
+   * chosen, ORed. The layer's matcher decides; one whose layer is gone is ignored.
+   */
+  extra: Record<string, string[]>
 }
-export type FilterField = keyof IssueFilters
+export type FilterField = Exclude<keyof IssueFilters, 'extra'>
 
-export const NO_FILTERS: IssueFilters = { state: [], priority: [], assignee: [], label: [], project: [] }
+/** Whether the issue has `value` for another layer's filter. */
+export type ExtraMatcher = (issueId: string, value: string) => boolean
+
+export const NO_FILTERS: IssueFilters = { state: [], priority: [], assignee: [], label: [], project: [], extra: {} }
 
 /** Bumped when a stored view needs upgrading. Each version added a display property. */
 const VIEW_VERSION = 3
@@ -90,6 +98,27 @@ const readFilters = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
+const EXTRA_FILTERS_MAX = 10
+const extraValues = field(Schema.mutable(Schema.Array(id).check(Schema.isMaxLength(20))), () => [])
+
+/** Other layers' stored filters: each a non-empty id with a list of short strings; anything else is dropped. */
+function readExtra(raw: unknown): Record<string, string[]> {
+  if (!isRecord(raw)) {
+    return {}
+  }
+  const extra: Record<string, string[]> = {}
+  for (const [key, value] of Object.entries(raw).slice(0, EXTRA_FILTERS_MAX)) {
+    if (key.length === 0 || key.length > 64 || !Array.isArray(value)) {
+      continue
+    }
+    const values = extraValues(value)
+    if (values.length === value.length) {
+      extra[key] = values
+    }
+  }
+  return extra
+}
+
 /** Reads stored options (e.g. from localStorage), keeping what's valid and defaulting the rest. */
 export function parseViewOptions(raw: unknown): ViewOptions {
   const input = isRecord(raw) ? raw : {}
@@ -107,7 +136,8 @@ export function parseViewOptions(raw: unknown): ViewOptions {
       priority: readFilters.priority(filters.priority),
       assignee: readFilters.assignee(filters.assignee),
       label: readFilters.label(filters.label),
-      project: readFilters.project(filters.project)
+      project: readFilters.project(filters.project),
+      extra: readExtra(filters.extra)
     }
   }
   // Views saved before a property existed show it, like new views do (version 1 had none).
@@ -122,13 +152,19 @@ export function parseViewOptions(raw: unknown): ViewOptions {
 
 const COMPLETED_TYPES = new Set(['completed', 'canceled'])
 
-export function filterIssues(issues: readonly Issue[], view: ViewOptions, team: TeamWithStates): Issue[] {
+/** `matchers`: other layers' filters by id; a chosen filter without one is ignored. */
+export function filterIssues(issues: readonly Issue[], view: ViewOptions, team: TeamWithStates, matchers: Readonly<Record<string, ExtraMatcher>> = {}): Issue[] {
   const hidden = view.showCompleted
     ? new Set<string>()
     : new Set(team.states.filter(s => COMPLETED_TYPES.has(s.type)).map(s => s.id))
-  const { state, priority, assignee, label, project } = view.filters
+  const { state, priority, assignee, label, project, extra } = view.filters
+  const extras = Object.entries(extra).flatMap(([key, values]) => {
+    const matches = matchers[key]
+    return values.length > 0 && matches ? [{ values, matches }] : []
+  })
   return issues.filter(issue =>
     !hidden.has(issue.stateId)
+    && extras.every(({ values, matches }) => values.some(value => matches(issue.id, value)))
     && (state.length === 0 || state.includes(issue.stateId))
     && (priority.length === 0 || priority.includes(issue.priority))
     && (assignee.length === 0 || assignee.includes(issue.assigneeId))
@@ -175,9 +211,10 @@ export function buildGroups(
   team: TeamWithStates,
   members: readonly Member[],
   labels: readonly Label[] = [],
-  projects: readonly Project[] = []
+  projects: readonly Project[] = [],
+  matchers: Readonly<Record<string, ExtraMatcher>> = {}
 ): IssueGroup[] {
-  const visible = sortIssues(filterIssues(issues, view, team), view.ordering)
+  const visible = sortIssues(filterIssues(issues, view, team, matchers), view.ordering)
   if (view.grouping === 'none') {
     return [{ key: 'all', label: 'All issues', kind: null, value: null, stale: false, issues: visible }]
   }
@@ -262,7 +299,15 @@ export function stepFocus2D(columns: readonly (readonly string[])[], current: st
 }
 
 export function activeFilterCount(filters: IssueFilters): number {
-  return Object.values(filters).filter(values => values.length > 0).length
+  const { extra, ...core } = filters
+  return [...Object.values(core), ...Object.values(extra)].filter(values => values.length > 0).length
+}
+
+/** Toggles one value of another layer's filter. */
+export function toggleExtraFilter(filters: IssueFilters, key: string, value: string): IssueFilters {
+  const current = filters.extra[key] ?? []
+  const next = current.includes(value) ? current.filter(v => v !== value) : [...current, value]
+  return { ...filters, extra: { ...filters.extra, [key]: next } }
 }
 
 export function toggleFilterValue<F extends FilterField>(filters: IssueFilters, field: F, value: IssueFilters[F][number]): IssueFilters {

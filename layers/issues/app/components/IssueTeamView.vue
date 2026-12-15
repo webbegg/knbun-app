@@ -3,6 +3,7 @@ import type { Issue } from '#layers/issues/shared/types'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 import type { IssueCreateDefaults } from '../composables/useIssueActions'
 import type { IssueGroup } from '../utils/view'
+import { issueFilters } from '#layers/workspace/app/utils/issue-extensions'
 
 // A team's issues as a list or a board (Ctrl B), with filters (F) and display options (Shift V)
 // remembered per team. Keyboard: J/K or arrows move (←/→ across board columns), X selects,
@@ -14,7 +15,10 @@ const { slug, members, labels, projects, readOnly } = context
 const { data: issues, error, isPending } = useTeamIssuesQuery(slug, () => props.team.key)
 const view = useViewOptions(slug, () => props.team.key)
 
-const groups = computed(() => buildGroups(issues.value ?? [], view.value, props.team, members.value, labels.value, projects.value))
+// Filters other layers add (e.g. readiness): each one's matcher for this team.
+const extraMatchers = issueFilters().map(filter => [filter.id, filter.useMatcher(slug, () => props.team.key)] as const)
+const matchers = computed(() => Object.fromEntries(extraMatchers.map(([id, matcher]) => [id, matcher.value])))
+const groups = computed(() => buildGroups(issues.value ?? [], view.value, props.team, members.value, labels.value, projects.value, matchers.value))
 const isBoard = computed(() => view.value.layout === 'board')
 // Grouped by label, an issue with several labels shows in several groups: list it once.
 const visibleIssues = computed(() => [...new Map(groups.value.flatMap(g => g.issues).map(i => [i.id, i])).values()])
