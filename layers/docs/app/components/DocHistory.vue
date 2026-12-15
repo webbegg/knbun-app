@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { revisionOrigin } from '#layers/docs/app/utils/revision-origin'
+import { queryState } from '#layers/ui/app/utils/query-state'
 import type { Doc, DocRevision } from '#layers/docs/shared/domain'
 
 /** The document's revisions, newest first, agent ones marked; one can be viewed and restored. */
@@ -8,14 +9,17 @@ const props = defineProps<{ doc: Doc }>()
 const emit = defineEmits<{ restore: [revision: DocRevision] }>()
 
 const { slug } = useCurrentWorkspace()
-const { data: revisions, isPending } = useDocRevisionsQuery(slug, () => props.doc.id, open)
+const { data: revisions, error: revisionsError, isLoading: revisionsLoading, refetch: refetchRevisions } = useDocRevisionsQuery(slug, () => props.doc.id, open)
 const selectedId = ref<string | null>(null)
 watch(open, (isOpen) => {
   if (!isOpen) {
     selectedId.value = null
   }
 })
-const { data: selected, isPending: selectedPending } = useDocRevisionQuery(slug, () => props.doc.id, selectedId)
+const { data: selected, error: selectedError, isLoading: selectedLoading, refetch: refetchSelected } = useDocRevisionQuery(slug, () => props.doc.id, selectedId)
+// A failed load shows the error with a retry, never a skeleton forever or an empty list.
+const listState = computed(() => queryState({ data: revisions.value, error: revisionsError.value }))
+const selectedState = computed(() => queryState({ data: selected.value, error: selectedError.value }))
 /** The newest revision is the current text: nothing to restore. */
 const isCurrent = computed(() => selectedId.value !== null && revisions.value?.[0]?.id === selectedId.value)
 </script>
@@ -39,8 +43,26 @@ const isCurrent = computed(() => selectedId.value !== null && revisions.value?.[
           size="xs"
           @click="selectedId = null"
         />
+        <div
+          v-if="selectedState === 'failed'"
+          class="flex flex-wrap items-center gap-2"
+          role="alert"
+        >
+          <p class="text-small text-error">
+            Could not load this version.
+          </p>
+          <UButton
+            label="Retry"
+            icon="i-lucide-refresh-cw"
+            size="xs"
+            color="neutral"
+            variant="subtle"
+            :loading="selectedLoading"
+            @click="refetchSelected()"
+          />
+        </div>
         <USkeleton
-          v-if="selectedPending || !selected"
+          v-else-if="!selected"
           class="h-24 w-full"
         />
         <template v-else>
@@ -75,7 +97,25 @@ const isCurrent = computed(() => selectedId.value !== null && revisions.value?.[
         </template>
       </div>
       <div
-        v-else-if="isPending"
+        v-else-if="listState === 'failed'"
+        class="flex flex-wrap items-center gap-2"
+        role="alert"
+      >
+        <p class="text-small text-error">
+          Could not load the history.
+        </p>
+        <UButton
+          label="Retry"
+          icon="i-lucide-refresh-cw"
+          size="xs"
+          color="neutral"
+          variant="subtle"
+          :loading="revisionsLoading"
+          @click="refetchRevisions()"
+        />
+      </div>
+      <div
+        v-else-if="!revisions"
         class="space-y-2"
       >
         <USkeleton

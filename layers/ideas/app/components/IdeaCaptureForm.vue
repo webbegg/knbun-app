@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { QueuedNote, QueueReference } from '#layers/ideas/app/utils/capture-queue'
 import { NOTE_MAX, REFERENCES_MAX } from '#layers/ideas/shared/ideas'
+import { focusAfterRemove } from '#layers/ideas/app/utils/link-focus'
 
 /**
  * Writes an idea (M4 S7): a note and its links. Save puts it in the queue on this device and
@@ -48,6 +49,22 @@ async function save() {
   }
 }
 
+// Adding a link focuses its input; removing one keeps the focus in the list of links.
+const linkList = useTemplateRef<HTMLElement>('linkList')
+const addLinkButton = useTemplateRef<{ $el?: HTMLElement }>('addLinkButton')
+const focusLink = (at: number) => linkList.value?.querySelectorAll<HTMLInputElement>('input')[at]?.focus()
+
+function addLink() {
+  references.value.push({ url: '' })
+  void nextTick(() => focusLink(references.value.length - 1))
+}
+
+function removeLink(at: number) {
+  const target = focusAfterRemove(references.value.length, at)
+  references.value.splice(at, 1)
+  void nextTick(() => target === 'add' ? addLinkButton.value?.$el?.focus() : focusLink(target))
+}
+
 function edit(item: QueuedNote) {
   note.value = item.note
   references.value = item.references.map(reference => ({ ...reference }))
@@ -84,7 +101,10 @@ defineShortcuts({ meta_enter: { usingInput: true, handler: save } })
       />
     </UFormField>
 
-    <fieldset class="space-y-2">
+    <fieldset
+      ref="linkList"
+      class="space-y-2"
+    >
       <legend class="text-small font-medium text-highlighted">
         Links
       </legend>
@@ -96,16 +116,17 @@ defineShortcuts({ meta_enter: { usingInput: true, handler: save } })
         :key="at"
         v-model="reference.url"
         :position="at + 1"
-        @remove="references.splice(at, 1)"
+        @remove="removeLink(at)"
       />
       <UButton
+        ref="addLinkButton"
         icon="i-lucide-plus"
         label="Add link"
         size="xs"
         color="neutral"
         variant="subtle"
         :disabled="!canAddLink"
-        @click="references.push({ url: '' })"
+        @click="addLink"
       />
     </fieldset>
 
