@@ -2,8 +2,8 @@ import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { ExtractedReference } from '../../shared/references'
 import type { SessionState } from '#layers/agents/shared/sessions'
-import type { IdeaDetail, IdeaFilter, IdeaSummary } from '../../shared/domain'
-import type { IdeaState, ProposalKind, ProposalState } from '../../shared/ideas'
+import type { AsideDraft, IdeaDetail, IdeaFilter, IdeaSuggestion, IdeaSummary } from '../../shared/domain'
+import type { IdeaState, MessageAuthorKind, ProposalKind, ProposalState } from '../../shared/ideas'
 import type { AppliedItem, ProposalPayload } from '../../shared/proposals'
 
 export interface NewIdea {
@@ -37,6 +37,8 @@ export interface IdeaStart {
   forcedProjectId: string | null
   createdBy: string | null
   updatedAt: number
+  /** The proposal a reply run is about right now (S9). */
+  replyingProposalId: string | null
 }
 
 /** One of an idea's sessions, newest first. */
@@ -64,11 +66,38 @@ export interface StoredProposal {
   round: number
   kind: ProposalKind
   state: ProposalState
+  why: string
+  changes: readonly string[]
+  axes: unknown
   payload: ProposalPayload
   applied: readonly AppliedItem[]
+  rejectReason: string | null
+  /** Put aside (S9). */
+  aside: boolean
   /** The stored payload is the person's edit (a failed edited accept), so the final state is `edited` even without new edits. */
   edited: boolean
   applyError: string | null
+}
+
+/** One message in a proposal's thread (S9). */
+export interface NewMessage {
+  id: string
+  authorKind: MessageAuthorKind
+  authorId: string | null
+  body: string
+  /** Epoch ms. */
+  at: number
+}
+
+/** A revised proposal (S9): what replaces the stored one, and the agent's note. */
+export interface ProposalRevision {
+  why: string
+  changes: readonly string[]
+  axes: unknown
+  payload: ProposalPayload
+  /** Epoch ms. */
+  at: number
+  note: NewMessage
 }
 
 /** What deciding a proposal writes (S6). */
@@ -92,6 +121,8 @@ export interface IdeaPatch {
   note?: string | null
   retryAt?: number | null
   archivedReason?: string | null
+  /** The project the next session keeps among its candidates (S11's Reopen). */
+  forcedProjectId?: string | null
 }
 
 /** Ideas with their references, proposals and evaluation (M4 S2). */
@@ -150,6 +181,51 @@ export interface IdeaRepository {
    * proposal is of its current round: false when it is not (decided meanwhile, a newer round).
    */
   decideProposal(ideaId: string, proposalId: string, decision: ProposalDecision): Promise<boolean>
+  // Replies, revisions and putting aside (M4 S9).
+
+  /**
+   * Stores the person's reply and marks the proposal as being replied to, together, only while
+   * the idea is `proposed` and no reply is under way. False when it is not.
+   */
+  startReply(ideaId: string, proposalId: string, message: NewMessage): Promise<boolean>
+  /** Takes back a reply whose run could not start: its message goes and the marker clears. */
+  cancelReply(ideaId: string, messageId: string): Promise<void>
+  /** Clears the reply marker unconditionally: a run's end (its session still runs, so no other reply can have started). */
+  clearReply(ideaId: string): Promise<void>
+  /**
+   * Clears a marker found with no run behind it, in one statement: only while it still equals
+   * `marker` (the value read) and no non-final session of the idea runs. False when it did not apply.
+   */
+  clearStaleReply(ideaId: string, marker: string): Promise<boolean>
+  /** The newest message in the proposal's thread. */
+  latestMessage(proposalId: string): Promise<{ authorKind: MessageAuthorKind } | undefined>
+  /** Adds a message to the proposal's thread. */
+  addMessage(proposalId: string, message: NewMessage): Promise<void>
+  /**
+   * Replaces a pending current-round proposal with its revision in one batch: the previous
+   * version goes to `previous`, it comes back from aside, and the note joins its thread. False
+   * when the proposal is not pending in the idea's current round.
+   */
+  reviseProposal(ideaId: string, proposalId: string, revision: ProposalRevision): Promise<boolean>
+  /** Adds the agent's note to the thread of a pending current-round proposal, changing nothing else. False when it is not. */
+  settleProposal(ideaId: string, proposalId: string, message: NewMessage): Promise<boolean>
+  /** Puts a pending current-round proposal aside with its draft (`null`: none), or brings it back (`false`). False when it is not such a proposal. */
+  setAside(ideaId: string, proposalId: string, aside: { draft: AsideDraft | null } | false): Promise<boolean>
+  // Resurfacing (M4 S11).
+
+  /** The workspace's archived ideas, the most recently archived first (by `updated_at`), at most `limit`. */
+  recentlyArchived(workspaceId: string, limit: number): Promise<{ id: string, title: string, answer: string | null, archivedReason: string | null }[]>
+  /**
+   * Suggests the archived ideas of the workspace for the project, ignoring pairs already stored
+   * (dismissed ones included). Returns the ideas newly suggested.
+   */
+  addSuggestions(workspaceId: string, projectId: string, ideaIds: readonly string[], at: number): Promise<string[]>
+  /** The project's undismissed suggestions whose idea is still archived, newest suggestion first. */
+  suggestionsFor(projectId: string): Promise<IdeaSuggestion[]>
+  /** Whether the idea is suggested for the project and not dismissed. */
+  hasSuggestion(projectId: string, ideaId: string): Promise<boolean>
+  /** Settles an undismissed suggestion (Dismiss, or a Reopen that acted on it). False if there is none. */
+  dismissSuggestion(projectId: string, ideaId: string, at: number): Promise<boolean>
   submitProposals(ideaId: string, submission: { sessionId: string, answer: string, researchDocId: string, proposals: readonly NewProposal[], at: number }): Promise<boolean>
 }
 

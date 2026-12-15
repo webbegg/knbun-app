@@ -9,7 +9,7 @@ import type { McpToolServices } from './server'
 // `IdeaTools` port, so the agents layer never imports ideas.
 
 /** The lines of the server instructions about ideas. */
-export const IDEAS_INSTRUCTIONS = `capture_idea stores a short note with links as an idea; knbun then evaluates it on its own. Use it only when the person asks you to keep an idea. search_ideas and submit_proposals work only inside an idea's evaluation session.`
+export const IDEAS_INSTRUCTIONS = `capture_idea stores a short note with links as an idea; knbun then evaluates it on its own. Use it only when the person asks you to keep an idea. search_ideas, submit_proposals, revise_proposal and settle_proposal work only inside an idea's evaluation session.`
 
 export const IdeasTools = Toolkit.make(
   tool('capture_idea', {
@@ -41,6 +41,27 @@ export const IdeasTools = Toolkit.make(
       researchDocumentId: text('The id of your research document'),
       answer: text('The research\'s one-sentence answer'),
       proposals: Schema.Array(Schema.Unknown).annotate({ description: 'The proposals, as described above' })
+    })
+  }),
+  tool('revise_proposal', {
+    title: 'Revise a proposal after a reply',
+    description: [
+      'Answers a person\'s reply to one of your proposals by changing it: replaces the proposal in place with a revised one and keeps the previous version. Only inside an idea\'s evaluation session, for a pending proposal of the current evaluation.',
+      'proposalId: the proposal the reply is about (named in the reply). note: what you changed and why, at most 2000 characters; the person reads it under the proposal. proposal: the whole revised proposal, in submit_proposals\' shape (same kind, why, changes, axes, payload), with no score or total.',
+      'A reply never creates a new proposal; if the person wants a new direction, say so in a note with settle_proposal.'
+    ].join('\n'),
+    parameters: Schema.Struct({
+      proposalId: text('The id of the proposal the reply is about'),
+      note: text('What you changed and why'),
+      proposal: Schema.Unknown.annotate({ description: 'The whole revised proposal: { kind, why, changes, axes, payload }' })
+    })
+  }),
+  tool('settle_proposal', {
+    title: 'Settle a proposal after a reply',
+    description: 'Answers a person\'s reply to one of your proposals without changing it: your note, at most 2000 characters, appears under the proposal. Use it when the proposal already covers what they asked, or the reply needs no change. Only inside an idea\'s evaluation session, for a pending proposal of the current evaluation.',
+    parameters: Schema.Struct({
+      proposalId: text('The id of the proposal the reply is about'),
+      note: text('Why no change is needed')
     })
   })
 )
@@ -87,6 +108,16 @@ export const IdeasToolsLive = IdeasTools.toLayer(Effect.gen(function* () {
     submit_proposals: args => answer(Effect.gen(function* () {
       const { userId, slug, sessionId, ideaId } = yield* evaluationOf('submit_proposals')
       return yield* (yield* IdeaTools).submitProposals(userId, slug, { sessionId, ideaId }, args)
+    }).pipe(Effect.provide(services))),
+
+    revise_proposal: args => answer(Effect.gen(function* () {
+      const { userId, slug, sessionId, ideaId } = yield* evaluationOf('revise_proposal')
+      return yield* (yield* IdeaTools).reviseProposal(userId, slug, { sessionId, ideaId }, args)
+    }).pipe(Effect.provide(services))),
+
+    settle_proposal: args => answer(Effect.gen(function* () {
+      const { userId, slug, sessionId, ideaId } = yield* evaluationOf('settle_proposal')
+      return yield* (yield* IdeaTools).settleProposal(userId, slug, { sessionId, ideaId }, args)
     }).pipe(Effect.provide(services)))
   }
 }))

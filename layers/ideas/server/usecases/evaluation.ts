@@ -121,8 +121,12 @@ export const evaluateIdea = Effect.fn('ideas.evaluate')(function* (actorId: stri
   return yield* requireIdea(workspace.id, ideaId)
 })
 
-/** "Evaluate again" (owners and admins): 409 unless `resolved` or `archived`; applies `reopened`, then starts (S4). */
-export const reopenIdea = Effect.fn('ideas.reopen')(function* (actorId: string, slug: string, ideaId: string) {
+/**
+ * "Evaluate again" (owners and admins): 409 unless `resolved` or `archived`; applies `reopened`, then starts (S4).
+ * `forcedProject` (S11's Reopen) is kept among the candidates until a session starts, and the
+ * idea waits as "Reopened for <project>".
+ */
+export const reopenIdea = Effect.fn('ideas.reopen')(function* (actorId: string, slug: string, ideaId: string, forcedProject?: { id: string, name: string }) {
   const { workspace } = yield* requireManager(actorId, slug, 'evaluate an idea again')
   const idea = yield* requireIdea(workspace.id, ideaId)
   const to = nextIdeaState(idea.state, { type: 'reopened' })
@@ -131,7 +135,13 @@ export const reopenIdea = Effect.fn('ideas.reopen')(function* (actorId: string, 
   }
   yield* requireNoOpenEvaluation(ideaId)
   const at = yield* Clock.currentTimeMillis
-  if (!(yield* (yield* Ideas).transition(ideaId, idea.state, to, { at, note: null, retryAt: at + RETRY_AFTER_START_MS, archivedReason: null }))) {
+  if (!(yield* (yield* Ideas).transition(ideaId, idea.state, to, {
+    at,
+    note: forcedProject === undefined ? null : `Reopened for ${forcedProject.name}`,
+    retryAt: at + RETRY_AFTER_START_MS,
+    archivedReason: null,
+    ...forcedProject !== undefined && { forcedProjectId: forcedProject.id }
+  }))) {
     return yield* new Conflict({ message: 'This idea changed meanwhile; try again', reason: 'IdeaNotClosed' })
   }
   yield* announceIdea(workspace.id, ideaId)

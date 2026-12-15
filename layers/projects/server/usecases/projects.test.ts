@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { Deferred, Effect } from 'effect'
 import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
@@ -165,6 +166,45 @@ describe('projects', () => {
 
     expect(await listProjects(deps, 'ana', 'acme')).toEqual([])
     expect((await db.select().from(issues))[0]).toMatchObject({ id: 'i1', projectId: null })
+  })
+
+  describe('creation hook (M4 S11)', () => {
+    it('reports a created project, with its workspace, after the write', async () => {
+      const reported: Array<{ workspaceId: string, id: string, name: string, description: string }> = []
+      deps.hooks = { onCreated: project => Effect.sync(() => void reported.push(project)) }
+
+      const launch = await createProject(deps, 'mia', 'acme', { name: 'Launch', description: 'Ship it' })
+
+      // The hook is forked as the write ends and starts at once (R3-001): nothing to wait for.
+      expect(reported).toEqual([expect.objectContaining({ workspaceId, id: launch.id, name: 'Launch', description: 'Ship it' })])
+      // A refused creation reports nothing.
+      await expect(createProject(deps, 'mia', 'acme', { name: 'launch' })).rejects.toMatchObject({ code: 'conflict' })
+      expect(reported).toHaveLength(1)
+    })
+
+    it('never lets the hook fail or block the write', async () => {
+      deps.hooks = { onCreated: () => Effect.fail('boom' as never) }
+      await expect(createProject(deps, 'mia', 'acme', { name: 'A' })).resolves.toMatchObject({ name: 'A' })
+      deps.hooks = { onCreated: () => Effect.die(new Error('defect')) }
+      await expect(createProject(deps, 'mia', 'acme', { name: 'B' })).resolves.toMatchObject({ name: 'B' })
+      expect((await listProjects(deps, 'mia', 'acme')).map(p => p.name)).toEqual(['A', 'B'])
+    })
+
+    it('answers while a hook never completes (the hook is forked, whatever the provider)', async () => {
+      const gate = Deferred.makeUnsafe<null>()
+      let began = false
+      deps.hooks = { onCreated: () => Effect.sync(() => void (began = true)).pipe(Effect.andThen(Deferred.await(gate))) }
+
+      await expect(createProject(deps, 'mia', 'acme', { name: 'Slow hook' })).resolves.toMatchObject({ name: 'Slow hook' })
+
+      // The hook began and is still waiting; letting it go ends its fiber.
+      expect(began).toBe(true)
+      Deferred.doneUnsafe(gate, Effect.succeed(null))
+    }, 2000)
+
+    it('does nothing by default', async () => {
+      await expect(createProject(deps, 'mia', 'acme', { name: 'Plain' })).resolves.toMatchObject({ name: 'Plain' })
+    })
   })
 
   it('hides workspaces and their projects from outsiders', async () => {

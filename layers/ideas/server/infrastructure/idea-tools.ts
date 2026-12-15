@@ -6,7 +6,7 @@ import type { Events } from '#layers/core/server/realtime/service'
 import { IdeaTools } from '#layers/agents/server/domain/ports'
 import { CaptureIdeaPayload } from '../../shared/domain'
 import { captureIdea } from '../usecases/ideas'
-import { searchIdeas, submitProposals } from '../usecases/proposals'
+import { reviseProposal, searchIdeas, settleProposal, submitProposals } from '../usecases/proposals'
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 
@@ -16,7 +16,7 @@ const decode = <S extends Schema.Decoder<unknown>>(schema: S, input: unknown) =>
     message: formatIssues(error.issue).issues.map(({ path, message }) => `${(path ?? []).map(String).join('.') || 'input'}: ${message}`).join('; ')
   })))
 
-type ToolServices = Exclude<Effect.Services<ReturnType<typeof captureIdea> | ReturnType<typeof submitProposals> | ReturnType<typeof searchIdeas>>, LiveUpdates>
+type ToolServices = Exclude<Effect.Services<ReturnType<typeof captureIdea> | ReturnType<typeof submitProposals> | ReturnType<typeof searchIdeas> | ReturnType<typeof reviseProposal> | ReturnType<typeof settleProposal>>, LiveUpdates>
 
 /**
  * The `IdeaTools` port the agents layer's MCP tools call (D2). MCP clients have no tab, so
@@ -33,6 +33,8 @@ export const IdeaToolsLive = Layer.effect(IdeaTools, Effect.gen(function* () {
       return { id: idea.id, title: idea.title, state: idea.state, references: idea.references.map(({ url, kind }) => ({ url, kind })) }
     }).pipe(Effect.provide(runtime)),
     search: (userId, slug, query) => searchIdeas(userId, slug, query).pipe(Effect.provide(runtime)),
-    submitProposals: (userId, slug, session, input) => submitProposals(userId, slug, session, input).pipe(Effect.provide(runtime))
+    submitProposals: (userId, slug, session, input) => submitProposals(userId, slug, session, input).pipe(Effect.provide(runtime)),
+    reviseProposal: (userId, slug, session, input) => reviseProposal(userId, slug, session, input).pipe(Effect.provide(runtime)),
+    settleProposal: (userId, slug, session, input) => settleProposal(userId, slug, session, input).pipe(Effect.provide(runtime))
   })
 }))

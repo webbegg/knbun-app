@@ -17,7 +17,8 @@ import type {
   CreateMilestoneInput, CreateProjectInput, EditProjectUpdateInput, ProjectSummary, ProjectUpdate, ProjectUpdateInput,
   UpdateMilestoneInput, UpdateProjectInput
 } from '../../shared/projects'
-import type { ProjectMilestoneRepository, ProjectMilestones, ProjectRepository, Projects, ProjectUpdateRepository, ProjectUpdates } from '../domain/ports'
+import { ProjectHooks } from '../domain/ports'
+import type { ProjectHooksShape, ProjectMilestoneRepository, ProjectMilestones, ProjectRepository, Projects, ProjectUpdateRepository, ProjectUpdates } from '../domain/ports'
 import { projectsPortsLayer } from '../infrastructure/projects-layer'
 import * as UseCases from './projects'
 
@@ -31,6 +32,8 @@ export interface ProjectDeps {
   workspaces: WorkspaceRepository
   /** Tells members' open apps that the projects changed. */
   events: WorkspaceEvents
+  /** What the use-cases tell others after a write; the no-op default when not given (M4 S11). */
+  hooks?: ProjectHooksShape
   /** Defaults to PROJECTS_PER_WORKSPACE_MAX. */
   maxProjects?: number
   /** Defaults to UPDATES_PER_PROJECT_MAX. */
@@ -46,6 +49,7 @@ type Services = Projects | ProjectMilestones | ProjectUpdates | Workspaces | Liv
 const run = <A, E>(deps: ProjectDeps, effect: Effect.Effect<A, E, Services>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
     projectsPortsLayer(deps),
+    deps.hooks === undefined ? Layer.empty : Layer.succeed(ProjectHooks, deps.hooks),
     workspacesLayer(deps.workspaces),
     // Project changes never close anyone's streams.
     liveUpdatesFrom({ revoke: () => {}, workspaceEvents: deps.events })

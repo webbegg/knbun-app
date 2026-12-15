@@ -12,6 +12,8 @@ export interface DeckIdea {
   round: number
   /** The idea's evaluation session is waiting for the owner's answer. */
   awaitingInput: boolean
+  /** The proposal a reply run is revising right now (S9); decisions on the idea wait for it. */
+  replyingProposalId: string | null
 }
 
 export interface DeckEntry { idea: DeckIdea, proposal: IdeaProposal }
@@ -19,10 +21,18 @@ export interface DeckEntry { idea: DeckIdea, proposal: IdeaProposal }
 /** high > medium > low. */
 const levelRank = (level: AxisLevel): number => AXIS_LEVELS.indexOf(level)
 
-/** Whether a proposal belongs on the deck at all. */
-function isOnDeck({ idea, proposal }: DeckEntry): boolean {
-  return proposal.state === 'pending' && proposal.round === idea.round
-  // S9 adds `&& !proposal.aside` here (put aside leaves the deck for the Aside tray). Not implemented yet.
+/** A pending proposal of the idea's current round: what the deck and the Aside tray are made of. */
+const isOpen = ({ idea, proposal }: DeckEntry): boolean => proposal.state === 'pending' && proposal.round === idea.round
+
+/** Whether a proposal belongs on the deck: open, and not put aside (S9: it waits in the Aside tray). */
+const isOnDeck = (entry: DeckEntry): boolean => isOpen(entry) && !entry.proposal.aside
+
+/** The open proposals put aside (S9), oldest first: the Aside tray. The input is left alone. */
+export function asideOrder<T extends DeckEntry>(entries: readonly T[]): T[] {
+  return entries.filter(e => isOpen(e) && e.proposal.aside).sort((a, b) =>
+    a.proposal.createdAt - b.proposal.createdAt
+    || (a.proposal.id < b.proposal.id ? -1 : a.proposal.id > b.proposal.id ? 1 : 0)
+  )
 }
 
 /**

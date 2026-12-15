@@ -1,5 +1,4 @@
-import { Context } from 'effect'
-import type { Effect } from 'effect'
+import { Context, Effect } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { Doc, DocComment, DocFilter, DocKind, DocRevision, DocRevisionSummary, DocSummary } from '../../shared/domain'
 
@@ -96,6 +95,27 @@ export interface DocCommentRepository {
 // The same ports for Effect use-cases. A database failure is a defect.
 export class Docs extends Context.Service<Docs, Effectful<DocumentRepository>>()('knbun/docs/Docs') {}
 export class DocCommentsPort extends Context.Service<DocCommentsPort, Effectful<DocCommentRepository>>()('knbun/docs/DocComments') {}
+
+/** A document just updated, with the workspace it is in. */
+export type UpdatedDoc = Doc & { workspaceId: string }
+
+/**
+ * What the docs layer tells others after a write (M4 S11, D2), so docs never imports them. The
+ * ideas layer provides it; by default every hook does nothing. A hook forks its work: it never
+ * blocks or fails the write that reported it (the use-case also guards against a hook that fails).
+ *
+ * Contract for providers: the use-case starts the hook at once, so everything up to the hook's
+ * first wait runs before the write answers. Do only cheap bookkeeping there (register, fork);
+ * never compute or do I/O synchronously.
+ */
+export interface DocHooksShape {
+  /** A `spec` document of a project changed (its title, body or kind) and the write is committed. */
+  readonly onUpdated: (doc: UpdatedDoc) => Effect.Effect<void>
+}
+
+export class DocHooks extends Context.Reference<DocHooksShape>('knbun/docs/DocHooks', {
+  defaultValue: (): DocHooksShape => ({ onUpdated: () => Effect.void })
+}) {}
 
 /** Limits a test may lower. */
 export class DocsLimits extends Context.Service<DocsLimits, { readonly maxDocsPerWorkspace: number }>()('knbun/docs/DocsLimits') {}

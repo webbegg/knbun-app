@@ -38,6 +38,20 @@ describe('ideaFailure', () => {
     expect(failure.retry).toBe(false)
   })
 
+  it('says a closed evaluation in the spec words', () => {
+    const failure = ideaFailure(conflict('EvaluationClosed'))
+    expect(failure.description).toBe('This evaluation is closed; evaluate again to continue')
+    expect(failure.retry).toBe(false)
+  })
+
+  it('says a full conversation in the spec words', () => {
+    expect(ideaFailure(conflict('SessionFull')).description).toBe('This evaluation\'s conversation is full; evaluate again to continue')
+  })
+
+  it('says what cannot be kept as guidance', () => {
+    expect(ideaFailure(conflict('NotKeepable')).description.toLowerCase()).toContain('edited')
+  })
+
   it('falls back to the server message for an unknown reason', () => {
     expect(ideaFailure(conflict('Whatever', 'Something specific')).description).toBe('Something specific')
   })

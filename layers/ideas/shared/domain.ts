@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { SESSION_STATES } from '#layers/agents/shared/sessions'
 import {
-  AXIS_LEVELS, IDEA_STATES, NOTE_MAX, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS, REFERENCE_TITLE_MAX, REFERENCE_URL_MAX, REFERENCES_MAX
+  ASIDE_EDITS_MAX, AXIS_LEVELS, editsSize, IDEA_STATES, KEEP_TEXT_MAX, MESSAGE_AUTHOR_KINDS, MESSAGE_MAX, NOTE_MAX, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS, REFERENCE_TITLE_MAX, REFERENCE_URL_MAX, REFERENCES_MAX
 } from './ideas'
 import { isHttpUrl } from './references'
 import { DISCARD_REASON_MAX, ProposalPayload } from './proposals'
@@ -57,6 +57,44 @@ export const RejectProposalPayload = Schema.Struct({
 })
 export type RejectProposalInput = typeof RejectProposalPayload.Encoded
 
+/** A reply to a proposal (S9): 1 to 2000 characters. */
+export const ReplyProposalPayload = Schema.Struct({
+  body: Schema.Trim.check(
+    Schema.isMinLength(1, { message: 'Write a reply' }),
+    Schema.isMaxLength(MESSAGE_MAX, { message: `Use at most ${MESSAGE_MAX} characters` })
+  )
+})
+export type ReplyProposalInput = typeof ReplyProposalPayload.Encoded
+
+/** What a person had begun when they put a proposal aside (S9): a reply, edits, or both. */
+export const AsideDraft = Schema.Struct({
+  reply: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MESSAGE_MAX, { message: `Use at most ${MESSAGE_MAX} characters` }))),
+  edits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
+}).check(
+  Schema.makeFilter((draft: { reply?: string, edits?: unknown }) => draft.reply !== undefined || draft.edits !== undefined || 'A draft holds a reply or edits'),
+  Schema.makeFilter((draft: { edits?: unknown }) => draft.edits === undefined || editsSize(draft.edits) <= ASIDE_EDITS_MAX || `Keep the edits under ${ASIDE_EDITS_MAX} characters`)
+)
+export type AsideDraft = typeof AsideDraft.Type
+
+/** Puts a proposal aside, with the draft the person had begun, if any (S9). */
+export const AsideProposalPayload = Schema.Struct({ draft: Schema.optionalKey(AsideDraft) })
+export type AsideProposalInput = typeof AsideProposalPayload.Encoded
+
+export const KEEP_SCOPES = ['project', 'workspace'] as const
+/** Keeps a correction as guidance (S10): the line the person wrote and where it applies. */
+export const KeepGuidancePayload = Schema.Struct({
+  scope: Schema.Literals(KEEP_SCOPES),
+  text: Schema.Trim.check(
+    Schema.isMinLength(1, { message: 'Write what knbun should do next time' }),
+    Schema.isMaxLength(KEEP_TEXT_MAX, { message: `Use at most ${KEEP_TEXT_MAX} characters` })
+  )
+})
+export type KeepGuidanceInput = typeof KeepGuidancePayload.Encoded
+
+/** The guidance document a line went into. */
+export const KeepGuidanceResult = Schema.Struct({ documentId: Schema.String, created: Schema.Boolean })
+export type KeepGuidanceResult = typeof KeepGuidanceResult.Type
+
 /** Who captured it; null once their account is gone. */
 export const IdeaAuthor = Schema.Struct({ id: Schema.String, name: Schema.String })
 
@@ -90,6 +128,26 @@ export const IdeaSummaries = Schema.mutable(Schema.Array(IdeaSummary))
 
 const AxisSchema = Schema.Struct({ level: Schema.Literals(AXIS_LEVELS), reason: Schema.String })
 
+/** One message in a proposal's thread: a person's reply or the agent's answer (S9). */
+export const ProposalMessage = Schema.Struct({
+  id: Schema.String,
+  authorKind: Schema.Literals(MESSAGE_AUTHOR_KINDS),
+  /** The person or the agent member; null once their account is gone. */
+  author: Schema.NullOr(IdeaAuthor),
+  body: Schema.String,
+  createdAt: Schema.Number
+})
+export type ProposalMessage = typeof ProposalMessage.Type
+
+/** A proposal as it was before its latest revise (S9, D19). */
+export const ProposalVersion = Schema.Struct({
+  why: Schema.String,
+  changes: Schema.Array(Schema.String),
+  axes: Schema.Struct({ fit: AxisSchema, evidence: AxisSchema, effort: AxisSchema, reversibility: AxisSchema }),
+  payload: ProposalPayload
+})
+export type ProposalVersion = typeof ProposalVersion.Type
+
 export const IdeaProposal = Schema.Struct({
   id: Schema.String,
   round: Schema.Number,
@@ -106,7 +164,14 @@ export const IdeaProposal = Schema.Struct({
   rejectReason: Schema.NullOr(Schema.String),
   decidedAt: Schema.NullOr(Schema.Number),
   createdAt: Schema.Number,
-  revisedAt: Schema.NullOr(Schema.Number)
+  revisedAt: Schema.NullOr(Schema.Number),
+  /** The version before the latest revise; null if it was never revised. */
+  previous: Schema.NullOr(ProposalVersion),
+  /** Put aside: out of the deck, in the Aside tray. */
+  aside: Schema.Boolean,
+  asideDraft: Schema.NullOr(AsideDraft),
+  /** The thread, oldest first. */
+  messages: Schema.Array(ProposalMessage)
 })
 export type IdeaProposal = typeof IdeaProposal.Type
 
@@ -127,9 +192,27 @@ export const IdeaDetail = Schema.Struct({
   /** Every round's, newest round first. */
   proposals: Schema.Array(IdeaProposal),
   evaluation: Schema.NullOr(IdeaEvaluation),
+  /** The proposal a reply run is about right now; decisions are refused meanwhile. */
+  replyingProposalId: Schema.NullOr(Schema.String),
   researchDoc: Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))
 })
 export type IdeaDetail = typeof IdeaDetail.Type
+
+/**
+ * An archived idea resurfaced for a project (S11): what the project page's "Related archived
+ * ideas" shows. Reopen and Dismiss act on `ideaId`.
+ */
+export const IdeaSuggestion = Schema.Struct({
+  ideaId: Schema.String,
+  title: Schema.String,
+  /** The research's one-sentence answer, if the idea was evaluated. */
+  answer: Schema.NullOr(Schema.String),
+  archivedReason: Schema.NullOr(Schema.String),
+  /** Epoch milliseconds: when it was suggested. */
+  createdAt: Schema.Number
+})
+export type IdeaSuggestion = typeof IdeaSuggestion.Type
+export const IdeaSuggestions = Schema.mutable(Schema.Array(IdeaSuggestion))
 
 export interface IdeaFilter {
   state?: typeof IdeaStateSchema.Type

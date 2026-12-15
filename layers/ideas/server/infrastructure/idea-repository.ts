@@ -7,8 +7,9 @@ import { workspaces } from '../../../workspace/server/db/schema'
 import { documents, documentRevisions } from '../../../docs/server/db/schema'
 import { agentSessionActivities, agentSessions } from '../../../agents/server/db/schema'
 import { likePattern } from '../../../docs/shared/domain'
-import { ideaProposals, ideaReferences, ideas } from '../db/schema'
-import type { IdeaDetail, IdeaFilter, IdeaProposal, IdeaSummary } from '../../shared/domain'
+import { isFinalSessionState } from '../../../agents/shared/sessions'
+import { ideaProposalMessages, ideaProposals, ideaReferences, ideaSuggestions, ideas } from '../db/schema'
+import type { IdeaDetail, IdeaFilter, IdeaProposal, IdeaSuggestion, IdeaSummary, ProposalMessage } from '../../shared/domain'
 import type { AppliedItem, ProposalPayload, StoredApplied } from '../../shared/proposals'
 import type { IdeaRepository } from '../domain/ports'
 
@@ -107,7 +108,7 @@ export function createIdeaRepository(db: Db): IdeaRepository {
     },
 
     async find(workspaceId, id) {
-      const [row] = await db.select({ ...summaryColumns, note: ideas.note, researchDocId: ideas.researchDocId })
+      const [row] = await db.select({ ...summaryColumns, note: ideas.note, researchDocId: ideas.researchDocId, replyingProposalId: ideas.replyingProposalId })
         .from(ideas)
         .leftJoin(users, eq(users.id, ideas.createdBy))
         .where(and(eq(ideas.workspaceId, workspaceId), eq(ideas.id, id)))
@@ -115,12 +116,20 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       if (!row) {
         return undefined
       }
-      const { note, researchDocId, ...summary } = row
-      const [references, proposals, [session], [researchDoc]] = await Promise.all([
+      const { note, researchDocId, replyingProposalId, ...summary } = row
+      const [references, proposals, thread, [session], [researchDoc]] = await Promise.all([
         db.select({ id: ideaReferences.id, url: ideaReferences.url, kind: ideaReferences.kind, title: ideaReferences.title, timestampSeconds: ideaReferences.timestampSeconds })
           .from(ideaReferences).where(eq(ideaReferences.ideaId, id)).orderBy(asc(ideaReferences.position)),
         db.select().from(ideaProposals).where(eq(ideaProposals.ideaId, id)).orderBy(desc(ideaProposals.round), asc(ideaProposals.createdAt), asc(sql`${ideaProposals}.rowid`)),
-        db.select({ id: agentSessions.id, state: agentSessions.state, costUsd: agentSessions.costUsd }).from(agentSessions)
+        db.select({
+          id: ideaProposalMessages.id, proposalId: ideaProposalMessages.proposalId, authorKind: ideaProposalMessages.authorKind, body: ideaProposalMessages.body,
+          createdAt: ideaProposalMessages.createdAt, authorId: users.id, authorName: users.name
+        }).from(ideaProposalMessages)
+          .innerJoin(ideaProposals, eq(ideaProposals.id, ideaProposalMessages.proposalId))
+          .leftJoin(users, eq(users.id, ideaProposalMessages.authorId))
+          .where(eq(ideaProposals.ideaId, id))
+          .orderBy(asc(ideaProposalMessages.createdAt), asc(sql`${ideaProposalMessages}.rowid`)),
+        db.select({ id: agentSessions.id, state: agentSessions.state, costUsd: agentSessions.costUsd, runningSince: agentSessions.runningSince }).from(agentSessions)
           .where(eq(agentSessions.targetIdeaId, id)).orderBy(desc(agentSessions.createdAt), desc(sql`${agentSessions}.rowid`)).limit(1),
         researchDocId === null
           ? Promise.resolve([])
@@ -132,6 +141,12 @@ export function createIdeaRepository(db: Db): IdeaRepository {
           .where(and(eq(agentSessionActivities.sessionId, session.id), eq(agentSessionActivities.kind, 'elicitation')))
           .orderBy(desc(agentSessionActivities.createdAt), desc(sql`${agentSessionActivities}.rowid`)).limit(1)
         question = asked?.body ?? null
+      }
+      const messagesOf = new Map<string, ProposalMessage[]>()
+      for (const m of thread) {
+        const list = messagesOf.get(m.proposalId) ?? []
+        list.push({ id: m.id, authorKind: m.authorKind, author: m.authorId === null || m.authorName === null ? null : { id: m.authorId, name: m.authorName }, body: m.body, createdAt: m.createdAt })
+        messagesOf.set(m.proposalId, list)
       }
       const detail: IdeaDetail = {
         ...toSummary(summary),
@@ -151,9 +166,15 @@ export function createIdeaRepository(db: Db): IdeaRepository {
           rejectReason: p.rejectReason,
           decidedAt: p.decidedAt,
           createdAt: p.createdAt.getTime(),
-          revisedAt: p.revisedAt
+          revisedAt: p.revisedAt,
+          previous: parseJson(p.previous) as IdeaProposal['previous'],
+          aside: p.aside,
+          asideDraft: parseJson(p.asideDraft) as IdeaProposal['asideDraft'],
+          messages: messagesOf.get(p.id) ?? []
         })),
         evaluation: session === undefined ? null : { sessionId: session.id, state: session.state, costUsd: session.costUsd, question },
+        // A marker with no run behind it is stale (decisions clear it): never shown as a reply in progress.
+        replyingProposalId: session !== undefined && !isFinalSessionState(session.state) && session.runningSince !== null ? replyingProposalId : null,
         researchDoc: researchDoc ?? null
       }
       return detail
@@ -185,7 +206,8 @@ export function createIdeaRepository(db: Db): IdeaRepository {
         round: ideas.round,
         forcedProjectId: ideas.forcedProjectId,
         createdBy: ideas.createdBy,
-        updatedAt: ideas.updatedAt
+        updatedAt: ideas.updatedAt,
+        replyingProposalId: ideas.replyingProposalId
       }).from(ideas).innerJoin(workspaces, eq(workspaces.id, ideas.workspaceId)).where(eq(ideas.id, id)).limit(1)
       return row && { ...row, updatedAt: row.updatedAt.getTime() }
     },
@@ -198,14 +220,15 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       return row
     },
 
-    async transition(id, from, to, { at, note, retryAt, archivedReason }) {
+    async transition(id, from, to, { at, note, retryAt, archivedReason, forcedProjectId }) {
       const rows = await db.update(ideas)
         .set({
           state: to,
           updatedAt: new Date(at),
           ...note !== undefined && { evaluationNote: note },
           ...retryAt !== undefined && { retryAt },
-          ...archivedReason !== undefined && { archivedReason }
+          ...archivedReason !== undefined && { archivedReason },
+          ...forcedProjectId !== undefined && { forcedProjectId }
         })
         .where(and(eq(ideas.id, id), eq(ideas.state, from)))
         .returning({ id: ideas.id })
@@ -245,6 +268,46 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       return rows.map(row => row.id)
     },
 
+    async recentlyArchived(workspaceId, limit) {
+      return db.select({ id: ideas.id, title: ideas.title, answer: ideas.answer, archivedReason: ideas.archivedReason }).from(ideas)
+        .where(and(eq(ideas.workspaceId, workspaceId), eq(ideas.state, 'archived')))
+        .orderBy(desc(ideas.updatedAt), desc(sql`${ideas}.rowid`)).limit(limit)
+    },
+
+    async addSuggestions(workspaceId, projectId, ideaIds, at) {
+      const added: string[] = []
+      for (const ideaId of ideaIds) {
+        // Only an archived idea of the workspace; a pair already stored (dismissed or not) stays as it is.
+        const rows = await db.all<{ id: string }>(sql`INSERT INTO idea_suggestions (project_id, idea_id, created_at)
+          SELECT ${projectId}, id, ${at} FROM ideas WHERE id = ${ideaId} AND workspace_id = ${workspaceId} AND state = 'archived'
+          ON CONFLICT DO NOTHING RETURNING idea_id AS id`)
+        added.push(...rows.map(row => row.id))
+      }
+      return added
+    },
+
+    async suggestionsFor(projectId) {
+      const rows = await db.select({
+        ideaId: ideas.id, title: ideas.title, answer: ideas.answer, archivedReason: ideas.archivedReason, createdAt: ideaSuggestions.createdAt
+      }).from(ideaSuggestions).innerJoin(ideas, eq(ideas.id, ideaSuggestions.ideaId))
+        .where(and(eq(ideaSuggestions.projectId, projectId), sql`${ideaSuggestions.dismissedAt} IS NULL`, eq(ideas.state, 'archived')))
+        .orderBy(desc(ideaSuggestions.createdAt), desc(sql`${ideaSuggestions}.rowid`))
+      return rows.map((row): IdeaSuggestion => ({ ...row, createdAt: row.createdAt.getTime() }))
+    },
+
+    async hasSuggestion(projectId, ideaId) {
+      const [row] = await db.select({ ideaId: ideaSuggestions.ideaId }).from(ideaSuggestions)
+        .where(and(eq(ideaSuggestions.projectId, projectId), eq(ideaSuggestions.ideaId, ideaId), sql`${ideaSuggestions.dismissedAt} IS NULL`)).limit(1)
+      return row !== undefined
+    },
+
+    async dismissSuggestion(projectId, ideaId, at) {
+      const rows = await db.update(ideaSuggestions).set({ dismissedAt: at })
+        .where(and(eq(ideaSuggestions.projectId, projectId), eq(ideaSuggestions.ideaId, ideaId), sql`${ideaSuggestions.dismissedAt} IS NULL`))
+        .returning({ ideaId: ideaSuggestions.ideaId })
+      return rows.length === 1
+    },
+
     async sessionsOf(id) {
       return db.select({ id: agentSessions.id, state: agentSessions.state, runningSince: agentSessions.runningSince, createdAt: agentSessions.createdAt })
         .from(agentSessions).where(and(eq(agentSessions.targetIdeaId, id), eq(agentSessions.kind, 'evaluation')))
@@ -260,10 +323,15 @@ export function createIdeaRepository(db: Db): IdeaRepository {
         round: row.round,
         kind: row.kind,
         state: row.state,
+        why: row.why,
+        changes: parseJson(row.changes) as string[],
+        axes: parseJson(row.axes),
         payload: parseJson(row.payload) as ProposalPayload,
         applied: parseApplied(row.applied)?.items ?? [],
         edited: parseApplied(row.applied)?.edited ?? false,
-        applyError: row.applyError
+        applyError: row.applyError,
+        rejectReason: row.rejectReason,
+        aside: row.aside
       }
     },
 
@@ -307,6 +375,94 @@ export function createIdeaRepository(db: Db): IdeaRepository {
                 AND round = (SELECT round FROM ideas WHERE id = ${ideaId}) AND changes() = 1`)]
       ])
       return decided.rowsAffected === 1
+    },
+
+    async startReply(ideaId, proposalId, message) {
+      // One batch (one transaction): the marker is set only while the idea is `proposed` with
+      // no reply under way, and the message goes in only if it was (`changes()` is that update's count).
+      const [marked] = await db.batch([
+        db.run(sql`UPDATE ideas SET replying_proposal_id = ${proposalId}, updated_at = ${message.at}
+          WHERE id = ${ideaId} AND state = 'proposed' AND replying_proposal_id IS NULL`),
+        db.run(sql`INSERT INTO idea_proposal_messages (id, proposal_id, author_kind, author_id, body, created_at)
+          SELECT ${message.id}, ${proposalId}, ${message.authorKind}, ${message.authorId}, ${message.body}, ${message.at}
+          WHERE changes() = 1`)
+      ])
+      return marked.rowsAffected === 1
+    },
+
+    async cancelReply(ideaId, messageId) {
+      await db.batch([
+        db.delete(ideaProposalMessages).where(eq(ideaProposalMessages.id, messageId)),
+        db.update(ideas).set({ replyingProposalId: null }).where(eq(ideas.id, ideaId))
+      ])
+    },
+
+    async clearReply(ideaId) {
+      await db.update(ideas).set({ replyingProposalId: null }).where(eq(ideas.id, ideaId))
+    },
+
+    async clearStaleReply(ideaId, marker) {
+      // Compare and clear in one statement: only the marker that was read, and only while no
+      // non-final session of the idea runs, so a live run's marker is never wiped (R4-001).
+      const cleared = await db.update(ideas).set({ replyingProposalId: null })
+        .where(and(
+          eq(ideas.id, ideaId),
+          eq(ideas.replyingProposalId, marker),
+          sql`NOT EXISTS (SELECT 1 FROM agent_sessions WHERE agent_sessions.target_idea_id = ${ideas.id}
+            AND agent_sessions.kind = 'evaluation' AND agent_sessions.state NOT IN ('complete', 'error', 'stale') AND agent_sessions.running_since IS NOT NULL)`
+        ))
+        .returning({ id: ideas.id })
+      return cleared.length === 1
+    },
+
+    async latestMessage(proposalId) {
+      const [row] = await db.select({ authorKind: ideaProposalMessages.authorKind }).from(ideaProposalMessages)
+        .where(eq(ideaProposalMessages.proposalId, proposalId))
+        .orderBy(desc(ideaProposalMessages.createdAt), desc(sql`${ideaProposalMessages}.rowid`)).limit(1)
+      return row
+    },
+
+    async addMessage(proposalId, message) {
+      await db.insert(ideaProposalMessages).values({ id: message.id, proposalId, authorKind: message.authorKind, authorId: message.authorId, body: message.body, createdAt: message.at })
+    },
+
+    async reviseProposal(ideaId, proposalId, { why, changes, axes, payload, at, note }) {
+      // One batch (one transaction), only for a pending proposal of the idea's current round
+      // while it is `proposed`. The SET expressions read the row as it was, so `previous` is
+      // the version being replaced; the note goes in only if the update applied.
+      const [revised] = await db.batch([
+        db.run(sql`UPDATE idea_proposals SET
+            previous = json_object('why', why, 'changes', json(changes), 'axes', json(axes), 'payload', json(payload)),
+            why = ${why}, changes = ${JSON.stringify(changes)}, axes = ${JSON.stringify(axes)}, payload = ${JSON.stringify(payload)},
+            revised_at = ${at}, aside = 0, aside_draft = NULL
+          WHERE id = ${proposalId} AND idea_id = ${ideaId} AND state = 'pending'
+            AND round = (SELECT round FROM ideas WHERE id = ${ideaId} AND state = 'proposed')`),
+        db.run(sql`INSERT INTO idea_proposal_messages (id, proposal_id, author_kind, author_id, body, created_at)
+          SELECT ${note.id}, ${proposalId}, ${note.authorKind}, ${note.authorId}, ${note.body}, ${note.at}
+          WHERE changes() = 1`)
+      ])
+      return revised.rowsAffected === 1
+    },
+
+    async settleProposal(ideaId, proposalId, message) {
+      const inserted = await db.run(sql`INSERT INTO idea_proposal_messages (id, proposal_id, author_kind, author_id, body, created_at)
+        SELECT ${message.id}, ${proposalId}, ${message.authorKind}, ${message.authorId}, ${message.body}, ${message.at}
+        WHERE EXISTS (SELECT 1 FROM idea_proposals p JOIN ideas i ON i.id = p.idea_id
+          WHERE p.id = ${proposalId} AND p.idea_id = ${ideaId} AND p.state = 'pending' AND p.round = i.round AND i.state = 'proposed')`)
+      return inserted.rowsAffected === 1
+    },
+
+    async setAside(ideaId, proposalId, aside) {
+      const rows = await db.update(ideaProposals)
+        .set(aside === false ? { aside: false, asideDraft: null } : { aside: true, asideDraft: aside.draft === null ? null : JSON.stringify(aside.draft) })
+        .where(and(
+          eq(ideaProposals.id, proposalId),
+          eq(ideaProposals.ideaId, ideaId),
+          eq(ideaProposals.state, 'pending'),
+          sql`${ideaProposals.round} = (SELECT round FROM ideas WHERE id = ${ideaId} AND state = 'proposed')`
+        ))
+        .returning({ id: ideaProposals.id })
+      return rows.length === 1
     },
 
     async submitProposals(ideaId, { sessionId, answer, researchDocId, proposals, at }) {

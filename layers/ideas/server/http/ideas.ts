@@ -12,6 +12,9 @@ import { issueEventsOn } from '#layers/issues/server/infrastructure/issues-layer
 import * as Ideas from '../usecases/ideas'
 import * as Evaluation from '../usecases/evaluation'
 import * as Decide from '../usecases/decide'
+import * as Replies from '../usecases/replies'
+import { keepGuidance } from '../usecases/keep-guidance'
+import * as Resurface from '../usecases/resurface'
 
 /**
  * The signed-in user's id, then `use`, answering domain failures; changes are tagged with the
@@ -36,4 +39,11 @@ export const IdeasHandlers = HttpApiBuilder.group(Api, 'ideas', handlers => Effe
   .handle('answer', ({ params, payload }) => asUser(userId => Evaluation.answerIdea(userId, params.slug, params.ideaId, payload.body)))
   .handle('accept', ({ params, payload }) => asUser(userId => Decide.acceptProposal(userId, params.slug, params.ideaId, params.proposalId, payload)))
   .handle('reject', ({ params, payload }) => asUser(userId => Decide.rejectProposal(userId, params.slug, params.ideaId, params.proposalId, payload)))
+  .handle('reply', ({ params, payload }) => asUser(userId => Replies.replyToProposal(userId, params.slug, params.ideaId, params.proposalId, payload.body)))
+  .handle('aside', ({ params, payload }) => asUser(userId => Replies.putProposalAside(userId, params.slug, params.ideaId, params.proposalId, payload.draft)))
+  .handle('unaside', ({ params }) => asUser(userId => Replies.bringProposalBack(userId, params.slug, params.ideaId, params.proposalId)))
+  .handle('keep', ({ params, payload }) => asUser(userId => keepGuidance(userId, params.slug, params.ideaId, params.proposalId, payload)))
+  .handle('suggestions', ({ params }) => asUser(userId => Resurface.listSuggestions(userId, params.slug, params.projectId)))
+  .handle('reopenSuggestion', ({ params }) => asUser(userId => Resurface.reopenSuggestedIdea(userId, params.slug, params.projectId, params.ideaId)))
+  .handle('dismissSuggestion', ({ params }) => asUser(userId => Resurface.dismissSuggestion(userId, params.slug, params.projectId, params.ideaId)))
 ))

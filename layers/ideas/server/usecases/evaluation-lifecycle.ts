@@ -4,7 +4,7 @@ import { closeSession } from '#layers/agents/server/usecases/sessions'
 import { isFinalSessionState } from '#layers/agents/shared/sessions'
 import { evaluationOutcome, resolveRetryAt } from '../../shared/evaluation-outcome'
 import type { EvaluationEvent, EvaluationOutcome } from '../../shared/evaluation-outcome'
-import { nextIdeaState } from '../../shared/ideas'
+import { nextIdeaState, noChangeMade } from '../../shared/ideas'
 import { Ideas } from '../domain/ports'
 import { IdeaWork } from '../infrastructure/idea-work'
 import { announceIdea } from './common'
@@ -50,7 +50,7 @@ const applySession = Effect.fn('ideas.evaluationSession')(function* (ideaId: str
  * `retry_at`). The idea moves only if it is still in the state the rule was read in. A pair
  * the table does not have changes nothing. `session` is the session the event is about, if any.
  */
-export const applyEvaluationEvent = Effect.fn('ideas.evaluationEvent')(function* (ideaId: string, event: EvaluationEvent, session: { id: string } | null = null) {
+export const applyEvaluationEvent = Effect.fn('ideas.evaluationEvent')(function* (ideaId: string, event: EvaluationEvent, session: { id: string, agent?: { id: string } } | null = null) {
   const ideas = yield* Ideas
   const idea = yield* ideas.startInfo(ideaId)
   if (!idea) {
@@ -61,6 +61,19 @@ export const applyEvaluationEvent = Effect.fn('ideas.evaluationEvent')(function*
     return
   }
   yield* applySession(ideaId, outcome, event, session)
+  if (outcome.clearReplyTo) {
+    // Before anything that can fail below: the marker must never outlive the run it belongs to (R4-001).
+    yield* ideas.clearReply(ideaId)
+  }
+  if ((event.type === 'runEnded' || event.type === 'restarted') && outcome.replyNoChange !== null && event.replyTo !== null) {
+    // A reply run that neither revised nor settled the proposal (the thread's newest message is
+    // still the person's) says so; one that answered has its own agent message (S9).
+    if ((yield* ideas.latestMessage(event.replyTo))?.authorKind !== 'agent') {
+      yield* ideas.addMessage(event.replyTo, {
+        id: crypto.randomUUID(), authorKind: 'agent', authorId: session?.agent?.id ?? null, body: noChangeMade(outcome.replyNoChange.reason), at: yield* Clock.currentTimeMillis
+      })
+    }
+  }
   if (outcome.idea !== null || event.type === 'ideaClosed' || event.type === 'deleted') {
     // The evaluation is over: its candidates are forgotten (the next start chooses again).
     ;(yield* IdeaWork).candidates.delete(ideaId)

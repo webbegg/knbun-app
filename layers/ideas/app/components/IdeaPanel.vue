@@ -325,6 +325,8 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
           />
         </section>
 
+        <IdeaKeepList :idea-id="idea.id" />
+
         <details
           v-if="rounds.earlier.length"
           class="rounded-md border border-default p-3"

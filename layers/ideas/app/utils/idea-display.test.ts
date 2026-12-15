@@ -8,10 +8,11 @@ const axis = (level: AxisLevel) => ({ level, reason: 'because' })
 const proposal = (id: string, round: number, state: IdeaProposal['state'] = 'pending'): IdeaProposal => ({
   id, round, kind: 'discard', state, why: 'why', changes: ['c'],
   axes: { fit: axis('medium'), evidence: axis('medium'), effort: axis('low'), reversibility: axis('low') },
-  payload: { reason: 'no' }, applied: null, applyError: null, rejectReason: null, decidedAt: null, createdAt: 1, revisedAt: null
+  payload: { reason: 'no' }, applied: null, applyError: null, rejectReason: null, decidedAt: null, createdAt: 1, revisedAt: null,
+  previous: null, aside: false, asideDraft: null, messages: []
 })
 const detail = (over: Partial<IdeaDetail> & { session?: SessionState, question?: string | null }): IdeaDetail => ({
-  id: 'i1', title: 'Idea', state: 'proposed', evaluationNote: null, answer: null, archivedReason: null, round: 2, createdBy: null, createdAt: 1, updatedAt: 1,
+  id: 'i1', title: 'Idea', state: 'proposed', evaluationNote: null, answer: null, archivedReason: null, round: 2, createdBy: null, createdAt: 1, updatedAt: 1, replyingProposalId: null,
   note: 'note', references: [], proposals: [], researchDoc: { id: 'doc1', title: 'Research' },
   evaluation: over.session ? { sessionId: 's1', state: over.session, costUsd: 0.1234, question: over.question ?? null } : null,
   ...over
@@ -60,7 +61,15 @@ describe('deckEntries', () => {
       detail({ id: 'b', round: 1, proposals: [proposal('p2', 1)] })
     ])
     expect(entries.map(e => [e.idea.id, e.proposal.id, e.idea.awaitingInput])).toEqual([['a', 'p1', true], ['b', 'p2', false]])
+    expect(entries.map(e => e.idea.replyingProposalId)).toEqual([null, null])
     expect(entries[0]!.researchDoc).toEqual({ id: 'doc1', title: 'Research' })
+  })
+})
+
+describe('deckEntries, a reply run', () => {
+  it('carries the proposal a reply run is about, so the card can show it running', () => {
+    const entries = deckEntries([detail({ id: 'a', replyingProposalId: 'p1', proposals: [proposal('p1', 2), proposal('p2', 2)] })])
+    expect(entries.map(e => e.idea.replyingProposalId)).toEqual(['p1', 'p1'])
   })
 })
 

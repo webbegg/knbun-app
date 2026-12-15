@@ -117,6 +117,8 @@ export interface SessionRepository {
    * meanwhile; 'full' that it is at the cap.
    */
   addActivity(id: string, from: SessionState, to: SessionState, activity: { id: string, kind: ActivityKind, body: string, createdAt: number, authorId?: string | null }, max: number): Promise<'added' | 'moved' | 'full'>
+  /** Takes back an activity `addActivity` just added, for a start that failed afterwards (the session's state is left as it is). */
+  removeActivity(id: string, activityId: string): Promise<void>
   /** Adds the artifact if the session is open (state not final) and under `max` artifacts. */
   addArtifact(id: string, artifact: { id: string, kind: ArtifactKind, url: string | null, issue: string | null, documentId: string | null, title: string | null, createdAt: number }, max: number): Promise<'added' | 'closed' | 'full'>
   activities(id: string): Promise<SessionActivity[]>
@@ -272,6 +274,14 @@ export class IdeaTools extends Context.Service<IdeaTools, {
    * raw arguments: the ideas layer owns their schema.
    */
   readonly submitProposals: (userId: string, slug: string, session: { sessionId: string, ideaId: string }, input: unknown) => Effect.Effect<{ submitted: number, state: string }, DomainFailure>
+  /**
+   * Replaces a pending current-round proposal of the idea with a revised one (M4 S9), keeping
+   * the previous version, and adds the agent's note to its thread. `input` is the tool's raw
+   * arguments `{ proposalId, note, proposal }`.
+   */
+  readonly reviseProposal: (userId: string, slug: string, session: { sessionId: string, ideaId: string }, input: unknown) => Effect.Effect<{ revised: string }, DomainFailure>
+  /** Answers a reply without changing the proposal: adds the agent's note to its thread (M4 S9). `input` is `{ proposalId, note }`. */
+  readonly settleProposal: (userId: string, slug: string, session: { sessionId: string, ideaId: string }, input: unknown) => Effect.Effect<{ settled: string, result: string }, DomainFailure>
 }>()('knbun/agents/IdeaTools') {}
 
 /** The session caps, lowered in tests. */

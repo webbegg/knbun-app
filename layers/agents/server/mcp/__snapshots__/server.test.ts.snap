@@ -914,5 +914,69 @@ kind and payload: enrich_project { projectId, documents: 1-3 x { documentId (an 
     "name": "submit_proposals",
     "title": "Submit the evaluation's proposals",
   },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Revise a proposal after a reply",
+    },
+    "description": "Answers a person's reply to one of your proposals by changing it: replaces the proposal in place with a revised one and keeps the previous version. Only inside an idea's evaluation session, for a pending proposal of the current evaluation.
+proposalId: the proposal the reply is about (named in the reply). note: what you changed and why, at most 2000 characters; the person reads it under the proposal. proposal: the whole revised proposal, in submit_proposals' shape (same kind, why, changes, axes, payload), with no score or total.
+A reply never creates a new proposal; if the person wants a new direction, say so in a note with settle_proposal.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "note": {
+          "description": "What you changed and why",
+          "type": "string",
+        },
+        "proposal": {},
+        "proposalId": {
+          "description": "The id of the proposal the reply is about",
+          "type": "string",
+        },
+      },
+      "required": [
+        "proposalId",
+        "note",
+        "proposal",
+      ],
+      "type": "object",
+    },
+    "name": "revise_proposal",
+    "title": "Revise a proposal after a reply",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Settle a proposal after a reply",
+    },
+    "description": "Answers a person's reply to one of your proposals without changing it: your note, at most 2000 characters, appears under the proposal. Use it when the proposal already covers what they asked, or the reply needs no change. Only inside an idea's evaluation session, for a pending proposal of the current evaluation.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "note": {
+          "description": "Why no change is needed",
+          "type": "string",
+        },
+        "proposalId": {
+          "description": "The id of the proposal the reply is about",
+          "type": "string",
+        },
+      },
+      "required": [
+        "proposalId",
+        "note",
+      ],
+      "type": "object",
+    },
+    "name": "settle_proposal",
+    "title": "Settle a proposal after a reply",
+  },
 ]
 `;

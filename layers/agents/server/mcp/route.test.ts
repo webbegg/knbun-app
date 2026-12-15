@@ -128,7 +128,7 @@ describe('sessions', () => {
     expect((await app.mcp(mcpRequest({ jsonrpc: '2.0', method: 'notifications/initialized' }, session))).status).toBe(202)
     const listed = await app.mcp(mcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session))
     expect(listed.headers.get('content-type')).toBe('application/json')
-    expect((await listed.json()).result.tools).toHaveLength(24)
+    expect((await listed.json()).result.tools).toHaveLength(26)
 
     const called = await app.mcp(mcpRequest({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_workspace', arguments: {} } }, session))
     expect(called.status).toBe(200)

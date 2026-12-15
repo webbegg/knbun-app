@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { Deferred, Effect } from 'effect'
 import { eq, sql } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
@@ -411,6 +412,57 @@ describe('documents', () => {
       await expect(searchDocs(deps, 'mia', 'acme', ' a ')).rejects.toMatchObject({ code: 'invalid' })
       await expect(searchDocs(deps, 'mia', 'acme', 'x'.repeat(101))).rejects.toMatchObject({ code: 'invalid' })
       await expect(searchDocs(deps, 'mia', 'acme', 'ab')).resolves.toEqual([])
+    })
+  })
+
+  describe('update hook (M4 S11)', () => {
+    let reported: Array<{ workspaceId: string, id: string, projectId: string | null, kind: string, body: string }>
+    beforeEach(() => {
+      reported = []
+      deps.hooks = { onUpdated: doc => Effect.sync(() => void reported.push(doc)) }
+    })
+
+    it('reports an updated spec document of a project, with its workspace', async () => {
+      const spec = await create('Spec', { kind: 'spec', projectId: launchId, body: 'v1' })
+      expect(reported).toEqual([])
+
+      await updateDoc(deps, 'mia', 'acme', spec.id, { body: 'v2' })
+
+      // The hook is forked as the write ends and starts at once (R3-001): nothing to wait for.
+      expect(reported).toEqual([expect.objectContaining({ id: spec.id, projectId: launchId, kind: 'spec', body: 'v2', workspaceId: expect.any(String) })])
+    })
+
+    it('reports nothing for other kinds, workspace-level specs, creations and updates that change nothing', async () => {
+      const note = await create('Note', { projectId: launchId })
+      const loose = await create('Loose spec', { kind: 'spec' })
+      const spec = await create('Spec', { kind: 'spec', projectId: launchId, body: 'v1' })
+
+      await updateDoc(deps, 'mia', 'acme', note.id, { body: 'edited' })
+      await updateDoc(deps, 'mia', 'acme', loose.id, { body: 'edited' })
+      await updateDoc(deps, 'mia', 'acme', spec.id, { body: 'v1' })
+
+      // A hook starts as its write ends, so the absence is settled once the writes have answered.
+      expect(reported).toEqual([])
+    })
+
+    it('answers while a hook never completes (the hook is forked, whatever the provider)', async () => {
+      const spec = await create('Spec', { kind: 'spec', projectId: launchId, body: 'v1' })
+      const gate = Deferred.makeUnsafe<null>()
+      let began = false
+      deps.hooks = { onUpdated: () => Effect.sync(() => void (began = true)).pipe(Effect.andThen(Deferred.await(gate))) }
+
+      await expect(updateDoc(deps, 'mia', 'acme', spec.id, { body: 'v2' })).resolves.toMatchObject({ body: 'v2', version: 2 })
+
+      // The hook began and is still waiting; letting it go ends its fiber.
+      expect(began).toBe(true)
+      Deferred.doneUnsafe(gate, Effect.succeed(null))
+    }, 2000)
+
+    it('never lets the hook fail or block the write', async () => {
+      const spec = await create('Spec', { kind: 'spec', projectId: launchId, body: 'v1' })
+      deps.hooks = { onUpdated: () => Effect.die(new Error('defect')) }
+
+      await expect(updateDoc(deps, 'mia', 'acme', spec.id, { body: 'v2' })).resolves.toMatchObject({ body: 'v2', version: 2 })
     })
   })
 })
