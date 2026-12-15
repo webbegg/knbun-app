@@ -23,7 +23,9 @@ import { createIssue } from '#layers/issues/server/usecases/issues'
 import { READINESS_FIELDS } from '../../shared/readiness'
 import { issueReadiness } from '../db/schema'
 import { ReadinessWork } from '../infrastructure/readiness-work'
-import { READINESS_AUTO_PER_HOUR, scorePendingReadiness } from './scoring'
+import { READINESS_AUTO_PER_HOUR, READINESS_JOB_BATCH, scorePendingReadiness } from './scoring'
+import { createReadinessRepository } from '../infrastructure/readiness-repository'
+import { eq } from 'drizzle-orm'
 
 // Scoring an issue's readiness (M5 S3) through the whole app: Backlog issues are scored in the
 // background on create and on a text change, within hourly limits; anyone who sees the issue
@@ -171,6 +173,26 @@ describe('scoring readiness (M5 S3)', () => {
     expect((await readiness(issue.identifier)).body).toMatchObject({ state: 'scored', outOfDate: false })
   })
 
+  it('never lets waiting checks it cannot run starve the others: trashed issues leave the queue, held ones are passed over (review)', async () => {
+    const issues = []
+    for (let i = 0; i <= READINESS_JOB_BATCH; i++) issues.push(await create(`Issue ${i}`))
+    await idle()
+    const scoredBefore = scorings().length
+    const repository = createReadinessRepository(db)
+    // The oldest waiting checks: a batch of issues then trashed, and the newest one, still live.
+    for (const [index, issue] of issues.entries()) await repository.markPending(issue.id, 1000 + index)
+    for (const issue of issues.slice(0, READINESS_JOB_BATCH)) expect((await api('DELETE', `/issues/${issue.identifier}`)).status).toBe(200)
+    const live = issues.at(-1)!
+    await app.runtime.runPromise(Effect.map(Effect.service(ReadinessWork), w => w.autoMarks.clear()))
+
+    await app.runtime.runPromise(scorePendingReadiness(Date.now()).pipe(Effect.provide(issueEventsOn(null))))
+    await idle()
+
+    expect(scorings().length).toBe(scoredBefore + 1)
+    expect((await readiness(live.identifier)).body).toMatchObject({ state: 'scored' })
+    expect(await db.select().from(issueReadiness).where(eq(issueReadiness.state, 'pending'))).toEqual([])
+  })
+
   it('stops automatic checks at the workspace\'s hourly limit, leaving them pending', async () => {
     const marks = (await work()).windows
     marks.set(workspaceId, Array.from({ length: READINESS_AUTO_PER_HOUR }, () => Date.now()))
@@ -210,6 +232,31 @@ describe('scoring readiness (M5 S3)', () => {
     expect(await response.json()).toEqual({ [held.id]: 'needsInfo' })
     expect(elsewhere.id).toBeTruthy()
     expect((await api('GET', `/teams/${teamKey}/readiness`, undefined, eve)).status).toBe(404)
+  })
+
+  it('starts one check for repeated presses of Check readiness within a minute (review: spend)', async () => {
+    const issue = await create('Add search')
+    await idle()
+    // A check that waits on a busy agent stays pending: the presses after it find it waiting.
+    const slots = await app.runtime.runPromise(Effect.map(Effect.service(AgentSlots), s => [s.take(workspaceId, 2)!, s.take(workspaceId, 2)!]))
+    published = []
+    for (let i = 0; i < 5; i++) expect((await check(issue.identifier, mia)).status).toBe(200)
+    await idle()
+    for (const release of slots) release()
+    // Each check that starts announces its outcome once: one check, one change.
+    expect(published.filter(e => e.scope === 'issue' && e.identifier === issue.identifier)).toHaveLength(1)
+  })
+
+  it('runs a press of Check readiness at once when the hourly limit holds the edit\'s own check (review)', async () => {
+    const issue = await create('Add search')
+    await idle()
+    expect((await edit(issue.identifier, { title: 'Add search to the board' })).status).toBe(200)
+    await idle()
+    expect((await readiness(issue.identifier)).body).toMatchObject({ state: 'pending' })
+
+    expect((await check(issue.identifier)).status).toBe(200)
+    await idle()
+    expect((await readiness(issue.identifier)).body).toMatchObject({ state: 'scored', outOfDate: false })
   })
 
   it('stores an unusable answer as abstained, keeping the earlier scores', async () => {

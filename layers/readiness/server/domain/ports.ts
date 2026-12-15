@@ -92,6 +92,8 @@ export interface ReadinessRepository {
   saveAbstain(issueId: string, abstain: { reason: string, at: number }): Promise<void>
   /** A check is waiting (`pending`, `requested_at`), the last scores kept. */
   markPending(issueId: string, at: number): Promise<void>
+  /** Drops a waiting check that will never run (its issue is in the trash): back to the last scores, or no row. */
+  cancelPending(issueId: string): Promise<void>
 }
 
 export class Readiness extends Context.Service<Readiness, Effectful<ReadinessRepository>>()('knbun/readiness/Readiness') {}

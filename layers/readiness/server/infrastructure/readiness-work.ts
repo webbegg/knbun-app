@@ -15,6 +15,8 @@ export class ReadinessWork extends Context.Service<ReadinessWork, {
   readonly autoMarks: Map<string, number>
   /** Each workspace's automatic checks in the last hour (epoch ms). */
   readonly windows: Map<string, number[]>
+  /** When a person last asked for a check of each issue (epoch ms): repeated presses start one check. */
+  readonly asked: Map<string, number>
 }>()('knbun/readiness/ReadinessWork') {
   static readonly layer = Layer.effect(ReadinessWork, Effect.gen(function* () {
     const scope = yield* Effect.acquireRelease(Scope.make(), scope => Scope.close(scope, Exit.void))
@@ -30,7 +32,8 @@ export class ReadinessWork extends Context.Service<ReadinessWork, {
       }),
       settled,
       autoMarks: new Map(),
-      windows: new Map()
+      windows: new Map(),
+      asked: new Map()
     })
   }))
 }

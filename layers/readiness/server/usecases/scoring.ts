@@ -19,6 +19,8 @@ import { ReadinessWork } from '../infrastructure/readiness-work'
 export const READINESS_AUTO_PER_HOUR = 60
 /** How many waiting checks one run of the job takes on. */
 export const READINESS_JOB_BATCH = 20
+/** How far down the queue one run looks for checks it may run, passing over held ones. */
+const READINESS_JOB_SCAN = READINESS_JOB_BATCH * 10
 const HOUR = 60 * 60 * 1000
 
 const QUESTION = 'How ready is this issue to be worked on by a developer or a coding agent who picks it up next? Score only what the text says.'
@@ -131,17 +133,27 @@ export const inBackground = Effect.fn(function* (what: string, effect: Effect.Ef
 })
 
 /**
- * The job (M5 S3): scores the waiting checks, oldest first, as the hourly limits allow at
- * `now`; the others stay pending for its next run.
+ * The job (M5 S3): scores up to a batch of waiting checks, oldest first, as the hourly limits
+ * allow at `now`; held ones stay pending for its next run, and are passed over so they never
+ * starve the rest. A check whose issue is in the trash leaves the queue.
  */
 export const scorePendingReadiness = Effect.fn('readiness.job')(function* (now: number) {
   const readiness = yield* Readiness
   const work = yield* ReadinessWork
-  for (const issueId of yield* readiness.pendingIssues(READINESS_JOB_BATCH)) {
+  let started = 0
+  for (const issueId of yield* readiness.pendingIssues(READINESS_JOB_SCAN)) {
+    if (started >= READINESS_JOB_BATCH) {
+      return
+    }
     const info = yield* readiness.issueForScoring(issueId)
-    if (!info || info.deleted || !takeAutoCheck(work, issueId, info.workspaceId, now)) {
+    if (!info || info.deleted) {
+      yield* readiness.cancelPending(issueId)
       continue
     }
+    if (!takeAutoCheck(work, issueId, info.workspaceId, now)) {
+      continue
+    }
+    started++
     yield* inBackground(`scoring ${issueId}`, scoreReadiness(issueId))
   }
 })
@@ -174,11 +186,27 @@ export const getReadiness = Effect.fn('readiness.get')(function* (userId: string
   return record === undefined ? null : viewOf(record, issue)
 })
 
-/** "Check readiness" (M5 S3): anyone who can see the issue, past the hourly limits; answers with the check pending. */
+/** A press of "Check readiness" within this long of a waiting check starts nothing new (spend, D6). */
+export const CHECK_REPEAT_MS = 60_000
+
+/**
+ * "Check readiness" (M5 S3): anyone who can see the issue, past the hourly limits; answers with
+ * the check pending. A press while a check a person asked for in the last minute still waits
+ * starts nothing: every check is a model call in the daily budget. (A check the hourly limit
+ * holds does not count: the press runs it.)
+ */
 export const checkReadiness = Effect.fn('readiness.check')(function* (userId: string, slug: string, identifier: string) {
   const issue = yield* getIssue(userId, slug, identifier)
   const readiness = yield* Readiness
-  yield* readiness.markPending(issue.id, yield* Clock.currentTimeMillis)
+  const work = yield* ReadinessWork
+  const now = yield* Clock.currentTimeMillis
+  const current = yield* readiness.find(issue.id)
+  const lastAsked = work.asked.get(issue.id)
+  if (current?.state === 'pending' && lastAsked !== undefined && now - lastAsked < CHECK_REPEAT_MS) {
+    return viewOf(current, issue)
+  }
+  work.asked.set(issue.id, now)
+  yield* readiness.markPending(issue.id, now)
   yield* inBackground(`scoring ${issue.identifier}`, scoreReadiness(issue.id, { asked: true }))
   return viewOf((yield* readiness.find(issue.id))!, issue)
 })

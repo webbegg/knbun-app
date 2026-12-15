@@ -92,6 +92,13 @@ export function createReadinessRepository(db: Db): ReadinessRepository {
       await db.insert(r).values({ issueId, ...values }).onConflictDoUpdate({ target: r.issueId, set: values })
     },
 
+    async cancelPending(issueId) {
+      await db.batch([
+        db.delete(r).where(and(eq(r.issueId, issueId), eq(r.state, 'pending'), isNull(r.scores))),
+        db.update(r).set({ state: 'scored', requestedAt: null }).where(and(eq(r.issueId, issueId), eq(r.state, 'pending')))
+      ])
+    },
+
     async markPending(issueId, at) {
       const values = { state: 'pending' as const, requestedAt: at, updatedAt: new Date(at) }
       await db.insert(r).values({ issueId, ...values }).onConflictDoUpdate({ target: r.issueId, set: values })
