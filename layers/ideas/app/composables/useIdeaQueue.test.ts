@@ -332,6 +332,84 @@ describe('ideaQueue: a request held past the timeout (R4-001, round 2)', () => {
   }, 2000)
 })
 
+describe('ideaQueue: a request that is still out (follow-up R3-001)', () => {
+  it('resends a note whose abandoned request is still out with the same key, and settles both answers', async () => {
+    vi.useFakeTimers()
+    const gate = deferred()
+    capture.mockImplementationOnce(() => gate.promise)
+    const store = ideaQueue(freshSlug())
+    const saving = store.save({ note: 'one', references: [] })
+    await vi.advanceTimersByTimeAsync(20_000)
+    await saving
+    const key = store.view.state.items[0]!.clientKey
+    await store.drain()
+    expect(capture.mock.calls.map(([call]) => call.payload.clientKey)).toEqual([key, key])
+    expect(store.view.state.items).toEqual([])
+    gate.resolve({})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.view.state.items).toEqual([])
+    expect(capture).toHaveBeenCalledTimes(2)
+  }, 2000)
+
+  it('releases a request that never settles after a minute: the edit goes out as a new note, so a late answer cannot drop it', async () => {
+    vi.useFakeTimers()
+    const gate = deferred()
+    capture.mockImplementationOnce(() => gate.promise)
+    capture.mockRejectedValueOnce(network())
+    const store = ideaQueue(freshSlug())
+    const saving = store.save({ note: 'one', references: [] })
+    await vi.advanceTimersByTimeAsync(20_000)
+    await saving
+    const key = store.view.state.items[0]!.clientKey
+    expect(await store.save({ note: 'one, edited', references: [] }, key)).toMatchObject({ ok: false })
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(await store.save({ note: 'one, edited', references: [] }, key)).toMatchObject({ ok: true, sent: false })
+    expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
+    expect(store.view.state.items[0]!.clientKey).not.toBe(key)
+    gate.resolve({})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
+  }, 2000)
+})
+
+describe('ideaQueue: a released request and its resends (round 2)', () => {
+  it('keeps treating the key as unanswered when a resend fails: only the released request\'s own answer clears it', async () => {
+    vi.useFakeTimers()
+    const gate = deferred()
+    capture.mockImplementationOnce(() => gate.promise)
+    capture.mockRejectedValue(network())
+    const store = ideaQueue(freshSlug())
+    const saving = store.save({ note: 'one', references: [] })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await saving
+    const key = store.view.state.items[0]!.clientKey
+    await store.drain()
+    expect(capture).toHaveBeenCalledTimes(2)
+    await store.save({ note: 'one, edited', references: [] }, key)
+    expect(store.view.state.items[0]!.clientKey).not.toBe(key)
+    gate.resolve({})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
+  }, 2000)
+
+  it('replaces a released note in a full queue without refusing the edit', async () => {
+    vi.useFakeTimers()
+    const slug = freshSlug()
+    const store = ideaQueue(slug)
+    capture.mockImplementationOnce(() => new Promise(() => {}))
+    capture.mockRejectedValue(network())
+    const first = store.save({ note: 'n0', references: [] })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await first
+    for (let i = 1; i < 20; i++) await store.save({ note: `n${i}`, references: [] })
+    expect(store.view.state.items).toHaveLength(20)
+    const key = store.view.state.items[0]!.clientKey
+    expect(await store.save({ note: 'n0, edited', references: [] }, key)).toMatchObject({ ok: true })
+    expect(store.view.state.items).toHaveLength(20)
+    expect(store.view.state.items.at(-1)!.note).toBe('n0, edited')
+  }, 2000)
+})
+
 describe('ideaQueue: another tab wrote while this one could not save (R4-002)', () => {
   const notesInStorage = (slug: string) => (JSON.parse(data.get(queueKey(slug))!) as { items: { note: string }[] }).items.map(i => i.note)
 
@@ -365,6 +443,21 @@ describe('ideaQueue: another tab wrote while this one could not save (R4-002)', 
     capture.mockRejectedValue(network())
     await store.save({ note: 'Z', references: [] })
     expect(notesInStorage(slug)).toEqual(['Z'])
+  })
+
+  it('never overwrites another account\'s notes stored meanwhile: this tab keeps its own in memory (follow-up R1-001)', async () => {
+    const slug = freshSlug()
+    failWrites = 'set'
+    capture.mockRejectedValue(network())
+    const store = ideaQueue(slug)
+    await store.save({ note: 'X', references: [] })
+    stored(slug, 'user-b', ['B private'])
+    failWrites = 'none'
+    await store.drain()
+    expect(notesInStorage(slug)).toEqual(['B private'])
+    expect(JSON.parse(data.get(queueKey(slug))!).owner).toBe('user-b')
+    expect(store.view.state.items.map(i => i.note)).toEqual(['X'])
+    expect(store.view.unsaved).toBe(true)
   })
 
   it('never re-adds a note this tab deleted while it could not save', async () => {

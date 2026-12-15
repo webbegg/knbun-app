@@ -19,6 +19,12 @@ function queueOf(count: number): QueueState {
   return state
 }
 
+function addNoteOrThrow(state: QueueState, note: string, clientKey: string): QueueState {
+  const added = addNote(state, draft(note), clientKey)
+  if (!added.ok) throw new Error('refused')
+  return added.state
+}
+
 const memoryStorage = (initial: Record<string, string> = {}): QueueStorage & { data: Map<string, string> } => {
   const data = new Map(Object.entries(initial))
   return {
@@ -260,27 +266,37 @@ describe('captureQueue: merging with another tab\'s copy (R4-002)', () => {
     const stored = queueOf(2)
     const memory = addNote(emptyQueue(), draft('mine'), key(9))
     if (!memory.ok) throw new Error('refused')
-    expect(notes(mergeQueues(memory.state, stored, none))).toEqual(['n1', 'n2', 'mine'])
+    expect(notes(mergeQueues(memory.state, stored, none)!)).toEqual(['n1', 'n2', 'mine'])
   })
 
   it('lets this tab\'s copy win for a key both hold', () => {
     const edited = editNote(queueOf(2), key(1), draft('edited here'))
-    expect(notes(mergeQueues(edited, queueOf(2), none))).toEqual(['edited here', 'n2'])
+    expect(notes(mergeQueues(edited, queueOf(2), none)!)).toEqual(['edited here', 'n2'])
   })
 
   it('drops keys this tab sent or deleted, even though storage still holds them', () => {
-    expect(notes(mergeQueues(emptyQueue(), queueOf(3), new Set([key(1), key(3)])))).toEqual(['n2'])
+    expect(notes(mergeQueues(emptyQueue(), queueOf(3), new Set([key(1), key(3)]))!)).toEqual(['n2'])
   })
 
-  it('keeps the owner, from this tab first, and stays within the cap', () => {
-    expect(mergeQueues(withOwner(emptyQueue(), 'user-a'), withOwner(queueOf(1), 'user-b'), none).owner).toBe('user-a')
-    expect(mergeQueues(emptyQueue(), withOwner(queueOf(1), 'user-b'), none).owner).toBe('user-b')
-    expect(mergeQueues(queueOf(QUEUE_MAX), queueOf(QUEUE_MAX), none).items).toHaveLength(QUEUE_MAX)
+  it('keeps the owner and stays within the cap', () => {
+    expect(mergeQueues(withOwner(queueOf(1), 'user-a'), withOwner(queueOf(1), 'user-a'), none)?.owner).toBe('user-a')
+    expect(mergeQueues(emptyQueue(), withOwner(queueOf(1), 'user-b'), none)?.owner).toBe('user-b')
+    expect(mergeQueues(queueOf(QUEUE_MAX), queueOf(QUEUE_MAX), none)?.items).toHaveLength(QUEUE_MAX)
+  })
+
+  it('never drops another account\'s stored notes: with notes on both sides it cannot merge (follow-up R1-001)', () => {
+    const mine = withOwner(addNoteOrThrow(emptyQueue(), 'mine', key(9)), 'user-a')
+    expect(mergeQueues(mine, withOwner(queueOf(1), 'user-b'), none)).toBeNull()
+  })
+
+  it('keeps another account\'s stored notes when this tab has none left', () => {
+    const merged = mergeQueues(withOwner(emptyQueue(), 'user-a'), withOwner(queueOf(2), 'user-b'), none)
+    expect(merged).toMatchObject({ owner: 'user-b', items: [{ note: 'n1' }, { note: 'n2' }] })
   })
 
   it('never drops a note to fit the cap: the merged queue may go over it, and loading keeps it', () => {
     const mine = { items: Array.from({ length: 5 }, (_, i) => ({ clientKey: key(500 + i), note: `mine${i}`, references: [], status: 'waiting' as const })) }
-    const merged = mergeQueues(mine, queueOf(QUEUE_MAX), none)
+    const merged = mergeQueues(mine, queueOf(QUEUE_MAX), none)!
     expect(merged.items).toHaveLength(QUEUE_MAX + 5)
     const storage = memoryStorage({})
     saveQueue(storage, 'acme', merged)
