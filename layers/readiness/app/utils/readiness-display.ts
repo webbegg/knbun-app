@@ -3,6 +3,7 @@
 import type { ReadinessView } from '#layers/readiness/shared/api'
 import { READINESS_FIELD_LABELS, READINESS_FIELDS, READINESS_GATE } from '#layers/readiness/shared/readiness'
 import type { ReadinessField, ReadinessVerdict } from '#layers/readiness/shared/readiness'
+import type { SuggestionField } from '#layers/readiness/shared/domain'
 
 export const NEEDS_INFO = 'Needs info'
 
@@ -47,6 +48,16 @@ export const READINESS_FILTER_OPTIONS: readonly { value: ReadinessFilterValue, l
 /** Whether an issue with `verdict` (undefined: never scored) matches a filter value. */
 export function matchesReadiness(verdict: ReadinessVerdict | undefined, value: string): boolean {
   return value === 'unscored' ? verdict === undefined : verdict === value
+}
+
+/** A triage suggestion as one line (M5 S6): the field, then what it proposes. */
+export function suggestionLine(suggestion: { field: SuggestionField, label: string }): string {
+  switch (suggestion.field) {
+    case 'project': return `Project: ${suggestion.label}`
+    case 'priority': return `Priority: ${suggestion.label}`
+    case 'labels': return `Label: ${suggestion.label}`
+    case 'duplicate': return `Possible duplicate of ${suggestion.label}`
+  }
 }
 
 /** "ENG-42" → "ENG". */

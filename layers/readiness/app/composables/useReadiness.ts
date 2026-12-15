@@ -6,7 +6,35 @@ export const readinessKeys = {
   root: (slug: string) => ['readiness', slug] as const,
   issue: (slug: string, identifier: string) => [...readinessKeys.root(slug), 'issue', identifier.toUpperCase()] as const,
   proposal: (slug: string, identifier: string) => [...readinessKeys.root(slug), 'proposal', identifier.toUpperCase()] as const,
-  team: (slug: string, teamKey: string) => [...readinessKeys.root(slug), 'team', teamKey.toUpperCase()] as const
+  team: (slug: string, teamKey: string) => [...readinessKeys.root(slug), 'team', teamKey.toUpperCase()] as const,
+  suggestions: (slug: string, identifier: string) => [...readinessKeys.root(slug), 'suggestions', identifier.toUpperCase()] as const
+}
+
+/** The issue's triage suggestions that still apply (M5 S6). */
+export function useSuggestionsQuery(slug: MaybeRefOrGetter<string>, identifier: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
+  return useQuery({
+    key: () => readinessKeys.suggestions(toValue(slug), toValue(identifier)),
+    enabled: () => toValue(slug) !== '' && toValue(identifier) !== '',
+    query: () => api.readiness.suggestions({ params: { slug: toValue(slug), identifier: toValue(identifier) } })
+  })
+}
+
+/** Accepting or dismissing a triage suggestion; an accept changed the issue, so it refetches too. */
+export function useSuggestionActions(slug: MaybeRefOrGetter<string>, identifier: MaybeRefOrGetter<string>) {
+  const api = useApiClient()
+  const queryCache = useQueryCache()
+  const params = (suggestionId: string) => ({ slug: toValue(slug), identifier: toValue(identifier), suggestionId })
+  const refresh = () => queryCache.invalidateQueries({ key: readinessKeys.suggestions(toValue(slug), toValue(identifier)) })
+  const accept = useMutation({
+    mutation: (suggestionId: string) => api.readiness.acceptSuggestion({ params: params(suggestionId) }),
+    onSettled: () => Promise.all([refresh(), queryCache.invalidateQueries({ key: issueKeys.workspace(toValue(slug)) }), queryCache.invalidateQueries({ key: ['issue-timeline', toValue(slug)] })])
+  })
+  const dismiss = useMutation({
+    mutation: (suggestionId: string) => api.readiness.dismissSuggestion({ params: params(suggestionId) }),
+    onSettled: refresh
+  })
+  return { accept, dismiss }
 }
 
 /** The issue's readiness, or null when it was never checked. */
