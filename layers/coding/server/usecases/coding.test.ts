@@ -137,6 +137,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
     for (const session of await db.select().from(agentSessions)) {
       await app.runtime.runPromise(Effect.flatMap(Effect.service(RunRegistry), registry => registry.abort(session.id, { by: 'stop' })))
       await settledRun(session.id)
+      rmSync(`/tmp/knbun-${session.id}`, { recursive: true, force: true })
     }
     await app.dispose()
     rmSync(root, { recursive: true, force: true })
@@ -216,17 +217,18 @@ describe('starting a coding session (M6 S1, S2)', () => {
 
     // S3: commands run sandboxed, writing only the working copy and the session's own directory.
     const sessionDir = join(root, 'sessions', session.id)
+    const tmpDir = `/tmp/knbun-${session.id}`
     expect(call!.sandbox).toEqual({
-      allowWrite: [row.path, sessionDir],
-      allowRead: [row.path, sessionDir],
+      allowWrite: [row.path, sessionDir, tmpDir],
+      allowRead: [row.path, sessionDir, tmpDir],
       denyRead: expect.arrayContaining(['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude', join(root, 'repos'), join(root, 'sessions'), process.cwd()]),
       allowedDomains: [...DEFAULT_ALLOWED_HOSTS, 'registry.yarnpkg.com']
     })
     expect(call!.env).toEqual({
       PATH: '/usr/bin:/bin', HOME: '/home/knbun', LANG: 'C.UTF-8',
-      TMPDIR: join(sessionDir, 'tmp'), npm_config_cache: join(sessionDir, 'npm'), XDG_CACHE_HOME: join(sessionDir, 'cache')
+      TMPDIR: tmpDir, npm_config_cache: join(sessionDir, 'npm'), XDG_CACHE_HOME: join(sessionDir, 'cache')
     })
-    expect(existsSync(join(sessionDir, 'tmp'))).toBe(true)
+    expect(existsSync(tmpDir)).toBe(true)
     expect((await call!.preToolUse!('Write', { file_path: join(root, 'outside.txt') })).allow).toBe(false)
     expect((await call!.preToolUse!('Edit', { file_path: join(row.path, 'README.md') })).allow).toBe(true)
     expect((await call!.preToolUse!('Bash', { command: 'pnpm test' })).allow).toBe(true)
@@ -333,8 +335,10 @@ describe('starting a coding session (M6 S1, S2)', () => {
     expect(again.status).toBe(409)
     expect(await again.json()).toMatchObject({ data: { reason: 'CodingRunning' } })
 
+    expect(existsSync(`/tmp/knbun-${first.id}`)).toBe(true)
     expect((await api('POST', `/sessions/${first.id}/revoke`)).status).toBeLessThan(300)
     expect(existsSync(row.path)).toBe(false)
+    expect(existsSync(`/tmp/knbun-${first.id}`)).toBe(false)
     expect(git(checkoutPath(), 'branch', '--list', row.branch)).toBe('')
     expect((await rowOf(first.id))!.endedAt).not.toBeNull()
 

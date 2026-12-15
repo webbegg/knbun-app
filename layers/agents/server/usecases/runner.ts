@@ -25,7 +25,7 @@ import { RepoCheckouts } from '../repos/checkouts'
 import { briefingFor } from './briefing'
 import type { BriefingTarget } from './briefing'
 import { redact, resolveApiKey } from './agent-settings'
-import { announce, closeSession, memberName, removeSessionDir, requireManager, requireVisible, resolveTarget, toSession } from './sessions'
+import { announce, closeSession, codingTmpDir, memberName, removeSessionDir, requireManager, requireVisible, resolveTarget, toSession } from './sessions'
 import type { SessionTarget } from './sessions'
 
 // knbun's own agent (M3 S5, S6): server sessions, each run one SDK `query` behind the
@@ -203,12 +203,12 @@ export const CODING_DENY_READ = ['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.n
 /**
  * A coding run's environment (M6 S3, spike item 3): M3's allowlist (no `SSH_AUTH_SOCK`, no
  * tokens), the real `HOME` (Claude Code's login lives there; the sandbox masks its credentials),
- * and the writable temp and cache directories in the session's own directory.
+ * npm's and XDG's caches in the session's own directory, and a short `TMPDIR` of its own (L7).
  */
-const codingRunEnv = Effect.fn(function* (sessionDir: string, base: Record<string, string>) {
-  const dirs = { TMPDIR: join(sessionDir, 'tmp'), npm_config_cache: join(sessionDir, 'npm'), XDG_CACHE_HOME: join(sessionDir, 'cache') }
+const codingRunEnv = Effect.fn(function* (sessionId: string, sessionDir: string, base: Record<string, string>) {
+  const dirs = { TMPDIR: codingTmpDir(sessionId), npm_config_cache: join(sessionDir, 'npm'), XDG_CACHE_HOME: join(sessionDir, 'cache') }
   yield* Effect.promise(() => Promise.all(Object.values(dirs).map(dir => mkdir(dir, { recursive: true }))))
-  return { sessionDir, env: { ...base, ...dirs } }
+  return { sessionDir, tmpDir: dirs.TMPDIR, env: { ...base, ...dirs } }
 })
 
 /**
@@ -216,8 +216,8 @@ const codingRunEnv = Effect.fn(function* (sessionDir: string, base: Record<strin
  * directory; no reads of credentials, knbun's repositories, other sessions' directories or
  * knbun's own app directory (its `.env` and data), other than those two; only the allowed hosts.
  */
-export function codingSandbox(options: { cwd: string, sessionDir: string, sessionsDir: string, denyRead: readonly string[], allowedHosts: readonly string[] }): RuntimeSandbox {
-  const own = [options.cwd, options.sessionDir]
+export function codingSandbox(options: { cwd: string, sessionDir: string, tmpDir: string, sessionsDir: string, denyRead: readonly string[], allowedHosts: readonly string[] }): RuntimeSandbox {
+  const own = [options.cwd, options.sessionDir, options.tmpDir]
   return {
     allowWrite: own,
     allowRead: own,
@@ -443,9 +443,9 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
       code = { cwd }
       testCommands = copy.success.testCommands
       pendingSetup = copy.success.setup
-      const coding = yield* codingRunEnv(join(config.sessionsDir, id), env)
+      const coding = yield* codingRunEnv(id, join(config.sessionsDir, id), env)
       env = coding.env
-      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts })
+      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, tmpDir: coding.tmpDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts })
     } else if (kind === 'evaluation') {
       // An evaluation reads untrusted pages and has web egress: no project code to leak (M4 D9).
       code = { reason: 'idea evaluations have no checkout, by design; compare with the briefing and the documents' }

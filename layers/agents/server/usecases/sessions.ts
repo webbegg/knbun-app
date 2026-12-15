@@ -231,10 +231,20 @@ export const closeSession = Effect.fn('sessions.close')(function* (sessionId: st
   return false
 })
 
-/** Removes a chat's stable working directory once the session has ended (S5). */
+/**
+ * A coding run's `TMPDIR` (M6 L7). The sandbox makes its network bridges' sockets there, and a
+ * socket's path has at most ~104 bytes, so it is short and fixed rather than in a session
+ * directory whose length depends on where knbun keeps them.
+ */
+export const codingTmpDir = (sessionId: string) => `/tmp/knbun-${sessionId}`
+
+/** Removes a chat's stable working directory (and a coding run's temp directory) once the session has ended (S5). */
 export const removeSessionDir = Effect.fn(function* (sessionId: string) {
   const { sessionsDir } = yield* AgentConfig
-  yield* Effect.promise(() => rm(join(sessionsDir, sessionId), { recursive: true, force: true }).catch(() => {}))
+  yield* Effect.promise(() => Promise.all([
+    rm(join(sessionsDir, sessionId), { recursive: true, force: true }),
+    rm(codingTmpDir(sessionId), { recursive: true, force: true })
+  ]).catch(() => {}))
 })
 
 /** The current record, or `ended` when it is final or the clock made it stale (written so). */

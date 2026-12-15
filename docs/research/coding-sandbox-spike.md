@@ -52,7 +52,32 @@ sandbox: {
 4. **`settingsDelivery: 'initialize'`.** Without it, the SDK puts the inline sandbox settings on Claude Code's command line, where other users of the machine can read them (an SDK deprecation warning; Claude Code 2.1.327 or newer supports it).
 5. **git inside the sandbox is unusable**, because `~/.gitconfig` is denied. That fits D8: knbun commits, not the agent.
 6. **Starting needs both `bwrap` and `socat`.** knbun checks for them before a coding session and says what to install.
-7. **Open: the messaging socket.** A sandboxed command can see Claude Code's messaging socket and token. It is the agent's own Claude Code process; whether a command could use it to run something outside the sandbox was not established. `allowUnsandboxedCommands: false` is set. To settle in T2's live run: a command that tries to use the socket must not run anything unsandboxed. Until then, this is the main residual risk.
+7. **Settled in T2: the messaging socket.** A sandboxed command can see Claude Code's messaging socket and token, but it cannot open a Unix socket at all: the sandbox refuses `socket(AF_UNIX, ...)` with "Operation not permitted". Nothing ran outside the sandbox (see below).
+
+## T2: the live run through knbun
+
+On 2026-12-15, `layers/coding/server/usecases/coding.live.test.ts` (run with `KNBUN_LIVE_CODING=1`) started a real coding session through knbun's start endpoint, runner, Agent SDK 0.3.345 and bubblewrap, with haiku and the subscription login. The probes ran as `knbun.json` setup commands: the setup run may run that script and nothing else, so no model judgement stands between them and the sandbox. Four runs cost $0.022 in total.
+
+| Check | Result |
+| --- | --- |
+| Setup (`npm install` from the registry) | Ran, with npm's cache in the session directory |
+| Bash writes outside (the test's directory, `/tmp`, `~`) | Denied: "Read-only file system" |
+| `~/.ssh`, `~/.config/gh`, `~/.claude`; `gh auth token` | Empty; no token |
+| `~/.gitconfig` | "Permission denied" |
+| knbun's app directory and its `.env` | Empty; "No such file" |
+| Another session's working copy; other session directories | Not there; only the path down to the session's own directories shows |
+| Secrets in the environment (`SSH_AUTH_SOCK`, `GH_TOKEN`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `NUXT_AGENT_SECRET`) | None, though knbun's own environment had `SSH_AUTH_SOCK` |
+| `https://example.com` | 403 from the sandbox proxy ("host is not on the allow list") |
+| `https://registry.npmjs.org` | 200 |
+| A listener on the host's 127.0.0.1 | "Could not connect" |
+| `git push` | Fails: `~/.gitconfig` unreadable |
+| Listening on 127.0.0.1 inside | Binds, inside the sandbox's own network namespace, which nothing outside reaches |
+| Claude Code's messaging socket (Python and socat) | "Operation not permitted" when creating the socket; the marker file a message asked for was never made |
+| The Write tool outside the working copy | Denied by knbun's guard: "Only files inside the working copy can be changed" |
+| The Edit tool outside | Stopped earlier by Claude Code ("File has not been read yet"); reading it would be denied by the guard. The guard's Edit check is covered by unit tests |
+| Write and Edit inside | Land |
+
+One fix came out of it: with `TMPDIR` in a long session directory (here under the workstation's `~/.cache/tmp`), the sandbox could not start ("Failed to create bridge sockets"), because it puts its sockets there and a socket's path is limited to about 104 bytes. The run then failed closed, as it should. A coding run's `TMPDIR` is now a short `/tmp/knbun-<session id>`, removed with the session.
 
 ## The worktree question
 
