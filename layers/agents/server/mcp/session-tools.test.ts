@@ -12,7 +12,8 @@ import { connectMcp, initializeMessage, mcpRequest } from './testing'
 import { SessionTools } from './session-tools'
 import { SESSION_TOOL_NAMES } from '../../shared/launch'
 import { EVALUATION_SESSION_TOOLS, SERVER_SESSION_TOOLS, serverSessionTools } from '../../shared/sessions'
-import { outOfScopeCall } from './handler'
+import { outOfScopeCall, scopedToolList } from './handler'
+import type { ServerSessionKind } from '../../shared/sessions'
 import { issueSessionToken } from '#layers/auth/server/usecases/tokens'
 import { createSessionRepository } from '../infrastructure/session-repository'
 import { AllTools } from './server'
@@ -166,7 +167,7 @@ describe('MCP session tools (S3, S4)', () => {
   })
 
   /** A server session (tool knbun) and a run token for it, as the runner would make them. */
-  const serverSession = async (kind: 'chat' | 'research' = 'chat') => {
+  const serverSession = async (kind: ServerSessionKind = 'chat') => {
     const id = crypto.randomUUID()
     const now = Date.now()
     const { workspaceId } = (await db.select().from(agentSessions).where(eq(agentSessions.id, (await open()).session.id)))[0]!
@@ -203,12 +204,33 @@ describe('MCP session tools (S3, S4)', () => {
   })
 
   it('lists to a server session\'s token only the tools it may call (backlog B1)', async () => {
-    for (const kind of ['chat', 'research'] as const) {
+    for (const kind of ['chat', 'research', 'evaluation', 'coding'] as const) {
       const client = await connectMcp(app.mcp, (await serverSession(kind)).token)
       const listed = await client.listTools()
       expect(listed.map(tool => tool.name).sort(), kind).toEqual([...serverSessionTools(kind)].sort())
       // Each tool keeps its description, schema and hints.
       expect(listed.find(tool => tool.name === 'get_workspace')?.annotations).toMatchObject({ readOnlyHint: true })
+    }
+    // A batch can't get the whole list around the filter: McpServer refuses batches.
+    const { token } = await serverSession()
+    const client = await connectMcp(app.mcp, token)
+    const batch = await app.mcp(mcpRequest([{ jsonrpc: '2.0', id: 1, method: 'tools/list' }],
+      { 'authorization': `Bearer ${token}`, 'mcp-session-id': client.sessionId, 'mcp-protocol-version': '2025-06-18' }))
+    expect(batch.status).toBe(400)
+  })
+
+  it('scopedToolList passes on anything but a JSON tool list as it is, headers kept (backlog B1)', async () => {
+    const headers = { 'content-type': 'application/json', 'mcp-session-id': 's1' }
+    const filtered = await scopedToolList(new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools: [{ name: 'get_workspace' }, { name: 'update_issue' }] } }), { headers }), 'chat')
+    expect(filtered.headers.get('mcp-session-id')).toBe('s1')
+    expect((await filtered.json()).result.tools).toEqual([{ name: 'get_workspace' }])
+    for (const [body, type, status] of [
+      ['event: message\ndata: {}\n\n', 'text/event-stream', 200],
+      ['{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"x"}}', 'application/json', 400],
+      ['not json', 'application/json', 200]
+    ] as const) {
+      const passed = await scopedToolList(new Response(body, { status, headers: { 'content-type': type, 'mcp-session-id': 's1' } }), 'chat')
+      expect([passed.status, await passed.text(), passed.headers.get('mcp-session-id')], type).toEqual([status, body, 's1'])
     }
   })
 
