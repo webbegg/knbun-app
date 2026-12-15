@@ -189,6 +189,38 @@ exec ${realGit} "$@"
     expect((await Effect.runPromise(copies().diff(checkoutPath, copy))).totals.files).toBe(1)
   })
 
+  /** A git on PATH that runs `script` (sh, `$d` the --git-dir, `$args` the arguments) before the real git. */
+  function gitWrapper(script: string, timeoutMs: number) {
+    const bin = join(root, `bin-${Math.random().toString(36).slice(2)}`)
+    mkdirSync(bin)
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\nargs="$*"\nfor a in "$@"; do case "$a" in --git-dir=*) d="\${a#--git-dir=}";; esac; done\n${script}\nexec ${realGit} "$@"\n`)
+    chmodSync(join(bin, 'git'), 0o755)
+    return makeWorkingCopies({ timeoutMs, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+  }
+
+  it('leaves the index lock alone when a patch read stops for its size, not on timeout (review R1-001)', async () => {
+    const { copy, checkoutPath } = await freshCopy()
+    writeFileSync(join(copy.path, 'README.md'), 'hello\nworld\n')
+    // The patch read finds another git holding the lock, and its output is past PATCH_MAX.
+    const big = gitWrapper('case "$args" in *" -- "*) : > "$d/index.lock"; head -c 3000000 /dev/zero | tr "\\\\0" a; exit 0;; esac', 20_000)
+    const diff = await Effect.runPromise(big.diff(checkoutPath, copy))
+    expect(diff.files[0]!.tooLarge).toBe(true)
+    expect(existsSync(join(checkoutPath, '.git', 'worktrees', 'abc123ff', 'index.lock'))).toBe(true)
+  })
+
+  it('runs knbun\'s git on a working copy one at a time, so a stopped git\'s lock is its own (review R1-001)', async () => {
+    const { copy, checkoutPath } = await freshCopy()
+    writeFileSync(join(copy.path, 'README.md'), 'hello\nworld\n')
+    const slow = gitWrapper('case "$args" in *" add "*) : > "$d/index.lock"; exec sleep 30;; esac', 500)
+    const [stopped, next] = await Promise.allSettled([
+      Effect.runPromise(slow.diff(checkoutPath, copy)),
+      new Promise(resolve => setTimeout(resolve, 100)).then(() => Effect.runPromise(copies().diff(checkoutPath, copy)))
+    ])
+    expect(stopped.status).toBe('rejected')
+    expect(next.status === 'fulfilled' ? next.value.totals.files : next.reason).toBe(1)
+  })
+
   it('lists every changed file, past DIFF_FILES_MAX too (marked too large, without a patch), so Open PR commits nothing unseen (review follow-up)', async () => {
     const { copy, checkoutPath } = await freshCopy()
     mkdirSync(join(copy.path, 'many'))

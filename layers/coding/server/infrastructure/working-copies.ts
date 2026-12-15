@@ -93,6 +93,19 @@ function numstatRecord(record: string): { added: string, removed: string, path: 
   return { added: record.slice(0, first), removed: record.slice(first + 1, second), path: record.slice(second + 1) }
 }
 
+/** Each working copy's (git directory's) last git call: knbun's git runs one at a time on each. */
+const queues = new Map<string, Promise<unknown>>()
+function oneAtATime<A>(key: string, run: () => Promise<A>): Promise<A> {
+  const previous = queues.get(key) ?? Promise.resolve()
+  const next = previous.then(run, run)
+  const settled = next.catch(() => undefined)
+  queues.set(key, settled)
+  void settled.then(() => {
+    if (queues.get(key) === settled) queues.delete(key)
+  })
+  return next
+}
+
 /** A tree's or index's submodule links (`-z` listing), by path: their commit. */
 function gitlinks(listing: string, shaField: number): Map<string, string> {
   const links = new Map<string, string>()
@@ -132,18 +145,19 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
     // system's git config is read, so none of their filters (git-lfs and the like) can be picked
     // by a `.gitattributes` the agent wrote. The commit's identity comes in the environment.
     const isolated = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-    return async (args: string[], options: Parameters<typeof git>[2] = {}) => {
+    return (args: string[], options: Parameters<typeof git>[2] = {}) => oneAtATime(gitDir, async () => {
       try {
         return await git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], { ...options, env: { ...isolated, ...options.env } })
       } catch (error) {
         // A git stopped on timeout can't remove the index lock it held, and every later git on
         // the working copy would fail on it. Only knbun runs git here (the sandbox can't write
-        // the checkout), and a git that can't take the lock fails at once rather than waiting
-        // long enough to be stopped, so the lock is the stopped git's.
-        if ((error as { killed?: boolean }).killed) await rm(join(gitDir, 'index.lock'), { force: true })
+        // the checkout), one at a time per working copy, so the lock is the stopped git's.
+        // (A git stopped for its output's size is not this: its read took no lock.)
+        const failure = error as { killed?: boolean, code?: unknown }
+        if (failure.killed && failure.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') await rm(join(gitDir, 'index.lock'), { force: true })
         throw error
       }
-    }
+    })
   }
   const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '-M']
 
