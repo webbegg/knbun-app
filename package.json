@@ -24,8 +24,8 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.345",
-    "@iconify-json/lucide": "^1.2.161",
-    "@iconify-json/simple-icons": "^1.2.104",
+    "@iconify-json/lucide": "^1.2.165",
+    "@iconify-json/simple-icons": "^1.2.106",
     "@libsql/client": "^0.18.0",
     "@nuxt/ui": "^4.13.1",
     "@pinia/colada": "^2.0.2",
@@ -47,7 +47,7 @@
     "eslint-plugin-better-tailwindcss": "^4.11.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.4.1"
   },
   "packageManager": "pnpm@12.23.0"
 }
