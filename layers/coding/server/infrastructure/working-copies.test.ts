@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect, Exit, Scope } from 'effect'
@@ -67,13 +67,16 @@ describe('working copies', () => {
     expect(git(copy.path, 'branch', '--show-current')).toBe('knbun/eng-1-abc123')
   })
 
-  it('reads knbun.json, or null when the repo has none or it is too large', async () => {
+  it('reads knbun.json, null when the repo has none, and refuses one too large or not a file (never ignored)', async () => {
     const copy = await withCheckout(checkout => Effect.runPromise(copies().create(checkout.path, { sessionId: 'abc123ff', identifier: 'ENG-1' })))
     expect(await Effect.runPromise(copies().readKnbunJson(copy.path))).toBe('{"test":["npm test"]}')
     rmSync(join(copy.path, 'knbun.json'))
     expect(await Effect.runPromise(copies().readKnbunJson(copy.path))).toBeNull()
     writeFileSync(join(copy.path, 'knbun.json'), 'x'.repeat(KNBUN_JSON_MAX + 1))
-    expect(await Effect.runPromise(copies().readKnbunJson(copy.path))).toBeNull()
+    expect(await Effect.runPromise(Effect.flip(copies().readKnbunJson(copy.path)))).toMatchObject({ reason: expect.stringContaining('16 KiB') })
+    rmSync(join(copy.path, 'knbun.json'))
+    mkdirSync(join(copy.path, 'knbun.json'))
+    expect(await Effect.runPromise(Effect.flip(copies().readKnbunJson(copy.path)))).toMatchObject({ reason: expect.stringContaining('not a file') })
   })
 
   it('summarises the changes against its base, new files included', async () => {
@@ -131,5 +134,22 @@ describe('working copies', () => {
     expect(existsSync(copy.path)).toBe(false)
     expect(git(checkoutPath, 'branch', '--list', copy.branch)).toBe('')
     await Effect.runPromise(copies().remove(checkoutPath, copy))
+  })
+
+  it('reports a working copy it could not delete instead of failing, so the issue is not blocked (review R4-001)', async () => {
+    const { copy, checkoutPath } = await withCheckout(async checkout => ({
+      copy: await Effect.runPromise(copies().create(checkout.path, { sessionId: 'abc123ff', identifier: 'ENG-1' })),
+      checkoutPath: checkout.path
+    }))
+    const locked = join(copy.path, 'locked')
+    mkdirSync(locked)
+    writeFileSync(join(locked, 'f.txt'), 'x')
+    chmodSync(locked, 0o500)
+    try {
+      await Effect.runPromise(copies().remove(checkoutPath, copy))
+      expect(existsSync(join(locked, 'f.txt'))).toBe(true)
+    } finally {
+      chmodSync(locked, 0o700)
+    }
   })
 })

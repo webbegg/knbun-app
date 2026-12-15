@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { Context, Data, Effect, Layer } from 'effect'
+import { Cause, Context, Data, Effect, Layer } from 'effect'
 import { gitEnv, PRODUCTION_PROTOCOLS } from '#layers/agents/server/repos/checkouts'
 
 /** Why a working copy could not be made or read; the coding session then does not start. */
@@ -36,7 +36,7 @@ export const workingCopyPath = (checkoutPath: string, sessionId: string) => join
 export interface WorkingCopiesShape {
   /** A worktree of the checkout at its current commit, on a new branch, for the session. */
   readonly create: (checkoutPath: string, session: { sessionId: string, identifier: string }) => Effect.Effect<WorkingCopy, WorkingCopyFailed>
-  /** The repo's `knbun.json`, or null when there is none (or it is too large to be one). */
+  /** The repo's `knbun.json`, or null when there is none; one too large, or not a file, fails. */
   readonly readKnbunJson: (path: string) => Effect.Effect<string | null, WorkingCopyFailed>
   /** What changed against the base, untracked files included. */
   readonly summary: (checkoutPath: string, copy: WorkingCopy) => Effect.Effect<ChangeSummary, WorkingCopyFailed>
@@ -97,9 +97,12 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
         const file = join(path, 'knbun.json')
         if (!existsSync(file)) return null
         const info = await stat(file)
-        return info.isFile() && info.size <= KNBUN_JSON_MAX ? await readFile(file, 'utf8') : null
+        // Never ignored: a session would start without the setup, tests and hosts the repo asked for.
+        if (!info.isFile()) throw new KnbunJsonRefused('knbun.json is not a file')
+        if (info.size > KNBUN_JSON_MAX) throw new KnbunJsonRefused(`knbun.json is larger than ${KNBUN_JSON_MAX / 1024} KiB`)
+        return await readFile(file, 'utf8')
       },
-      catch: failed('Could not read knbun.json')
+      catch: error => error instanceof KnbunJsonRefused ? new WorkingCopyFailed({ reason: error.message }) : failed('Could not read knbun.json')(error)
     }),
 
     summary: (checkoutPath, copy) => Effect.tryPromise({
@@ -128,6 +131,12 @@ export function makeWorkingCopies(config: { timeoutMs?: number } = {}): WorkingC
         await git(checkoutPath, ['branch', '-D', copy.branch]).catch(() => undefined)
       }
       await rm(copy.path, { recursive: true, force: true })
-    })
+    }).pipe(
+      // Logged, never raised: the session is over either way, and a copy left on disk must not
+      // keep its issue from another coding session.
+      Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logError(`[coding] could not delete the working copy ${copy.path}`, cause))
+    )
   }
 }
+
+class KnbunJsonRefused extends Error {}
