@@ -49,8 +49,9 @@ const trail = computed(() => issueTrail({
 
 useHead({ title: () => `${props.issue.identifier} ${props.issue.title}` })
 
-// Header actions other layers add (e.g. agents' "Open session").
+// Header actions and sections other layers add (e.g. agents' "Open session", readiness).
 const extraActions = issueActions()
+const extraSections = issueSections()
 
 const teamIssuesPath = computed(() => `/${slug.value}/team/${props.team.key}`)
 
@@ -146,6 +147,16 @@ const labels = { state: 'Status', priority: 'Priority', assignee: 'Assignee', pr
             :children="children"
             @create="openCreate({}, issue)"
           />
+
+          <template v-if="!issue.deletedAt">
+            <component
+              :is="section.component"
+              v-for="section in extraSections"
+              :key="section.id"
+              :identifier="issue.identifier"
+              :issue-id="issue.id"
+            />
+          </template>
 
           <USeparator />
 

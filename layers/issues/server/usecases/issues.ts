@@ -1,6 +1,6 @@
-import { Clock, Effect } from 'effect'
+import { Cause, Clock, Effect } from 'effect'
 import { Conflict, Forbidden, Invalid, NotFound } from '#layers/core/shared/errors'
-import { membershipTopic, workspaceTopic } from '#layers/core/shared/realtime'
+import { membershipTopic, teamTopic, workspaceTopic } from '#layers/core/shared/realtime'
 import { Workspaces } from '#layers/workspace/server/domain/ports'
 import type { TeamWithStates } from '#layers/workspace/shared/types'
 import { issueIdentifier, parseIssueIdentifier, TRASH_DAYS } from '../../shared/domain'
@@ -9,8 +9,8 @@ import { buildTimeline, createsParentCycle, issueChanges } from '../../shared/de
 import type { CommentInput } from '../../shared/detail'
 import type { Issue } from '../../shared/types'
 import type { IssueChange } from '../../shared/events'
-import { Comments, IssueEvents, Issues } from '../domain/ports'
-import type { IssueRecord } from '../domain/ports'
+import { Comments, IssueEvents, IssueHooks, Issues } from '../domain/ports'
+import type { IssueHookEvent, IssueHooksShape, IssueRecord } from '../domain/ports'
 
 /**
  * A request's input, read after the access checks pass (so a stranger learns nothing from a
@@ -20,12 +20,32 @@ import type { IssueRecord } from '../domain/ports'
 export type Input<T> = Effect.Effect<T, Invalid>
 
 /** Changes are published per team: only that team's members can see its issues. */
-const teamTopic = (teamId: string) => `team:${teamId}`
 
 const publish = (team: TeamWithStates, scope: IssueChange['scope'], number: number) => Effect.flatMap(
   Effect.service(IssueEvents),
   events => events.publish(teamTopic(team.id), { scope, teamKey: team.key, identifier: issueIdentifier(team.key, number) })
 )
+
+/** The hook event for an issue as written (M5 S3). */
+const hookEvent = (team: TeamWithStates, record: IssueRecord, slug: string, actorId: string): IssueHookEvent => ({
+  issueId: record.id,
+  workspaceSlug: slug,
+  actorId,
+  teamKey: team.key,
+  identifier: issueIdentifier(team.key, record.number),
+  stateType: team.states.find(s => s.id === record.stateId)?.type ?? 'backlog'
+})
+
+/**
+ * Tells the hooks after a write. Nothing the hook does may fail or hold up the write, so it is
+ * forked (detached), whatever the provider does with it. It starts at once and runs until its
+ * first wait, so a provider that registers its work first has done so when the write answers.
+ */
+const tellHooks = Effect.fn(function* (call: (hooks: IssueHooksShape) => Effect.Effect<void>, issueId: string) {
+  yield* Effect.forkDetach(call(yield* IssueHooks).pipe(
+    Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`[issues] a hook for ${issueId} failed`, cause))
+  ), { startImmediately: true })
+})
 
 const issueNotFound = () => new NotFound({ message: 'Issue not found' })
 const deletedConflict = (team: TeamWithStates, number: number) =>
@@ -192,6 +212,7 @@ export const createIssue = Effect.fn('issues.create')(function* (userId: string,
     creatorId: userId
   })
   yield* publish(team, 'issue', record.number)
+  yield* tellHooks(hooks => hooks.onCreated(hookEvent(team, record, slug, userId)), record.id)
   return toIssue(team, record)
 })
 
@@ -219,6 +240,8 @@ export const updateIssue = Effect.fn('issues.update')(function* (userId: string,
     return yield* deletedConflict(team, record.number)
   }
   yield* publish(team, 'issue', updated.number)
+  const textChanged = updated.title !== record.title || updated.description !== record.description
+  yield* tellHooks(hooks => hooks.onUpdated(hookEvent(team, updated, slug, userId), { textChanged }), updated.id)
   return toIssue(team, updated)
 })
 

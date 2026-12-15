@@ -42,7 +42,7 @@ describe('per-kind tool lists (M4 S4, D23)', () => {
     ])
     expect([...EVALUATION_SESSION_TOOLS]).toEqual([...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals', 'revise_proposal', 'settle_proposal'])
     expect(serverSessionTools('chat')).toEqual(SERVER_SESSION_TOOLS)
-    expect(serverSessionTools('research')).toEqual(SERVER_SESSION_TOOLS)
+    expect(serverSessionTools('research')).toEqual([...SERVER_SESSION_TOOLS, 'propose_description'])
     expect(serverSessionTools('evaluation')).toEqual(EVALUATION_SESSION_TOOLS)
   })
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { FilterField, IssueFilters } from '../utils/view'
+import { issueFilters } from '#layers/workspace/app/utils/issue-extensions'
 
 // Filter (F): Status / Priority / Assignee / Project / Labels submenus of checkboxes. Values OR within a field.
 const filters = defineModel<IssueFilters>('filters', { required: true })
@@ -21,22 +22,40 @@ const optionValue = (item: DropdownMenuItem) => item.value as OptionValue
 
 const count = computed(() => activeFilterCount(filters.value))
 
-const items = computed<DropdownMenuItem[]>(() => FIELDS.map(({ field, label, icon }) => ({
-  label,
-  icon,
-  children: optionsFor(field).map(option => ({
-    label: option.label,
-    type: 'checkbox' as const,
-    kind: field,
-    value: option.value,
-    checked: (filters.value[field] as (string | number | null)[]).includes(option.value),
-    // Keep the menu open so several values can be ticked in a row.
-    onSelect: (event: Event) => event.preventDefault(),
-    onUpdateChecked: () => {
-      filters.value = toggleFilterValue(filters.value, field, option.value as never)
-    }
+// Filters other layers add (e.g. readiness), after the core fields.
+const extra = issueFilters()
+
+const items = computed<DropdownMenuItem[]>(() => [
+  ...FIELDS.map(({ field, label, icon }) => ({
+    label,
+    icon,
+    children: optionsFor(field).map(option => ({
+      label: option.label,
+      type: 'checkbox' as const,
+      kind: field,
+      value: option.value,
+      checked: (filters.value[field] as (string | number | null)[]).includes(option.value),
+      // Keep the menu open so several values can be ticked in a row.
+      onSelect: (event: Event) => event.preventDefault(),
+      onUpdateChecked: () => {
+        filters.value = toggleFilterValue(filters.value, field, option.value as never)
+      }
+    }))
+  })),
+  ...extra.map(filter => ({
+    label: filter.label,
+    icon: filter.icon,
+    children: filter.options.map(option => ({
+      label: option.label,
+      type: 'checkbox' as const,
+      checked: (filters.value.extra[filter.id] ?? []).includes(option.value),
+      onSelect: (event: Event) => event.preventDefault(),
+      onUpdateChecked: () => {
+        filters.value = toggleExtraFilter(filters.value, filter.id, option.value)
+      }
+    }))
   }))
-})))
+])
 </script>
 
 <template>

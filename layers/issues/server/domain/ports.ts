@@ -1,5 +1,5 @@
-import { Context } from 'effect'
-import type { Effect } from 'effect'
+import { Context, Effect } from 'effect'
+import type { WorkflowStateType } from '#layers/workspace/shared/domain'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { UpdateIssueInput } from '../../shared/domain'
 import type { IssueChange } from '../../shared/events'
@@ -108,3 +108,36 @@ export class Comments extends Context.Service<Comments, Effectful<CommentReposit
 export class IssueEvents extends Context.Service<IssueEvents, {
   readonly publish: (topic: string, change: IssueChange) => Effect.Effect<void>
 }>()('knbun/issues/IssueEvents') {}
+
+/** What an issue hook is told: enough to find the issue again and to decide whether to act (M5 S3). */
+export interface IssueHookEvent {
+  issueId: string
+  /** The workspace's slug, and who wrote: the hook's work reads the rest itself. */
+  workspaceSlug: string
+  actorId: string
+  teamKey: string
+  identifier: string
+  /** The type of the issue's state after the write (`backlog`, `unstarted`, …). */
+  stateType: WorkflowStateType
+}
+
+/**
+ * What the issues layer tells others after a write (M5 S3), without importing them: the
+ * readiness layer provides it; by default every hook does nothing. A hook forks its work: it
+ * never blocks or fails the write that reported it (the use-case also guards against a hook
+ * that fails).
+ *
+ * Contract for providers: the use-case starts the hook at once, so everything up to the hook's
+ * first wait runs before the write answers. Do only cheap bookkeeping there (register, fork);
+ * never compute or do I/O synchronously.
+ */
+export interface IssueHooksShape {
+  /** An issue was created and the response is built. */
+  readonly onCreated: (issue: IssueHookEvent) => Effect.Effect<void>
+  /** An issue was updated; `textChanged` when its title or description did. */
+  readonly onUpdated: (issue: IssueHookEvent, changed: { textChanged: boolean }) => Effect.Effect<void>
+}
+
+export class IssueHooks extends Context.Reference<IssueHooksShape>('knbun/issues/IssueHooks', {
+  defaultValue: (): IssueHooksShape => ({ onCreated: () => Effect.void, onUpdated: () => Effect.void })
+}) {}

@@ -758,12 +758,13 @@ describe('runOutcome (M4 S4)', () => {
 })
 
 describe('runTools (M4 D23)', () => {
-  it('gives an evaluation the idea tools and no code tools, and a chat or research session M3\'s list', () => {
+  it('gives an evaluation the idea tools and no code tools, a chat M3\'s list, and research M3\'s list plus propose_description (M5 S5)', () => {
     const evaluation = runTools('evaluation', false)
     expect(evaluation.tools).toEqual(['WebFetch', 'WebSearch'])
     expect(evaluation.allowedTools).toEqual(['WebFetch', 'WebSearch', ...EVALUATION_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
     expect(runTools('chat', true).tools).toEqual(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch'])
-    expect(runTools('research', false).allowedTools).toEqual(['WebFetch', 'WebSearch', ...SERVER_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
+    expect(runTools('research', false).allowedTools).toEqual(['WebFetch', 'WebSearch', ...SERVER_SESSION_TOOLS.map(name => `mcp__knbun__${name}`), 'mcp__knbun__propose_description'])
     expect(runTools('chat', false).allowedTools).not.toContain('mcp__knbun__submit_proposals')
+    expect(runTools('chat', false).allowedTools).not.toContain('mcp__knbun__propose_description')
   })
 })

@@ -12,6 +12,7 @@ import {
   parseViewOptions,
   sortIssues,
   stepFocus2D,
+  toggleExtraFilter,
   toggleFilterValue
 } from './view'
 
@@ -66,7 +67,7 @@ describe('parseViewOptions', () => {
   })
 
   it('keeps valid stored options, filters included', () => {
-    const stored = { ...DEFAULT_VIEW, layout: 'board', ordering: 'title', filters: { state: ['todo'], priority: [1], assignee: [null], label: ['bug', null], project: ['p1', null] } }
+    const stored = { ...DEFAULT_VIEW, layout: 'board', ordering: 'title', filters: { state: ['todo'], priority: [1], assignee: [null], label: ['bug', null], project: ['p1', null], extra: { readiness: ['needsInfo'] } } }
     expect(parseViewOptions(stored)).toEqual(stored)
   })
 
@@ -294,6 +295,41 @@ describe('stepFocus2D', () => {
 
   it('returns null when there is nothing to focus', () => {
     expect(stepFocus2D([[], []], null, 0, 1)).toBeNull()
+  })
+})
+
+describe('filters other layers add (M5 S4)', () => {
+  const held = issue({ id: 'held' })
+  const ready = issue({ id: 'ready' })
+  const unscored = issue({ id: 'unscored' })
+  const verdicts: Record<string, string> = { held: 'needsInfo', ready: 'ready' }
+  const readiness = (issueId: string, value: string) => value === 'unscored' ? verdicts[issueId] === undefined : verdicts[issueId] === value
+
+  it('keeps the issues any chosen value matches, by the layer\'s own matcher, ANDed with the core fields', () => {
+    const view = (values: string[]) => ({ ...DEFAULT_VIEW, filters: { ...NO_FILTERS, extra: { readiness: values } } })
+    expect(filterIssues([held, ready, unscored], view(['needsInfo']), team, { readiness })).toEqual([held])
+    expect(filterIssues([held, ready, unscored], view(['ready', 'unscored']), team, { readiness })).toEqual([ready, unscored])
+    expect(filterIssues([held, ready, unscored], view([]), team, { readiness })).toEqual([held, ready, unscored])
+  })
+
+  it('ignores a stored filter whose layer gave no matcher (it was removed)', () => {
+    const view = { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, extra: { gone: ['x'] } } }
+    expect(filterIssues([held, ready], view, team, {})).toEqual([held, ready])
+  })
+
+  it('stores them per layer id, dropping malformed entries one by one', () => {
+    expect(parseViewOptions({ filters: { extra: { 'readiness': ['needsInfo'], 'bad': 'x', 'worse': [1], '': ['y'] } } }).filters.extra).toEqual({ readiness: ['needsInfo'] })
+    expect(parseViewOptions({ filters: { extra: 'all' } }).filters.extra).toEqual({})
+    expect(parseViewOptions({}).filters).toEqual(NO_FILTERS)
+    expect(NO_FILTERS.extra).toEqual({})
+  })
+
+  it('counts and toggles them like the core fields', () => {
+    const once = toggleExtraFilter(NO_FILTERS, 'readiness', 'needsInfo')
+    expect(once.extra).toEqual({ readiness: ['needsInfo'] })
+    expect(activeFilterCount({ ...once, state: ['a'] })).toBe(2)
+    expect(toggleExtraFilter(once, 'readiness', 'needsInfo').extra).toEqual({ readiness: [] })
+    expect(activeFilterCount(toggleExtraFilter(once, 'readiness', 'needsInfo'))).toBe(0)
   })
 })
 

@@ -44,6 +44,9 @@ import { DocsPortsLive } from '#layers/docs/server/infrastructure/docs-layer'
 import { IdeasHandlers } from '#layers/ideas/server/http/ideas'
 import { IdeasLive } from '#layers/ideas/server/infrastructure/ideas-layer'
 import { retryEvaluationsJob } from '#layers/ideas/server/usecases/evaluation'
+import { ReadinessHandlers } from '#layers/readiness/server/http/readiness'
+import { ReadinessLive } from '#layers/readiness/server/infrastructure/readiness-layer'
+import { readinessJob } from '#layers/readiness/server/usecases/scoring'
 import { makeMcpHandler } from '#layers/agents/server/mcp/handler'
 import type { McpHandler } from '#layers/agents/server/mcp/handler'
 
@@ -66,8 +69,8 @@ export interface AppDeps {
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
   const domains = Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive, DocsPortsLive, agentPlatformLayer(deps.agent)).pipe(Layer.provideMerge(coreLayer(deps)))
-  // Ideas sit on the other domains (D2): their ports are built over them.
-  return IdeasLive.pipe(Layer.provideMerge(domains))
+  // Ideas and readiness sit on the other domains (M4 D2, M5 D2): their ports are built over them.
+  return Layer.mergeAll(IdeasLive, ReadinessLive).pipe(Layer.provideMerge(domains))
 }
 
 function coreLayer(deps: AppDeps) {
@@ -126,6 +129,7 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(SessionsHandlers),
     Layer.provide(AgentSettingsHandlers),
     Layer.provide(IdeasHandlers),
+    Layer.provide(ReadinessHandlers),
     Layer.provide(AuthenticationLive),
     Layer.provide(services)
   ), { memoMap: runtime.memoMap })
@@ -136,7 +140,7 @@ export function makeApp(deps: AppDeps): App {
     runtime,
     handle,
     mcp,
-    startJobs: (jobs = [purgeTrash, reconcileAgentRuns(bootedAt), retryEvaluationsJob]) => {
+    startJobs: (jobs = [purgeTrash, reconcileAgentRuns(bootedAt), retryEvaluationsJob, readinessJob]) => {
       if (started) {
         return
       }

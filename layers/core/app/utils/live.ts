@@ -48,3 +48,28 @@ export const registerLiveHandler = live.register
 /** For the stream: hands a change to its layer's handler; true when the issue code should skip it. */
 export const dispatchLiveChange = live.dispatch
 export const resyncLiveHandlers = live.resync
+
+/** What another layer hears about an issue that changed (its fields, or data kept beside it). */
+export interface IssueChangeListener {
+  onChange: (change: { teamKey: string, identifier: string }, slug: string) => void
+  /** After the stream reconnected: changes may have been missed. */
+  onResync?: (slug: string) => void
+}
+
+const issueListeners = new Map<string, IssueChangeListener>()
+
+/**
+ * Lets a layer that keeps data beside issues (e.g. readiness) refresh it on the `issue` scope,
+ * which the issue stream handles itself. Call from a plugin.
+ */
+export function registerIssueChangeListener(id: string, listener: IssueChangeListener) {
+  issueListeners.set(id, listener)
+}
+
+/** For the issue stream: an `issue` change, or a resync (`change` null). */
+export function notifyIssueChange(change: { teamKey: string, identifier: string } | null, slug: string) {
+  for (const listener of issueListeners.values()) {
+    if (change === null) listener.onResync?.(slug)
+    else listener.onChange(change, slug)
+  }
+}

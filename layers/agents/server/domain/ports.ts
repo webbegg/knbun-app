@@ -286,6 +286,18 @@ export class IdeaTools extends Context.Service<IdeaTools, {
   readonly settleProposal: (userId: string, slug: string, session: { sessionId: string, ideaId: string }, input: unknown) => Effect.Effect<{ settled: string, result: string }, DomainFailure>
 }>()('knbun/agents/IdeaTools') {}
 
+/**
+ * The readiness MCP tool's use-case (M5 S5). Defined here and provided by the readiness layer,
+ * so the agents layer never imports it. Acts as `userId`, a member of `slug`.
+ */
+export class ReadinessTools extends Context.Service<ReadinessTools, {
+  /**
+   * Stores a research session's proposed description for its target issue `issueId`.
+   * `input` is the tool's raw arguments: the readiness layer owns their schema.
+   */
+  readonly proposeDescription: (userId: string, slug: string, session: { sessionId: string, issueId: string }, input: unknown) => Effect.Effect<{ proposed: string }, DomainFailure>
+}>()('knbun/agents/ReadinessTools') {}
+
 /** The session caps, lowered in tests. */
 export class SessionLimits extends Context.Service<SessionLimits, {
   readonly openPerWorkspace: number

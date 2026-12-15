@@ -68,7 +68,7 @@ describe('knbun MCP server', () => {
 
     expect(tools.map(t => t.name).sort()).toEqual([
       'add_comment', 'attach_artifact', 'capture_idea', 'complete_session', 'create_doc', 'create_issue', 'delete_issue', 'get_briefing', 'get_doc', 'get_issue', 'get_project',
-      'get_session_context', 'get_workspace', 'list_docs', 'list_issues', 'next_task', 'post_project_update', 'post_session_activity', 'restore_issue', 'revise_proposal', 'search_docs',
+      'get_session_context', 'get_workspace', 'list_docs', 'list_issues', 'next_task', 'post_project_update', 'post_session_activity', 'propose_description', 'restore_issue', 'revise_proposal', 'search_docs',
       'search_ideas', 'settle_proposal', 'submit_proposals', 'update_doc', 'update_issue'
     ])
     const hints = Object.fromEntries(tools.map(t => [t.name, t.annotations]))

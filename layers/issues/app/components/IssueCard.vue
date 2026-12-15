@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Issue } from '#layers/issues/shared/types'
 import type { DisplayProperty } from '../utils/view'
+import { issueBadges } from '#layers/workspace/app/utils/issue-extensions'
 
 // A board card: ID and assignee on top, the title, labels, then property chips.
 // Dragging is handled by the board; the card only marks itself draggable.
@@ -20,6 +21,8 @@ const emit = defineEmits<{
 const { update } = useIssueContext()
 const isDraft = computed(() => props.issue.number === 0)
 const show = (property: DisplayProperty) => props.properties.includes(property)
+// Badges other layers add (e.g. readiness' "Needs info").
+const badges = issueBadges()
 const createdLabel = computed(() => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(props.issue.createdAt))
 
 function set(kind: IssuePropertyKind, value: string | number | null) {
@@ -51,6 +54,15 @@ function set(kind: IssuePropertyKind, value: string | number | null) {
         v-if="show('identifier')"
         class="text-mini text-muted tabular-nums"
       >{{ isDraft ? '…' : issue.identifier }}</span>
+      <template v-if="!isDraft">
+        <component
+          :is="badge.component"
+          v-for="badge in badges"
+          :key="badge.id"
+          :issue-id="issue.id"
+          :identifier="issue.identifier"
+        />
+      </template>
       <span class="flex-1" />
       <IssuePropertyChip
         v-if="show('assignee')"
