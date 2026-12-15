@@ -23,15 +23,16 @@ import type { Vocabulary } from './vocabulary'
 import { answer, decode, load, McpUser, optional, text, tool } from './tooling'
 import { DOCS_INSTRUCTIONS, DocsTools, DocsToolsLive, projectGuidance } from './docs-tools'
 import { briefingFor } from '../usecases/briefing'
-import type { Agents, AgentSessions, SessionLimits } from '../domain/ports'
+import type { Agents, AgentSessions, IdeaTools, SessionLimits } from '../domain/ports'
 import type { Tokens } from '#layers/auth/server/domain/ports'
 import { SESSION_INSTRUCTIONS, SessionTools, SessionToolsLive } from './session-tools'
+import { IDEAS_INSTRUCTIONS, IdeasTools, IdeasToolsLive } from './ideas-tools'
 
 export { McpUser, ToolFailure } from './tooling'
 
 /** What the tools read and write through: the domains' ports over the core services. */
 export type McpToolServices = Workspaces | Issues | Comments | Projects | ProjectUpdates | ProjectMilestones | Docs | DocsLimits | DocWriteLock | Events
-  | Agents | AgentSessions | SessionLimits | Tokens
+  | Agents | AgentSessions | SessionLimits | Tokens | IdeaTools
 
 /** How many updates get_project returns, newest first. */
 const PROJECT_UPDATES_SHOWN = 10
@@ -54,7 +55,8 @@ A good loop: next_task to pick up work, update_issue to set it "In Progress", ad
 For projects, get_project shows status, progress and health; post_project_update reports how one is going (on track, at risk or off track).
 Use get_workspace to see teams, statuses, members, labels and projects; list_issues to browse; create_issue to file follow-ups (use parent for sub-issues). get_briefing gives the short context pack for one issue or project.
 ${DOCS_INSTRUCTIONS}
-${SESSION_INSTRUCTIONS}`
+${SESSION_INSTRUCTIONS}
+${IDEAS_INSTRUCTIONS}`
 
 const OPEN_STATE_TYPES = new Set(['backlog', 'unstarted', 'started'])
 /** Order in which next_task looks for work: finish what's started before starting something new. */
@@ -484,8 +486,8 @@ export const KnbunToolsLive = KnbunTools.toLayer(Effect.gen(function* () {
   }
 }))
 
-/** Every tool /mcp offers: the issue and project tools, the document tools and the session tools. */
-export const AllTools = Toolkit.merge(KnbunTools, DocsTools, SessionTools)
+/** Every tool /mcp offers: the issue and project tools, the document tools, the session tools and the idea tools. */
+export const AllTools = Toolkit.merge(KnbunTools, DocsTools, SessionTools, IdeasTools)
 
 /** The protocol revisions /mcp speaks (D23): every stateful one Effect has, newest first. */
 export const MCP_PROTOCOLS = [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05] as const
@@ -505,5 +507,5 @@ export const mcpServerLayer = (options: { maxSessions: number }) => McpServer.la
   protocols: MCP_PROTOCOLS,
   maxSessions: options.maxSessions,
   allowSessionTermination: true,
-  registrations: McpServer.toolkit(AllTools).pipe(Layer.provide(Layer.mergeAll(KnbunToolsLive, DocsToolsLive, SessionToolsLive)))
+  registrations: McpServer.toolkit(AllTools).pipe(Layer.provide(Layer.mergeAll(KnbunToolsLive, DocsToolsLive, SessionToolsLive, IdeasToolsLive)))
 })

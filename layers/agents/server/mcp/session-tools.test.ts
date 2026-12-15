@@ -11,7 +11,8 @@ import { agentSessions } from '../db/schema'
 import { connectMcp, initializeMessage, mcpRequest } from './testing'
 import { SessionTools } from './session-tools'
 import { SESSION_TOOL_NAMES } from '../../shared/launch'
-import { SERVER_SESSION_TOOLS } from '../../shared/sessions'
+import { EVALUATION_SESSION_TOOLS, SERVER_SESSION_TOOLS, serverSessionTools } from '../../shared/sessions'
+import { outOfScopeCall } from './handler'
 import { issueSessionToken } from '#layers/auth/server/usecases/tokens'
 import { createSessionRepository } from '../infrastructure/session-repository'
 import { AllTools } from './server'
@@ -30,6 +31,51 @@ describe('SERVER_SESSION_TOOLS (M3 D4)', () => {
     expect(SERVER_SESSION_TOOLS.every(name => all.includes(name))).toBe(true)
     expect(SERVER_SESSION_TOOLS).not.toContain('complete_session')
     expect(SERVER_SESSION_TOOLS.filter(name => !/^(get|list|search)_/.test(name)).sort()).toEqual(['attach_artifact', 'create_doc', 'post_session_activity'])
+  })
+})
+
+describe('per-kind tool lists (M4 S4, D23)', () => {
+  it('pins both lists: M3\'s, and an evaluation\'s with the two idea tools', () => {
+    expect([...SERVER_SESSION_TOOLS]).toEqual([
+      'get_workspace', 'get_issue', 'list_issues', 'get_project', 'get_briefing', 'list_docs', 'get_doc', 'search_docs',
+      'get_session_context', 'post_session_activity', 'attach_artifact', 'create_doc'
+    ])
+    expect([...EVALUATION_SESSION_TOOLS]).toEqual([...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals'])
+    expect(serverSessionTools('chat')).toEqual(SERVER_SESSION_TOOLS)
+    expect(serverSessionTools('research')).toEqual(SERVER_SESSION_TOOLS)
+    expect(serverSessionTools('evaluation')).toEqual(EVALUATION_SESSION_TOOLS)
+  })
+
+  it('names only tools /mcp has, and never capture_idea or revise tools of the next PR', () => {
+    const all = Object.keys(AllTools.tools)
+    expect(EVALUATION_SESSION_TOOLS.every(name => all.includes(name))).toBe(true)
+    expect(EVALUATION_SESSION_TOOLS).not.toContain('capture_idea')
+    expect(EVALUATION_SESSION_TOOLS).not.toContain('complete_session')
+  })
+
+  const call = (name: string) => new Request('http://localhost/mcp', {
+    method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: {} } })
+  })
+
+  it('outOfScopeCall accepts submit_proposals and search_ideas for an evaluation token, not for a chat or research one', async () => {
+    for (const name of ['submit_proposals', 'search_ideas']) {
+      expect(await outOfScopeCall(call(name), 'evaluation'), name).toBeNull()
+      for (const kind of ['chat', 'research'] as const) {
+        const refused = await outOfScopeCall(call(name), kind)
+        expect(refused, `${name} for ${kind}`).not.toBeNull()
+        expect((await refused!.json()).result.isError).toBe(true)
+      }
+    }
+  })
+
+  it('outOfScopeCall still refuses capture_idea and writes outside the list for an evaluation token', async () => {
+    for (const name of ['capture_idea', 'update_doc', 'update_issue', 'complete_session', 'revise_proposal', 'settle_proposal']) {
+      expect(await outOfScopeCall(call(name), 'evaluation'), name).not.toBeNull()
+    }
+    for (const name of SERVER_SESSION_TOOLS) {
+      expect(await outOfScopeCall(call(name), 'evaluation'), name).toBeNull()
+    }
   })
 })
 

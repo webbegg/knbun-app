@@ -83,7 +83,7 @@ describe('documents', () => {
       })
       expect(await getDoc(deps, 'ana', 'acme', doc.id)).toEqual(doc)
       expect(await listRevisions(deps, 'ana', 'acme', doc.id)).toEqual([
-        { id: expect.any(String), title: 'Plan', author: { id: 'mia', name: 'Mia', kind: 'human' }, createdAt: now, updatedAt: now }
+        { id: expect.any(String), title: 'Plan', author: { id: 'mia', name: 'Mia', kind: 'human' }, idea: null, createdAt: now, updatedAt: now }
       ])
     })
 

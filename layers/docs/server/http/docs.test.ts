@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Effect } from 'effect'
+import { sql } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db as Database } from '#layers/core/server/db/client'
 import { createEventBus } from '#layers/core/server/realtime/bus'
@@ -8,19 +10,22 @@ import type { App } from '#layers/core/server/app'
 import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
+import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
+import { createDoc, updateDoc } from '../usecases/docs'
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
 const mia: User = { id: 'mia', email: 'mia@example.com', name: 'Mia' }
 const bob: User = { id: 'bob', email: 'bob@example.com', name: 'Bob' }
 
 let app: App
+let db: Database
 let workspaceId: string
 let projectId: string
 /** What reached the workspace topic. */
 let announced: unknown[]
 
 beforeEach(async () => {
-  const db: Database = await createTestDb()
+  db = await createTestDb()
   await db.insert(users).values([ana, mia, bob].map(user => ({ ...user, passwordHash: 'x', emailVerifiedAt: new Date() })))
   const bus = createEventBus<Record<string, unknown>>()
   app = makeTestApp(db, { bus })
@@ -153,12 +158,52 @@ describe('documents', () => {
     const list = await callApi(app, 'GET', `${base}/${doc.id}/revisions`, { as: mia })
     expect(list.status).toBe(200)
     const revisions = await list.json()
-    expect(revisions).toEqual([{ id: expect.any(String), title: 'Plan', author: anaAuthor, createdAt: expect.any(Number), updatedAt: expect.any(Number) }])
+    expect(revisions).toEqual([{ id: expect.any(String), title: 'Plan', author: anaAuthor, idea: null, createdAt: expect.any(Number), updatedAt: expect.any(Number) }])
 
     const one = await callApi(app, 'GET', `${base}/${doc.id}/revisions/${revisions[0].id}`, { as: mia })
     expect(one.status).toBe(200)
     expect(await one.json()).toMatchObject({ id: revisions[0].id, title: 'Plan', body: 'first', author: anaAuthor })
     expect((await callApi(app, 'GET', `${base}/${doc.id}/revisions/nope`, { as: mia })).status).toBe(404)
+  })
+
+  it('shows the idea on a revision written with an idea id, which never coalesces either way (S1)', async () => {
+    // No idea layer here: a bare row is all the history's join needs.
+    await db.run(sql`INSERT INTO ideas (id, workspace_id, created_by, client_key, title, note, state, round, created_at, updated_at)
+      VALUES ('idea-1', ${workspaceId}, 'ana', 'key-1', 'Try htmx', 'Try htmx', 'proposed', 1, 1, 1)`)
+    const doc = await create({ title: 'Plan', kind: 'spec', body: 'first' })
+    const patch = (body: string) => callApi(app, 'PATCH', `${base}/${doc.id}`, { as: ana, body: { body } })
+    const fromIdea = (body: string, ideaId = 'idea-1') =>
+      app.runtime.runPromise(updateDoc('ana', 'acme', doc.id, { body }, { ideaId }).pipe(Effect.provide(liveUpdatesOn(null))) as never)
+    const history = async () => (await (await callApi(app, 'GET', `${base}/${doc.id}/revisions`, { as: mia })).json()) as { id: string, idea: unknown }[]
+
+    // The same author's edit right before: it coalesces into the first revision.
+    expect((await patch('own edit')).status).toBe(200)
+    expect(await history()).toHaveLength(1)
+
+    // A write carrying an idea id still inserts a new revision, and the list shows the idea.
+    await fromIdea('from the idea')
+    const afterIdea = await history()
+    expect(afterIdea.map(revision => revision.idea)).toEqual([{ id: 'idea-1', title: 'Try htmx' }, null])
+
+    // The same author's plain edit right after inserts its own revision; the idea's is unchanged.
+    expect((await patch('after the idea')).status).toBe(200)
+    const after = await history()
+    expect(after.map(revision => revision.idea)).toEqual([null, { id: 'idea-1', title: 'Try htmx' }, null])
+    expect(after[1]!.id).toBe(afterIdea[0]!.id)
+    const kept = await callApi(app, 'GET', `${base}/${doc.id}/revisions/${afterIdea[0]!.id}`, { as: mia })
+    expect(await kept.json()).toMatchObject({ body: 'from the idea', idea: { id: 'idea-1', title: 'Try htmx' } })
+
+    // Another write from the idea inserts again, even right after the first one.
+    await fromIdea('second from the idea')
+    expect((await history()).map(revision => revision.idea)).toEqual([{ id: 'idea-1', title: 'Try htmx' }, null, { id: 'idea-1', title: 'Try htmx' }, null])
+  })
+
+  it('records the idea on a created document\'s first revision', async () => {
+    await db.run(sql`INSERT INTO ideas (id, workspace_id, created_by, client_key, title, note, state, round, created_at, updated_at)
+      VALUES ('idea-2', ${workspaceId}, 'ana', 'key-2', 'Pitch it', 'Pitch it', 'proposed', 1, 1, 1)`)
+    const created = await app.runtime.runPromise(createDoc('ana', 'acme', { title: 'Pitch', kind: 'spec', body: 'p' }, { ideaId: 'idea-2' }).pipe(Effect.provide(liveUpdatesOn(null))) as never) as { id: string }
+    const list = await callApi(app, 'GET', `${base}/${created.id}/revisions`, { as: mia })
+    expect((await list.json()).map((revision: { idea: unknown }) => revision.idea)).toEqual([{ id: 'idea-2', title: 'Pitch it' }])
   })
 
   it('adds, edits, lists and deletes comments, announcing each', async () => {

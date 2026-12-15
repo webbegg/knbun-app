@@ -24,10 +24,16 @@ export type SessionTool = typeof SESSION_TOOLS[number]
 /** The tools a person launches on their own machine (the Open session modal's command). */
 export const EXTERNAL_SESSION_TOOLS = ['claude-code', 'codex'] as const satisfies readonly SessionTool[]
 export type ExternalSessionTool = typeof EXTERNAL_SESSION_TOOLS[number]
-/** `external` for M2's sessions; a server session is a `chat` or a `research`. */
-export const SESSION_KINDS = ['external', 'chat', 'research'] as const
+/**
+ * `external` for M2's sessions; a server session is a `chat`, a `research`, or an idea's
+ * `evaluation` (M4 S4), which stays open across its answer and reply runs like a chat.
+ */
+export const SESSION_KINDS = ['external', 'chat', 'research', 'evaluation'] as const
 export type SessionKind = typeof SESSION_KINDS[number]
 export type ServerSessionKind = Exclude<SessionKind, 'external'>
+/** What a session works on: an issue or project (M2), or an idea being evaluated (M4). */
+export const SESSION_TARGET_KINDS = ['issue', 'project', 'idea'] as const
+export type SessionTargetKind = typeof SESSION_TARGET_KINDS[number]
 export const SESSION_OUTCOMES = ['success', 'failed'] as const
 export type SessionOutcome = typeof SESSION_OUTCOMES[number]
 
@@ -40,6 +46,27 @@ export const SERVER_SESSION_TOOLS = [
   'get_session_context', 'post_session_activity', 'attach_artifact',
   'create_doc'
 ] as const
+
+/**
+ * An idea's evaluation session (M4 S4, D23) gets M3's list plus the idea tools: `search_ideas`
+ * (read-only) and `submit_proposals`. `capture_idea` is in no server session's list.
+ */
+export const EVALUATION_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals'] as const
+
+/** The knbun tools a server session of `kind` may call: the runner's allowlist and /mcp's scope both read it. */
+export function serverSessionTools(kind: ServerSessionKind): readonly string[] {
+  return kind === 'evaluation' ? EVALUATION_SESSION_TOOLS : SERVER_SESSION_TOOLS
+}
+
+/**
+ * How a server session's run ended, as `EvaluationHooks.onRunEnded` reports it (M4 S4): a
+ * person's Stop or revoke and the timeout are `aborted`; a usage limit, an outside end and
+ * every runtime error are `error` with a plain reason.
+ */
+export type RunOutcome
+  = | { type: 'success' }
+    | { type: 'error', reason: string }
+    | { type: 'aborted', by: 'stop' | 'revoke' | 'timeout', actorName?: string }
 
 /** A person's message to a server session, and a server session's first one. */
 export const PROMPT_MAX = 4000
@@ -75,8 +102,8 @@ export type SessionEvent
  * only starts a pending one.
  *
  * Server sessions (M3 S4): `runStarted` makes an open session active. `runEnded` keeps a
- * chat's state (awaiting stays awaiting until a person answers) and ends research as
- * `complete` or `error` by outcome; a pending session never ran, so it refuses it.
+ * chat's or an evaluation's state (awaiting stays awaiting until a person answers) and ends
+ * research as `complete` or `error` by outcome; a pending session never ran, so it refuses it.
  */
 export function nextSessionState(state: SessionState, event: SessionEvent): SessionState | null {
   if (isFinalSessionState(state)) {
@@ -97,7 +124,7 @@ export function nextSessionState(state: SessionState, event: SessionEvent): Sess
       if (state === 'pending') {
         return null
       }
-      if (event.kind === 'chat') {
+      if (event.kind === 'chat' || event.kind === 'evaluation') {
         return state
       }
       return event.outcome === 'success' ? 'complete' : 'error'
@@ -147,8 +174,8 @@ export const Session = Schema.Struct({
   id: Schema.String,
   /** The effective state (stale is read from the clock). */
   state: Schema.Literals(SESSION_STATES),
-  targetKind: Schema.Literals(['issue', 'project']),
-  /** The issue identifier or project name when the session was opened. */
+  targetKind: Schema.Literals(SESSION_TARGET_KINDS),
+  /** The issue identifier, project name or idea title when the session was opened. */
   targetLabel: Schema.String,
   /** The target issue's identifier today, or null once it is deleted (or for a project). */
   issue: Schema.NullOr(Schema.String),

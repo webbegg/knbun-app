@@ -1,6 +1,7 @@
-import { Context } from 'effect'
+import { Context, Effect } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
-import type { ActivityKind, ArtifactKind, SessionActivity, SessionArtifact, SessionKind, SessionOutcome, SessionState, SessionTool } from '../../shared/sessions'
+import type { DomainFailure } from '#layers/core/shared/errors'
+import type { ActivityKind, ArtifactKind, RunOutcome, SessionActivity, SessionArtifact, SessionKind, SessionOutcome, SessionState, SessionTargetKind, SessionTool } from '../../shared/sessions'
 import type { AgentAuth, AgentModel } from '../../shared/agent-settings'
 
 export interface AgentRecord {
@@ -32,9 +33,11 @@ export interface SessionRecord {
   workspaceId: string
   agent: { id: string, name: string }
   createdBy: { id: string, name: string } | null
-  targetKind: 'issue' | 'project'
+  targetKind: SessionTargetKind
   targetLabel: string
   targetIssueId: string | null
+  /** The idea an evaluation session works on (M4); null otherwise. */
+  targetIdeaId: string | null
   /** The target issue's identifier today, or null once it is purged. */
   issue: string | null
   teamId: string | null
@@ -67,10 +70,13 @@ export interface NewSession {
   id: string
   workspaceId: string
   agentId: string
-  createdBy: string
-  targetKind: 'issue' | 'project'
+  /** Null for an evaluation the retry job started (M4 S4). */
+  createdBy: string | null
+  targetKind: SessionTargetKind
   targetLabel: string
   targetIssueId: string | null
+  /** The idea an evaluation session works on (M4); null otherwise. */
+  targetIdeaId?: string | null
   teamId: string | null
   projectId: string | null
   tool: SessionTool
@@ -206,6 +212,67 @@ export class AgentConfig extends Context.Service<AgentConfig, {
 export class McpUrlCheck extends Context.Service<McpUrlCheck, {
   readonly check: () => Promise<{ ok: true, url: string } | { ok: false, url: string, reason: string }>
 }>()('knbun/agents/McpUrlCheck') {}
+
+/**
+ * What the agents layer asks of the ideas layer around an idea's evaluation session (M4 S4,
+ * D2), so agents never imports ideas. The ideas layer provides it; without it every hook does
+ * nothing. Each hook handles its own failures: the runner only logs one that escapes.
+ */
+export interface EvaluationHooksShape {
+  /**
+   * The one report of a run's end, for an `evaluation` session: how it ended, and the
+   * session's state when it did (a question asked leaves it `awaitingInput`).
+   */
+  readonly onRunEnded: (session: SessionRecord, outcome: RunOutcome, sessionState: SessionState) => Effect.Effect<void>
+  /** Startup reconciliation ended an interrupted run of an `evaluation` session. */
+  readonly onReconciled: (session: SessionRecord) => Effect.Effect<void>
+  /** A revoke of an `evaluation` session that had no running run (pending or awaiting input). */
+  readonly onRevokedIdle: (session: SessionRecord, actorName: string) => Effect.Effect<void>
+  /** The idea's briefing for a run, as `agentId` sees the workspace `slug`; null once the idea is gone. */
+  readonly ideaBriefing: (ideaId: string, viewer: { agentId: string, slug: string }) => Effect.Effect<string | null>
+}
+
+export class EvaluationHooks extends Context.Reference<EvaluationHooksShape>('knbun/agents/EvaluationHooks', {
+  defaultValue: (): EvaluationHooksShape => ({
+    onRunEnded: () => Effect.void,
+    onReconciled: () => Effect.void,
+    onRevokedIdle: () => Effect.void,
+    ideaBriefing: () => Effect.succeed(null)
+  })
+}) {}
+
+/** An idea `search_ideas` found. */
+export interface IdeaSearchHit {
+  id: string
+  title: string
+  state: string
+  answer: string | null
+}
+
+/** What `capture_idea` reports back about the stored idea. */
+export interface CapturedIdea {
+  id: string
+  title: string
+  state: string
+  references: readonly { url: string, kind: string }[]
+}
+
+/**
+ * The idea MCP tools' use-cases (M4 S2, D2). Defined here and provided by the ideas layer,
+ * so the agents layer never imports ideas. Each acts as `userId`, a member of `slug`.
+ */
+export class IdeaTools extends Context.Service<IdeaTools, {
+  /** Stores a note with its references, as a capture from knbun's app does. */
+  readonly capture: (userId: string, slug: string, input: { note: string, references?: readonly { url: string, title?: string }[] }) => Effect.Effect<CapturedIdea, DomainFailure>
+  /** Titles, states and answers of the workspace's ideas matching `query`, at most 20. Read-only. */
+  readonly search: (userId: string, slug: string, query: string) => Effect.Effect<IdeaSearchHit[], DomainFailure>
+  /**
+   * Validates and stores an evaluation's proposals (M4 S5) from the evaluation session
+   * `sessionId` of idea `ideaId`, and moves the idea to `proposed`. `input` is the tool's
+   * raw arguments: the ideas layer owns their schema.
+   */
+  readonly submitProposals: (userId: string, slug: string, session: { sessionId: string, ideaId: string }, input: unknown) => Effect.Effect<{ submitted: number, state: string }, DomainFailure>
+}>()('knbun/agents/IdeaTools') {}
 
 /** The session caps, lowered in tests. */
 export class SessionLimits extends Context.Service<SessionLimits, {

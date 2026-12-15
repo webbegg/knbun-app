@@ -337,4 +337,31 @@ describe('agent sessions (S2, S3, S5)', () => {
     await db.delete(issues).where(eq(issues.number, Number(identifier.split('-')[1])))
     expect((await run(listSessions('mia', 'acme', {}))).map(s => s.id)).toEqual([projectSession.id])
   })
+
+  it('shows an idea-target session to every member of the workspace, like the idea itself (M4 S1)', async () => {
+    const repository = createSessionRepository(db)
+    const { workspaceId } = await stored((await open()).session.id)
+    expect(await repository.create({
+      id: 'evaluation-1', workspaceId, agentId, createdBy: 'ana', targetKind: 'idea', targetLabel: 'Try htmx', targetIssueId: null, targetIdeaId: 'idea-1',
+      teamId: null, projectId: null, tool: 'knbun', kind: 'evaluation', model: 'sonnet', createdAt: now, expiresAt: now + 1
+    }, 200, now)).toBe(true)
+
+    expect((await run(listSessions('mia', 'acme', {}))).map(s => [s.id, s.targetKind, s.targetLabel])).toEqual([['evaluation-1', 'idea', 'Try htmx']])
+    expect(await run(getSession('mia', 'acme', 'evaluation-1'))).toMatchObject({ kind: 'evaluation', targetKind: 'idea', targetLabel: 'Try htmx', projectId: null })
+    // Another workspace's member still does not.
+    expect(await failure(getSession('eve', 'acme', 'evaluation-1'))).toMatch(/^NotFound/)
+    // A plain member may read it, but only owners and admins revoke it.
+    expect(await failure(revokeSession('mia', 'acme', 'evaluation-1'))).toMatch(/^Forbidden/)
+  })
+
+  it('revokes an idle evaluation session as error, reporting nothing to the agents layer when no ideas layer listens', async () => {
+    const repository = createSessionRepository(db)
+    const { workspaceId } = await stored((await open()).session.id)
+    await repository.create({
+      id: 'evaluation-2', workspaceId, agentId, createdBy: 'ana', targetKind: 'idea', targetLabel: 'Try htmx', targetIssueId: null, targetIdeaId: 'idea-2',
+      teamId: null, projectId: null, tool: 'knbun', kind: 'evaluation', model: 'sonnet', createdAt: now, expiresAt: now + 1
+    }, 200, now)
+    await run(revokeSession('ana', 'acme', 'evaluation-2'))
+    expect(await stored('evaluation-2')).toMatchObject({ state: 'error', summary: 'Revoked by Ana' })
+  })
 })

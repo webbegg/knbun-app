@@ -3,7 +3,7 @@ import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core
 import { users } from '../../../auth/server/db/schema'
 import { issues } from '../../../issues/server/db/schema'
 import { projects, teams, workspaces } from '../../../workspace/server/db/schema'
-import { ACTIVITY_KINDS, ARTIFACT_KINDS, SESSION_KINDS, SESSION_OUTCOMES, SESSION_STATES, SESSION_TOOLS } from '../../shared/sessions'
+import { ACTIVITY_KINDS, ARTIFACT_KINDS, SESSION_KINDS, SESSION_OUTCOMES, SESSION_STATES, SESSION_TARGET_KINDS, SESSION_TOOLS } from '../../shared/sessions'
 import { AGENT_AUTH, AGENT_CAPS, AGENT_MODELS } from '../../shared/agent-settings'
 
 /**
@@ -17,10 +17,15 @@ export const agentSessions = sqliteTable('agent_sessions', {
   /** The agent member it acts as (D6). Agent accounts are never deleted, only removed. */
   agentId: text('agent_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
-  targetKind: text('target_kind', { enum: ['issue', 'project'] }).notNull(),
+  targetKind: text('target_kind', { enum: SESSION_TARGET_KINDS }).notNull(),
   targetLabel: text('target_label').notNull(),
   /** Set null when the trash purge hard-deletes the issue. */
   targetIssueId: text('target_issue_id').references(() => issues.id, { onDelete: 'set null' }),
+  /**
+   * The idea an evaluation session works on (M4 S1). No foreign key on purpose: the ideas
+   * layer sits on agents, so this schema must not import it; deleting an idea nulls it.
+   */
+  targetIdeaId: text('target_idea_id'),
   teamId: text('team_id').references(() => teams.id, { onDelete: 'cascade' }),
   projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
   tool: text('tool', { enum: SESSION_TOOLS }).notNull(),
@@ -53,7 +58,8 @@ export const agentSessions = sqliteTable('agent_sessions', {
 }, t => [
   index('agent_sessions_workspace_idx').on(t.workspaceId, t.state),
   index('agent_sessions_agent_idx').on(t.agentId),
-  index('agent_sessions_project_idx').on(t.projectId)
+  index('agent_sessions_project_idx').on(t.projectId),
+  index('agent_sessions_idea_idx').on(t.targetIdeaId)
 ])
 
 export const agentSessionActivities = sqliteTable('agent_session_activities', {

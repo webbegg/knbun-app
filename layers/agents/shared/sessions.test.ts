@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ACTIVITY_KINDS, AGENT_ACTIVITY_KINDS, effectiveSessionState, EXTERNAL_SESSION_TOOLS, nextSessionState, SESSION_STATES, SESSION_TOOLS, STALE_IDLE_MS, STALE_PENDING_MS } from './sessions'
+import { ACTIVITY_KINDS, AGENT_ACTIVITY_KINDS, effectiveSessionState, EVALUATION_SESSION_TOOLS, EXTERNAL_SESSION_TOOLS, nextSessionState, SERVER_SESSION_TOOLS, serverSessionTools, SESSION_KINDS, SESSION_STATES, SESSION_TOOLS, STALE_IDLE_MS, STALE_PENDING_MS } from './sessions'
 import type { SessionEvent, SessionState } from './sessions'
 
 const events: SessionEvent[] = [
@@ -63,7 +63,9 @@ describe('nextSessionState: server-session runs (M3 S4)', () => {
     { type: 'runEnded', kind: 'chat', outcome: 'success' },
     { type: 'runEnded', kind: 'chat', outcome: 'failed' },
     { type: 'runEnded', kind: 'research', outcome: 'success' },
-    { type: 'runEnded', kind: 'research', outcome: 'failed' }
+    { type: 'runEnded', kind: 'research', outcome: 'failed' },
+    { type: 'runEnded', kind: 'evaluation', outcome: 'success' },
+    { type: 'runEnded', kind: 'evaluation', outcome: 'failed' }
   ]
   const runLabel = (e: SessionEvent) => e.type === 'runEnded' ? `runEnded(${e.kind}, ${e.outcome})` : e.type
 
@@ -78,7 +80,8 @@ describe('nextSessionState: server-session runs (M3 S4)', () => {
   }
   function ended(state: SessionState, e: SessionEvent): SessionState {
     if (e.type !== 'runEnded') throw new Error('unexpected')
-    if (e.kind === 'chat') return state
+    // A chat and an idea's evaluation (M4 S4) stay open across runs; research ends with its run.
+    if (e.kind === 'chat' || e.kind === 'evaluation') return state
     return e.outcome === 'success' ? 'complete' : 'error'
   }
 
@@ -140,5 +143,25 @@ describe('effectiveSessionState (S2)', () => {
     for (const state of ['complete', 'error', 'stale'] as const) {
       expect(effectiveSessionState(session(state, 10 * STALE_IDLE_MS, -1), at)).toBe(state)
     }
+  })
+})
+
+describe('the evaluation kind (M4 S4, D23)', () => {
+  it('is a session kind whose tools are M3\'s plus the idea tools, and never capture_idea', () => {
+    expect(SESSION_KINDS).toContain('evaluation')
+    expect(EVALUATION_SESSION_TOOLS).toEqual([...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals'])
+    expect(EVALUATION_SESSION_TOOLS).not.toContain('capture_idea')
+    expect(serverSessionTools('evaluation')).toBe(EVALUATION_SESSION_TOOLS)
+    expect(serverSessionTools('chat')).toBe(SERVER_SESSION_TOOLS)
+    expect(serverSessionTools('research')).toBe(SERVER_SESSION_TOOLS)
+  })
+
+  it('stays open after a run, whatever its outcome, and is never stale by the clock', () => {
+    for (const state of ['active', 'awaitingInput'] as const) {
+      for (const outcome of ['success', 'failed'] as const) {
+        expect(nextSessionState(state, { type: 'runEnded', kind: 'evaluation', outcome })).toBe(state)
+      }
+    }
+    expect(effectiveSessionState({ state: 'active', tool: 'knbun', lastCallAt: 0, expiresAt: 1 }, 10 * STALE_IDLE_MS)).toBe('active')
   })
 })

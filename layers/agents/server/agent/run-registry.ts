@@ -1,7 +1,17 @@
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from 'effect'
 
+/**
+ * Why a run is aborted (M4 S4): a person's Stop, a revoke, or (the runner's own) the timeout,
+ * with the person's name for the first two. It travels as data, so the run's end is reported
+ * once, by the runner, with this same `by`.
+ */
+export interface RunAbort {
+  readonly by: 'stop' | 'revoke' | 'timeout'
+  readonly actorName?: string
+}
+
 interface Entry {
-  readonly abort: Deferred.Deferred<string>
+  readonly abort: Deferred.Deferred<RunAbort>
   fiber?: Fiber.Fiber<void>
 }
 
@@ -13,9 +23,9 @@ interface Entry {
  */
 export class RunRegistry extends Context.Service<RunRegistry, {
   /** Starts `run` for the session; `aborted` succeeds with the reason once someone aborts it. */
-  readonly start: (sessionId: string, run: (aborted: Effect.Effect<string>) => Effect.Effect<void>) => Effect.Effect<void>
+  readonly start: (sessionId: string, run: (aborted: Effect.Effect<RunAbort>) => Effect.Effect<void>) => Effect.Effect<void>
   /** Whether a run was going; if so it has ended (with `reason`) when this returns. */
-  readonly abort: (sessionId: string, reason: string) => Effect.Effect<boolean>
+  readonly abort: (sessionId: string, reason: RunAbort) => Effect.Effect<boolean>
   /** Waits until the session's run (if any) has ended, for tests. */
   readonly settled: (sessionId: string) => Effect.Effect<void>
 }>()('knbun/agents/RunRegistry') {
@@ -25,7 +35,7 @@ export class RunRegistry extends Context.Service<RunRegistry, {
     const wait = (entry: Entry | undefined) => entry?.fiber ? Effect.asVoid(Fiber.await(entry.fiber)) : Effect.void
     return RunRegistry.of({
       start: (sessionId, run) => Effect.gen(function* () {
-        const entry: Entry = { abort: Deferred.makeUnsafe<string>() }
+        const entry: Entry = { abort: Deferred.makeUnsafe<RunAbort>() }
         runs.set(sessionId, entry)
         entry.fiber = yield* run(Deferred.await(entry.abort)).pipe(
           Effect.ensuring(Effect.sync(() => {

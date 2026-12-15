@@ -8,10 +8,12 @@ import type { Docs, DocsLimits, DocWriteLock } from '#layers/docs/server/domain/
 import { createDoc, getDoc, listDocs, searchDocs, updateDoc } from '#layers/docs/server/usecases/docs'
 import { CreateDocPayload, DOC_KINDS, DOC_KIND_VALUES, effectiveGuidance, UpdateDocPayload } from '#layers/docs/shared/domain'
 import type { DocFilter } from '#layers/docs/shared/domain'
+import { Invalid } from '#layers/core/shared/errors'
+import { AgentSessions } from '../domain/ports'
 import { answer, decode, load, McpUser, optional, text, tool } from './tooling'
 
 /** What the document tools read and write through. */
-type DocsToolServices = Workspaces | Projects | Docs | DocsLimits | DocWriteLock | Events
+type DocsToolServices = Workspaces | Projects | Docs | DocsLimits | DocWriteLock | Events | AgentSessions
 
 /** The lines of the server instructions about documents. */
 export const DOCS_INSTRUCTIONS = `Documents hold the team's specs, decisions, research, notes, pitches and guidance, for the workspace or for one project. Read guidance before you work: get_project lists the guidance that applies to a project (the project's wins where it conflicts with the workspace's), and get_doc reads one.
@@ -77,8 +79,8 @@ export const DocsToolsLive = DocsTools.toLayer(Effect.gen(function* () {
   const services = yield* Effect.context<DocsToolServices>()
   // MCP clients have no tab, so their changes reach every open stream (origin null).
   const runtime = liveUpdatesOn(null).pipe(Layer.provideMerge(Layer.succeedContext(services)))
-  const asUser = <A, E>(use: (userId: string) => Effect.Effect<A, E, Layer.Success<typeof runtime>>) =>
-    answer(Effect.flatMap(McpUser, user => use(user.userId)).pipe(Effect.provide(runtime)))
+  const asUser = <A, E>(use: (userId: string, sessionId: string | null) => Effect.Effect<A, E, Layer.Success<typeof runtime>>) =>
+    answer(Effect.flatMap(McpUser, user => use(user.userId, user.sessionId)).pipe(Effect.provide(runtime)))
 
   return {
     list_docs: ({ project, kind }) => asUser(userId => Effect.gen(function* () {
@@ -100,7 +102,7 @@ export const DocsToolsLive = DocsTools.toLayer(Effect.gen(function* () {
       return yield* searchDocs(userId, slug, query, project === undefined ? {} : { projectId: vocab.project(project) })
     })),
 
-    create_doc: args => asUser(userId => Effect.gen(function* () {
+    create_doc: args => asUser((userId, sessionId) => Effect.gen(function* () {
       const { vocab, slug } = yield* load(userId)
       const data = yield* decode(CreateDocPayload, {
         title: args.title,
@@ -109,6 +111,11 @@ export const DocsToolsLive = DocsTools.toLayer(Effect.gen(function* () {
         projectId: args.project === undefined ? undefined : vocab.project(args.project),
         parentId: args.parent?.trim()
       })
+      // An idea's evaluation writes only its research document, at the workspace level (M4 D23).
+      if (sessionId !== null && (yield* (yield* AgentSessions).find(sessionId))?.kind === 'evaluation'
+        && (data.kind !== 'research' || (data.projectId ?? null) !== null)) {
+        return yield* new Invalid({ message: 'In an idea\'s evaluation you may create only a research document at the workspace level (no project)' })
+      }
       return yield* createDoc(userId, slug, data)
     })),
 

@@ -40,6 +40,11 @@ export const documentRevisions = sqliteTable('document_revisions', {
   title: text('title').notNull(),
   body: text('body').notNull(),
   authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+  /**
+   * The idea this revision came from (M4 S1, D3). No foreign key on purpose: the ideas layer
+   * sits on docs, so this schema must not import it; deleting an idea nulls it.
+   */
+  ideaId: text('idea_id'),
   createdAt: timestamp('created_at'),
   updatedAt: timestamp('updated_at')
 }, t => [

@@ -12,6 +12,8 @@ export interface NewDocument {
   title: string
   body: string
   authorId: string
+  /** The idea it comes from, recorded on its first revision (M4 S1). */
+  ideaId?: string | null
   /** Epoch ms, from the use-case's clock. */
   at: number
 }
@@ -31,13 +33,16 @@ export interface DocumentWrite {
  * `title` and `body` are the document's text after the update.
  */
 export type RevisionWrite
-  = | { type: 'insert' | 'coalesce', id: string, title: string, body: string }
+  = | { type: 'insert', id: string, title: string, body: string, ideaId?: string | null }
+    | { type: 'coalesce', id: string, title: string, body: string }
     | { type: 'none' }
 
 /** The latest revision, as coalescing needs it. */
 export interface LatestRevision {
   id: string
   authorId: string | null
+  /** A revision that carries an idea is never coalesced into (M4 S1). */
+  ideaId: string | null
   createdAt: number
 }
 

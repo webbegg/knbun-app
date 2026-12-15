@@ -35,6 +35,7 @@ export function createSessionRepository(db: Db): SessionRepository {
       targetKind: s.targetKind,
       targetLabel: s.targetLabel,
       targetIssueId: s.targetIssueId,
+      targetIdeaId: s.targetIdeaId,
       issue: sql<string | null>`CASE WHEN ${issues.id} IS NULL THEN NULL ELSE ${teams.key} || '-' || ${issues.number} END`,
       teamId: s.teamId,
       projectId: s.projectId,
@@ -81,13 +82,15 @@ export function createSessionRepository(db: Db): SessionRepository {
     async create(session, max, now) {
       // Open as of `now`: not final, and neither idle past its stale window nor expired. A
       // server session (tool knbun) never goes stale by the clock, so only its state counts.
+      // Evaluation sessions (M4 S1) do not count: ideas awaiting a decision bound them, and
+      // captures are rate-limited (M4 D6).
       const result = await db.run(sql`INSERT INTO agent_sessions
-        (id, workspace_id, agent_id, created_by, target_kind, target_label, target_issue_id, team_id, project_id, tool, kind, model, state, created_at, updated_at, last_call_at, expires_at)
+        (id, workspace_id, agent_id, created_by, target_kind, target_label, target_issue_id, target_idea_id, team_id, project_id, tool, kind, model, state, created_at, updated_at, last_call_at, expires_at)
         SELECT ${session.id}, ${session.workspaceId}, ${session.agentId}, ${session.createdBy}, ${session.targetKind}, ${session.targetLabel},
-          ${session.targetIssueId}, ${session.teamId}, ${session.projectId}, ${session.tool}, ${session.kind ?? 'external'}, ${session.model ?? null}, 'pending',
+          ${session.targetIssueId}, ${session.targetIdeaId ?? null}, ${session.teamId}, ${session.projectId}, ${session.tool}, ${session.kind ?? 'external'}, ${session.model ?? null}, 'pending',
           ${session.createdAt}, ${session.createdAt}, ${session.createdAt}, ${session.expiresAt}
-        WHERE (SELECT count(*) FROM agent_sessions
-          WHERE workspace_id = ${session.workspaceId} AND state NOT IN ${FINAL}
+        WHERE ${session.kind === 'evaluation' ? 1 : 0} = 1 OR (SELECT count(*) FROM agent_sessions
+          WHERE workspace_id = ${session.workspaceId} AND state NOT IN ${FINAL} AND kind <> 'evaluation'
             AND (tool = 'knbun' OR (expires_at > ${now}
               AND last_call_at > ${now} - CASE WHEN state = 'pending' THEN ${STALE_PENDING_MS} ELSE ${STALE_IDLE_MS} END))) < ${max}`)
       return result.rowsAffected === 1
