@@ -372,6 +372,44 @@ describe('ideaQueue: a request that is still out (follow-up R3-001)', () => {
   }, 2000)
 })
 
+describe('ideaQueue: a released request and its resends (round 2)', () => {
+  it('keeps treating the key as unanswered when a resend fails: only the released request\'s own answer clears it', async () => {
+    vi.useFakeTimers()
+    const gate = deferred()
+    capture.mockImplementationOnce(() => gate.promise)
+    capture.mockRejectedValue(network())
+    const store = ideaQueue(freshSlug())
+    const saving = store.save({ note: 'one', references: [] })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await saving
+    const key = store.view.state.items[0]!.clientKey
+    await store.drain()
+    expect(capture).toHaveBeenCalledTimes(2)
+    await store.save({ note: 'one, edited', references: [] }, key)
+    expect(store.view.state.items[0]!.clientKey).not.toBe(key)
+    gate.resolve({})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.view.state.items.map(i => i.note)).toEqual(['one, edited'])
+  }, 2000)
+
+  it('replaces a released note in a full queue without refusing the edit', async () => {
+    vi.useFakeTimers()
+    const slug = freshSlug()
+    const store = ideaQueue(slug)
+    capture.mockImplementationOnce(() => new Promise(() => {}))
+    capture.mockRejectedValue(network())
+    const first = store.save({ note: 'n0', references: [] })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await first
+    for (let i = 1; i < 20; i++) await store.save({ note: `n${i}`, references: [] })
+    expect(store.view.state.items).toHaveLength(20)
+    const key = store.view.state.items[0]!.clientKey
+    expect(await store.save({ note: 'n0, edited', references: [] }, key)).toMatchObject({ ok: true })
+    expect(store.view.state.items).toHaveLength(20)
+    expect(store.view.state.items.at(-1)!.note).toBe('n0, edited')
+  }, 2000)
+})
+
 describe('ideaQueue: another tab wrote while this one could not save (R4-002)', () => {
   const notesInStorage = (slug: string) => (JSON.parse(data.get(queueKey(slug))!) as { items: { note: string }[] }).items.map(i => i.note)
 

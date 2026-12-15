@@ -62,7 +62,13 @@ function createStore(slug: string): QueueStore {
    */
   const inFlight = new Map<string, number>()
   /** Keys whose request was released at `IN_FLIGHT_MAX_MS` and has not answered: it may still land. */
-  const unanswered = new Set<string>()
+  const unanswered = new Map<string, number>()
+  /** One fewer released request for `key` is still out. */
+  const answered = (key: string) => {
+    const count = (unanswered.get(key) ?? 1) - 1
+    if (count > 0) unanswered.set(key, count)
+    else unanswered.delete(key)
+  }
   let running: Promise<void> | null = null
   /** Keys sent or deleted while storage refused writes: storage may still hold them, and the merge must not bring them back. */
   const removed = new Set<string>()
@@ -132,11 +138,13 @@ function createStore(slug: string): QueueStore {
     let timedOut = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let release: ReturnType<typeof setTimeout> | undefined
+    let released = false
     const timeout = new Promise<SendResult>((resolve) => {
       timer = setTimeout(() => {
         timedOut = true
         release = setTimeout(() => {
-          unanswered.add(key)
+          released = true
+          unanswered.set(key, (unanswered.get(key) ?? 0) + 1)
           leave()
         }, IN_FLIGHT_MAX_MS - SEND_TIMEOUT_MS)
         resolve({ kind: 'network' })
@@ -152,7 +160,8 @@ function createStore(slug: string): QueueStore {
     })().then((result) => {
       clearTimeout(release)
       leave()
-      unanswered.delete(key)
+      // Only the released request's own answer settles what it may still do to the note.
+      if (released) answered(key)
       // The drain gave up on this request at the timeout, but it still landed: fold in its answer (a success removes the note).
       if (timedOut) update(state => sendResult(state, key, result))
       return result
