@@ -169,6 +169,13 @@
       "when": 1797340798026,
       "tag": "0023_readiness",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797348178863,
+      "tag": "0024_coding_sessions",
+      "breakpoints": true
     }
   ]
 }
