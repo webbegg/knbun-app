@@ -61,7 +61,15 @@ describe('deckEntries', () => {
       detail({ id: 'b', round: 1, proposals: [proposal('p2', 1)] })
     ])
     expect(entries.map(e => [e.idea.id, e.proposal.id, e.idea.awaitingInput])).toEqual([['a', 'p1', true], ['b', 'p2', false]])
+    expect(entries.map(e => e.idea.replyingProposalId)).toEqual([null, null])
     expect(entries[0]!.researchDoc).toEqual({ id: 'doc1', title: 'Research' })
+  })
+})
+
+describe('deckEntries, a reply run', () => {
+  it('carries the proposal a reply run is about, so the card can show it running', () => {
+    const entries = deckEntries([detail({ id: 'a', replyingProposalId: 'p1', proposals: [proposal('p1', 2), proposal('p2', 2)] })])
+    expect(entries.map(e => e.idea.replyingProposalId)).toEqual(['p1', 'p1'])
   })
 })
 

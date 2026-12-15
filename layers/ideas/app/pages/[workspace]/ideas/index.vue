@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { IdeaSummary } from '#layers/ideas/shared/domain'
-import { deckOf } from '#layers/ideas/app/utils/idea-display'
+import { asideOf, deckOf } from '#layers/ideas/app/utils/idea-display'
 import { groupIdeas } from '#layers/ideas/app/utils/idea-groups'
 import { canDecide } from '#layers/ideas/app/utils/idea-rights'
 import { ideaFailure } from '#layers/ideas/app/utils/idea-errors'
@@ -34,6 +34,7 @@ const summaries = computed(() => searching.value ? search.data.value ?? [] : boa
 const awaiting = computed(() => new Set((board.data.value?.details ?? []).filter(d => d.evaluation?.state === 'awaitingInput').map(d => d.id)))
 const groups = computed(() => groupIdeas(summaries.value, awaiting.value))
 const deck = computed(() => deckOf(board.data.value?.details ?? []))
+const aside = computed(() => asideOf(board.data.value?.details ?? []))
 const manage = computed(() => canDecide(shell.value?.role))
 
 // The search box follows the URL; typing waits a moment before it asks the server.
@@ -150,6 +151,15 @@ const line = (idea: IdeaSummary): string | null =>
             v-if="!searching && deck.length"
             ref="deckArea"
             :entries="deck"
+            :can-decide="manage"
+            @open-idea="id => selectedId = id"
+          />
+
+          <IdeaKeepList :except="selectedId" />
+
+          <IdeaAsideTray
+            v-if="!searching"
+            :entries="aside"
             :can-decide="manage"
             @open-idea="id => selectedId = id"
           />

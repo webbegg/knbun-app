@@ -3,6 +3,7 @@ import { ideaKeys, useIdeaBoardQuery } from '#layers/ideas/app/composables/useId
 import { drainOnline } from '#layers/ideas/app/composables/useIdeaQueue'
 import { openCaptureBox } from '#layers/ideas/app/composables/useCaptureBox'
 import { registerLiveHandler } from '#layers/core/app/utils/live'
+import { registerProjectSection } from '#layers/workspace/app/utils/project-extensions'
 
 /**
  * Ideas in the app (M4 S7, S8): the sidebar link with its badge, the palette commands ("Capture
@@ -20,6 +21,8 @@ export default defineNuxtPlugin({
     // Workspace changes (a project deleted) and resyncs refresh ideas too.
     registerWorkspaceData('ideas', ideaKeys.root)
     registerLiveHandler('ideas', { onChange: (_change, slug) => void refresh(slug), onResync: slug => void refresh(slug) })
+    // "Related archived ideas" (S11) on the project page, which the projects layer renders through its section registry.
+    registerProjectSection({ id: 'ideas', order: 30, component: defineAsyncComponent(() => import('../components/IdeaSuggestionsSection.vue')) })
     registerSidebarLink({
       id: 'ideas',
       label: 'Ideas',

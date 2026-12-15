@@ -6,14 +6,18 @@ import { AXES } from '#layers/ideas/shared/ideas'
 import type { Axis } from '#layers/ideas/shared/ideas'
 import { docKeys } from '#layers/docs/app/composables/useDocs'
 import { decisionReady } from '#layers/ideas/app/utils/doc-load'
+import { keepOfferFor } from '#layers/ideas/app/utils/keep-offer'
+import { asideRequest, canReply, restoredDraft, threadState } from '#layers/ideas/app/utils/proposal-thread'
 
 /**
  * A proposal (M4 S8, milestone D18): its idea, kind, why, what changes, the four axes as levels
  * (never a total), the evidence, and the kind's body. Owners and admins accept, edit then accept,
- * or reject; members read. The deck and the idea's panel both show it.
+ * or reject; members read. The deck and the idea's panel both show it. Under it: the reply thread
+ * (S9), and "Keep this for future work?" after an edited accept or a reject with a reason (S10, which
+ * outlives the card). `A` puts the card aside, carrying the reply or edits begun.
  */
 const props = defineProps<{
-  idea: { id: string, title: string }
+  idea: { id: string, title: string, replyingProposalId: string | null }
   proposal: IdeaProposal
   researchDoc: { id: string, title: string } | null
   canDecide: boolean
@@ -27,12 +31,34 @@ const emit = defineEmits<{ decided: [], openIdea: [id: string] }>()
 const { slug } = useCurrentWorkspace()
 const toast = useToast()
 const queryCache = useQueryCache()
-const { accept, reject, refresh } = useIdeaActions(slug)
+const { accept, reject, aside, unaside, refresh } = useIdeaActions(slug)
+const keepOffers = useKeepOffers()
+const restored = useRestoredDrafts()
 
 const AXIS_LABELS: Record<Axis, string> = { fit: 'Fit', evidence: 'Evidence', effort: 'Effort', reversibility: 'Reversibility' }
 const kind = computed(() => PROPOSAL_KIND_DISPLAY[props.proposal.kind])
 const pending = computed(() => props.proposal.state === 'pending')
-const actionable = computed(() => props.canDecide && pending.value)
+// A proposal put aside is decided from the Aside tray first: bring it back.
+const actionable = computed(() => props.canDecide && pending.value && !props.proposal.aside)
+// While a reply run is going on the idea, the server refuses every decision on it.
+const thread = computed(() => threadState(props.idea, props.proposal.id))
+const decidable = computed(() => actionable.value && !thread.value.locked)
+
+// The reply being written, and edits carried over from the Aside tray.
+const reply = ref('')
+const carriedEdits = ref<Record<string, unknown> | null>(null)
+function takeRestored() {
+  const draft = restored.take(props.proposal.id)
+  if (!draft) return
+  const { reply: text, edits } = restoredDraft(draft)
+  if (text !== '') reply.value = text
+  carriedEdits.value = edits
+}
+takeRestored()
+// A card already open (the idea's panel) gets its draft back when the proposal returns.
+watch(() => props.proposal.aside, (isAside, wasAside) => {
+  if (wasAside && !isAside) takeRestored()
+})
 
 // The document versions the diffs showed: accepting names them, so a document that moved on is refused.
 const shown = reactive(new Map<string, number | null>())
@@ -45,7 +71,14 @@ const baseVersions = computed(() => Object.fromEntries([...shown].flatMap(([id, 
 
 const editing = ref(false)
 const rejecting = ref(false)
-const busy = computed(() => accept.isLoading.value || reject.isLoading.value)
+const busy = computed(() => accept.isLoading.value || reject.isLoading.value || aside.isLoading.value)
+
+/** The keep card for a proposal that was just decided, when there is something to keep. */
+function offerKeep(decided: { proposals: readonly IdeaProposal[] }) {
+  const proposal = decided.proposals.find(p => p.id === props.proposal.id)
+  const offer = proposal ? keepOfferFor(props.idea, proposal) : null
+  if (offer) keepOffers.add(offer)
+}
 
 function reload() {
   void refresh()
@@ -65,12 +98,13 @@ function fail(title: string, cause: unknown, again?: () => void) {
 }
 
 async function doAccept(edits?: Record<string, unknown>) {
-  if (!actionable.value || busy.value || !ready.value) return
+  if (!decidable.value || busy.value || !ready.value) return
   const input = { ...edits && { edits }, ...Object.keys(baseVersions.value).length > 0 && { baseVersions: baseVersions.value } }
   try {
-    await accept.mutateAsync({ ideaId: props.idea.id, proposalId: props.proposal.id, input })
+    const decided = await accept.mutateAsync({ ideaId: props.idea.id, proposalId: props.proposal.id, input })
     editing.value = false
     toast.add({ title: edits ? 'Accepted with your changes' : 'Proposal accepted', icon: 'i-lucide-circle-check' })
+    offerKeep(decided)
     emit('decided')
   } catch (cause) {
     fail('Could not accept the proposal', cause, () => void doAccept(edits))
@@ -78,22 +112,53 @@ async function doAccept(edits?: Record<string, unknown>) {
 }
 
 async function doReject(reason: string) {
-  if (!actionable.value || busy.value) return
+  if (!decidable.value || busy.value) return
   try {
-    await reject.mutateAsync({ ideaId: props.idea.id, proposalId: props.proposal.id, input: reason === '' ? {} : { reason } })
+    const decided = await reject.mutateAsync({ ideaId: props.idea.id, proposalId: props.proposal.id, input: reason === '' ? {} : { reason } })
     rejecting.value = false
     toast.add({ title: 'Proposal rejected', icon: 'i-lucide-circle-x' })
+    offerKeep(decided)
     emit('decided')
   } catch (cause) {
     fail('Could not reject the proposal', cause)
   }
 }
 
+/** Takes the card out of the deck, with the reply or edits begun (`edits` from the edit dialog, else those carried over). */
+async function putAside(edits: Record<string, unknown> | null = carriedEdits.value) {
+  if (!decidable.value || busy.value) return
+  try {
+    await aside.mutateAsync({ ideaId: props.idea.id, proposalId: props.proposal.id, input: asideRequest(reply.value, edits) })
+    editing.value = false
+    reply.value = ''
+    carriedEdits.value = null
+    toast.add({ title: 'Put aside', description: 'It waits in the Aside tray.', icon: 'i-lucide-inbox' })
+    emit('decided')
+  } catch (cause) {
+    fail('Could not put the proposal aside', cause)
+  }
+}
+
+/** From the idea's panel, where an aside proposal still shows: back to the deck, draft kept. */
+async function bringBack() {
+  if (!props.canDecide || unaside.isLoading.value) return
+  const draft = props.proposal.asideDraft
+  if (draft) restored.put(props.proposal.id, draft)
+  try {
+    await unaside.mutateAsync({ ideaId: props.idea.id, proposalId: props.proposal.id })
+    toast.add({ title: 'Back on the deck', icon: 'i-lucide-undo-2' })
+  } catch (cause) {
+    restored.take(props.proposal.id)
+    fail('Could not bring it back', cause)
+  }
+}
+
 // The deck's keys call these.
 defineExpose({
   accept: () => doAccept(),
-  edit: () => { if (actionable.value && ready.value) editing.value = true },
-  reject: () => { if (actionable.value) rejecting.value = true }
+  edit: () => { if (decidable.value && ready.value) editing.value = true },
+  reject: () => { if (decidable.value) rejecting.value = true },
+  aside: () => putAside()
 })
 
 const STATE_LABELS = { pending: 'Pending', accepted: 'Accepted', edited: 'Accepted with changes', rejected: 'Rejected' } as const
@@ -129,6 +194,13 @@ const STATE_LABELS = { pending: 'Pending', accepted: 'Accepted', edited: 'Accept
         <UBadge
           v-if="proposal.revisedAt"
           label="Revised"
+          color="neutral"
+          variant="outline"
+        />
+        <UBadge
+          v-if="pending && proposal.aside"
+          label="Put aside"
+          icon="i-lucide-inbox"
           color="neutral"
           variant="outline"
         />
@@ -226,15 +298,64 @@ const STATE_LABELS = { pending: 'Pending', accepted: 'Accepted', edited: 'Accept
       Reason: {{ proposal.rejectReason }}
     </p>
 
+    <IdeaProposalThread
+      v-model:reply="reply"
+      :idea-id="idea.id"
+      :proposal="proposal"
+      :can-reply="canReply(proposal, canDecide, thread) && !history"
+      :running="thread.running"
+    />
+
+    <p
+      v-if="actionable && thread.locked && !thread.running"
+      class="text-mini text-muted"
+    >
+      knbun is revising another proposal of this idea. You can decide this one when it is done.
+    </p>
+    <p
+      v-if="carriedEdits && actionable"
+      class="text-mini text-muted"
+    >
+      Your edits from before are kept. Press Edit to continue with them.
+    </p>
+
     <footer
-      v-if="actionable"
+      v-if="canDecide && pending && proposal.aside && !history"
+      class="flex items-center justify-between gap-2"
+    >
+      <p class="text-mini text-muted">
+        This proposal is in the Aside tray.
+      </p>
+      <UButton
+        label="Bring back"
+        icon="i-lucide-undo-2"
+        color="neutral"
+        variant="subtle"
+        :loading="unaside.isLoading.value"
+        @click="bringBack"
+      />
+    </footer>
+    <footer
+      v-else-if="actionable"
       class="flex flex-wrap items-center justify-end gap-2"
     >
+      <UButton
+        label="Put aside"
+        color="neutral"
+        variant="ghost"
+        class="me-auto"
+        :disabled="busy || thread.locked"
+        @click="putAside()"
+      >
+        <template #trailing>
+          <UKbd value="A" />
+        </template>
+      </UButton>
       <UButton
         label="Reject"
         color="neutral"
         variant="ghost"
-        :disabled="busy"
+        :disabled="busy || thread.locked"
         @click="rejecting = true"
       >
         <template #trailing>
@@ -245,7 +366,7 @@ const STATE_LABELS = { pending: 'Pending', accepted: 'Accepted', edited: 'Accept
         label="Edit"
         color="neutral"
         variant="subtle"
-        :disabled="busy || !ready"
+        :disabled="busy || !ready || thread.locked"
         @click="editing = true"
       >
         <template #trailing>
@@ -254,7 +375,7 @@ const STATE_LABELS = { pending: 'Pending', accepted: 'Accepted', edited: 'Accept
       </UButton>
       <UButton
         label="Accept"
-        :disabled="!ready"
+        :disabled="!ready || thread.locked"
         :loading="accept.isLoading.value"
         @click="doAccept()"
       >
@@ -264,7 +385,7 @@ const STATE_LABELS = { pending: 'Pending', accepted: 'Accepted', edited: 'Accept
       </UButton>
     </footer>
     <p
-      v-else-if="pending && !history"
+      v-else-if="pending && !history && !canDecide"
       class="text-mini text-muted"
     >
       Owners and admins decide proposals.
@@ -274,8 +395,10 @@ const STATE_LABELS = { pending: 'Pending', accepted: 'Accepted', edited: 'Accept
       v-if="actionable"
       v-model:open="editing"
       :proposal="proposal"
-      :busy="accept.isLoading.value"
+      :busy="accept.isLoading.value || aside.isLoading.value"
+      :initial-edits="carriedEdits"
       @save="edits => doAccept(edits)"
+      @aside="edits => putAside(edits)"
     />
     <IdeaRejectDialog
       v-if="actionable"

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { IdeaProposal } from '#layers/ideas/shared/domain'
 import type { AxisLevel } from '#layers/ideas/shared/ideas'
-import { deckOrder } from './deck-order'
+import { asideOrder, deckOrder } from './deck-order'
 import type { DeckEntry } from './deck-order'
 
 const axis = (level: AxisLevel) => ({ level, reason: 'because' })
 
-function proposal(id: string, over: { evidence?: AxisLevel, fit?: AxisLevel, createdAt?: number, state?: IdeaProposal['state'], round?: number } = {}): IdeaProposal {
+function proposal(id: string, over: { evidence?: AxisLevel, fit?: AxisLevel, createdAt?: number, state?: IdeaProposal['state'], round?: number, aside?: boolean } = {}): IdeaProposal {
   return {
     id,
     round: over.round ?? 1,
@@ -23,13 +23,13 @@ function proposal(id: string, over: { evidence?: AxisLevel, fit?: AxisLevel, cre
     createdAt: over.createdAt ?? 1000,
     revisedAt: null,
     previous: null,
-    aside: false,
+    aside: over.aside ?? false,
     asideDraft: null,
     messages: []
   }
 }
 
-const idea = (id: string, over: { round?: number, awaitingInput?: boolean } = {}) => ({ id, title: `Idea ${id}`, round: over.round ?? 1, awaitingInput: over.awaitingInput ?? false })
+const idea = (id: string, over: { round?: number, awaitingInput?: boolean } = {}) => ({ id, title: `Idea ${id}`, round: over.round ?? 1, awaitingInput: over.awaitingInput ?? false, replyingProposalId: null })
 const entry = (ideaOver: Parameters<typeof idea>[1], p: IdeaProposal, ideaId = 'i1'): DeckEntry => ({ idea: idea(ideaId, ideaOver), proposal: p })
 const ids = (entries: readonly DeckEntry[]) => entries.map(e => e.proposal.id)
 
@@ -108,6 +108,14 @@ describe('deckOrder', () => {
     expect(ids(out)).toEqual(['a', 'c'])
   })
 
+  it('skips proposals put aside: they wait in the Aside tray, not the deck', () => {
+    const out = deckOrder([
+      entry({}, proposal('deck')),
+      entry({}, proposal('aside', { aside: true, evidence: 'high' }))
+    ])
+    expect(ids(out)).toEqual(['deck'])
+  })
+
   it('is stable for full ties (by id) and does not change its input', () => {
     const input = [entry({}, proposal('b')), entry({}, proposal('a'))]
     expect(ids(deckOrder(input))).toEqual(['a', 'b'])
@@ -121,5 +129,25 @@ describe('deckOrder', () => {
 
   it('is empty with no proposals', () => {
     expect(deckOrder([])).toEqual([])
+  })
+})
+
+describe('asideOrder', () => {
+  it('lists the current round’s pending proposals put aside, oldest first', () => {
+    const out = asideOrder([
+      entry({ round: 2 }, proposal('late', { round: 2, aside: true, createdAt: 3000 })),
+      entry({ round: 2 }, proposal('early', { round: 2, aside: true, createdAt: 1000 })),
+      entry({ round: 2 }, proposal('deck', { round: 2 })),
+      entry({ round: 2 }, proposal('decided', { round: 2, aside: true, state: 'rejected' })),
+      entry({ round: 2 }, proposal('old-round', { round: 1, aside: true }))
+    ])
+    expect(ids(out)).toEqual(['early', 'late'])
+  })
+
+  it('does not change its input and returns the entries themselves', () => {
+    const e = entry({}, proposal('a', { aside: true }))
+    const input = [e]
+    expect(asideOrder(input)[0]).toBe(e)
+    expect(input).toHaveLength(1)
   })
 })

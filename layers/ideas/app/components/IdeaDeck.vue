@@ -8,7 +8,7 @@ import { typingTarget } from '#layers/ui/app/utils/commands'
  * The deck (M4 S8, milestone D17): one pending proposal across all ideas, the next ones peeking
  * behind it, a pager (`2 / 5`). A proposal that arrives while one is being read never replaces it:
  * it adds a dot and an "N new" badge. While the deck has focus: Enter or ⌘1 accepts, E edits,
- * X rejects, J/K and the arrow keys page. Owners and admins decide; members only read.
+ * X rejects, A puts it aside (M4 S9), J/K and the arrow keys page. Owners and admins decide; members only read.
  */
 const props = defineProps<{ entries: DeckCard[], canDecide: boolean }>()
 const emit = defineEmits<{ openIdea: [id: string] }>()
@@ -27,7 +27,7 @@ const behind = computed(() => Math.min(2, Math.max(0, pager.value.total - pager.
 const root = useTemplateRef<HTMLElement>('root')
 const focused = ref(false)
 const helpOpen = useShortcutHelpOpen()
-const card = useTemplateRef<{ accept: () => void, edit: () => void, reject: () => void }>('card')
+const card = useTemplateRef<{ accept: () => void, edit: () => void, reject: () => void, aside: () => void }>('card')
 const onControl = () => !!document.activeElement?.closest('button, a, [role="button"], [role^="menuitem"], [role="option"]')
 const active = computed(() => focused.value && !helpOpen.value)
 
@@ -49,7 +49,8 @@ registerShortcutHints('ideas:deck', () => ({
       ? [
           { label: 'Accept the proposal', keys: ['enter', 'meta_1'] },
           { label: 'Edit, then accept', keys: ['e'] },
-          { label: 'Reject the proposal', keys: ['x'] }
+          { label: 'Reject the proposal', keys: ['x'] },
+          { label: 'Put the proposal aside', keys: ['a'] }
         ]
       : [],
     { label: 'Next proposal', keys: ['j', 'arrowright'] },
@@ -69,7 +70,8 @@ defineShortcuts(computed(() => !active.value
         enter: () => { if (!onControl() && !typingTarget(document.activeElement)) card.value?.accept() },
         meta_1: () => card.value?.accept(),
         e: () => card.value?.edit(),
-        x: () => card.value?.reject()
+        x: () => card.value?.reject(),
+        a: () => card.value?.aside()
       }
     }))
 </script>
@@ -154,7 +156,7 @@ defineShortcuts(computed(() => !active.value
 
     <p class="text-mini text-muted">
       <template v-if="canDecide">
-        <UKbd value="enter" /> accept · <UKbd value="E" /> edit · <UKbd value="X" /> reject ·
+        <UKbd value="enter" /> accept · <UKbd value="E" /> edit · <UKbd value="X" /> reject · <UKbd value="A" /> put aside ·
       </template>
       <UKbd value="J" /> / <UKbd value="K" /> or the arrow keys to page
     </p>

@@ -11,8 +11,13 @@ import {
  * changed as `edits`; the proposal is accepted as edited.
  */
 const open = defineModel<boolean>('open', { default: false })
-const props = defineProps<{ proposal: IdeaProposal, busy?: boolean }>()
-const emit = defineEmits<{ save: [edits: Record<string, unknown>] }>()
+const props = defineProps<{
+  proposal: IdeaProposal
+  busy?: boolean
+  /** Edits set aside earlier (S9): the dialog opens with them applied. */
+  initialEdits?: Record<string, unknown> | null
+}>()
+const emit = defineEmits<{ save: [edits: Record<string, unknown>], aside: [edits: Record<string, unknown> | null] }>()
 
 interface DocDraft { documentId: string | null, title: string, kind: string, body: string }
 interface IssueDraft { title: string, description: string }
@@ -22,7 +27,7 @@ type Draft = { documents?: DocDraft[], issues?: IssueDraft[], name?: string, des
 
 const draft = ref<Draft>({})
 watch(open, (isOpen) => {
-  if (isOpen) draft.value = proposalDraft(props.proposal.kind, props.proposal.payload) as Draft
+  if (isOpen) draft.value = proposalDraft(props.proposal.kind, { ...props.proposal.payload, ...props.initialEdits } as typeof props.proposal.payload) as Draft
 }, { immediate: true })
 
 const docs = computed(() => draft.value.documents)
@@ -156,6 +161,15 @@ defineShortcuts({ meta_enter: { usingInput: true, handler: save } })
         </UFormField>
 
         <div class="flex items-center justify-end gap-2">
+          <UButton
+            label="Put aside"
+            icon="i-lucide-inbox"
+            color="neutral"
+            variant="ghost"
+            class="me-auto"
+            :disabled="busy"
+            @click="emit('aside', edits)"
+          />
           <UButton
             label="Cancel"
             color="neutral"

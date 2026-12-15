@@ -1,6 +1,6 @@
 import type { IdeaDetail, IdeaProposal } from '#layers/ideas/shared/domain'
 import type { ProposalKind, ReferenceKind } from '#layers/ideas/shared/ideas'
-import { deckOrder } from './deck-order'
+import { asideOrder, deckOrder } from './deck-order'
 import type { DeckEntry } from './deck-order'
 
 // How ideas, references and proposals are shown (M4 S8). Pure: the components only place it.
@@ -69,7 +69,7 @@ export interface DeckCard extends DeckEntry { researchDoc: IdeaDetail['researchD
 /** Every proposal of the ideas, with its idea (`deckOrder` keeps the current round's pending ones). */
 export function deckEntries(details: readonly IdeaDetail[]): DeckCard[] {
   return details.flatMap(detail => detail.proposals.map(proposal => ({
-    idea: { id: detail.id, title: detail.title, round: detail.round, awaitingInput: detail.evaluation?.state === 'awaitingInput' },
+    idea: { id: detail.id, title: detail.title, round: detail.round, awaitingInput: detail.evaluation?.state === 'awaitingInput', replyingProposalId: detail.replyingProposalId },
     proposal,
     researchDoc: detail.researchDoc
   })))
@@ -77,6 +77,9 @@ export function deckEntries(details: readonly IdeaDetail[]): DeckCard[] {
 
 /** The ordered deck of the ideas: current-round pending proposals. */
 export const deckOf = (details: readonly IdeaDetail[]): DeckCard[] => deckOrder(deckEntries(details))
+
+/** The Aside tray: current-round pending proposals put aside, with their idea. */
+export const asideOf = (details: readonly IdeaDetail[]): DeckCard[] => asideOrder(deckEntries(details))
 
 /** The idea's proposals of its current round, and the earlier rounds' (newest round first). */
 export function splitRounds(idea: Pick<IdeaDetail, 'round' | 'proposals'>): { current: IdeaProposal[], earlier: { round: number, proposals: IdeaProposal[] }[] } {
