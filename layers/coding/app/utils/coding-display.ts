@@ -1,4 +1,15 @@
+import { DIFF_FILES_MAX } from '#layers/coding/shared/api'
 import type { CodingDiffFile } from '#layers/coding/shared/api'
+
+/**
+ * The note above Changes when files past `DIFF_FILES_MAX` are listed without their patch: Open PR
+ * commits them too, so the person is told before pressing it. Null when every patch is read.
+ */
+export function unseenFilesNote(fileCount: number): string | null {
+  if (fileCount <= DIFF_FILES_MAX) return null
+  const unseen = fileCount - DIFF_FILES_MAX
+  return `${unseen} file${unseen === 1 ? '' : 's'} past the first ${DIFF_FILES_MAX} ${unseen === 1 ? 'is' : 'are'} listed without ${unseen === 1 ? 'its' : 'their'} changes, and Open PR commits ${unseen === 1 ? 'it' : 'them'} too. A missing .gitignore entry (such as node_modules/) often explains this.`
+}
 
 /** One line of a file's patch as shown in Changes (M6 S6). */
 export interface PatchLine {

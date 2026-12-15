@@ -118,7 +118,7 @@ export const codingDiff = Effect.fn('coding.diff')(function* (actorId: string, s
   const { row } = yield* visibleCoding(actorId, slug, sessionId)
   const base = { sessionId, branch: row.branch, baseCommit: row.baseCommit, prUrl: row.prUrl, testCommands: row.config.test }
   if (row.endedAt !== null || !existsSync(row.path)) {
-    return { ...base, open: false, files: [], omitted: 0, totals: { files: 0, insertions: 0, deletions: 0 } } satisfies CodingDiff
+    return { ...base, open: false, files: [], totals: { files: 0, insertions: 0, deletions: 0 } } satisfies CodingDiff
   }
   const diff = yield* (yield* WorkingCopies).diff(row.checkoutPath, copyOf(row)).pipe(
     Effect.mapError(error => new Conflict({ message: error.reason, reason: 'WorkingCopyFailed' }))

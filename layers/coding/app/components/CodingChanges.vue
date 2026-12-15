@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { isFinalSessionState } from '#layers/agents/shared/sessions'
 import type { SessionDetail } from '#layers/agents/shared/sessions'
-import { PR_BODY_MAX, PR_TITLE_MAX } from '#layers/coding/shared/api'
-import { FILE_STATUS_DISPLAY, patchLines } from '#layers/coding/app/utils/coding-display'
+import { DIFF_FILES_MAX, PR_BODY_MAX, PR_TITLE_MAX } from '#layers/coding/shared/api'
+import { FILE_STATUS_DISPLAY, patchLines, unseenFilesNote } from '#layers/coding/app/utils/coding-display'
 
 /**
  * A coding session's Changes (M6 S5, S6): its working copy against the commit it started from,
@@ -20,6 +20,9 @@ const { openPr, discard } = useCodingActions(slug)
 watch(() => [props.session.activities.length, props.session.running], () => void refetch())
 
 const ended = computed(() => isFinalSessionState(props.session.state))
+const unseenNote = computed(() => unseenFilesNote(diff.value?.files.length ?? 0))
+const shownFiles = computed(() => diff.value?.files.slice(0, DIFF_FILES_MAX) ?? [])
+const unseenFiles = computed(() => diff.value?.files.slice(DIFF_FILES_MAX) ?? [])
 const canAct = computed(() => props.canManage && !ended.value && diff.value?.open === true)
 const blocked = computed(() => props.session.running
   ? 'The agent is still working'
@@ -241,6 +244,13 @@ registerCommands('coding:session', () => ({
         </div>
       </form>
 
+      <UAlert
+        v-if="diff.open && unseenNote"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-eye-off"
+        :description="unseenNote"
+      />
       <p
         v-if="diff.open && diff.files.length === 0"
         class="text-small text-muted"
@@ -252,7 +262,7 @@ registerCommands('coding:session', () => ({
         class="space-y-2"
       >
         <li
-          v-for="file in diff.files"
+          v-for="file in shownFiles"
           :key="file.path"
         >
           <details class="rounded-md border border-default">
@@ -295,11 +305,22 @@ registerCommands('coding:session', () => ({
             >{{ line.text }}</div></pre>
           </details>
         </li>
-        <li
-          v-if="diff.omitted > 0"
-          class="px-2 text-small text-muted"
-        >
-          And {{ diff.omitted }} more file{{ diff.omitted === 1 ? '' : 's' }}, counted above but not shown. A missing <code>.gitignore</code> entry (such as <code>node_modules/</code>) often explains this.
+        <li v-if="unseenFiles.length > 0">
+          <!-- Paths only: setup's untracked output can be thousands of files. -->
+          <details class="rounded-md border border-default">
+            <summary class="cursor-pointer px-2 py-1.5 text-small select-none hover:bg-elevated">
+              {{ unseenFiles.length }} more file{{ unseenFiles.length === 1 ? '' : 's' }}
+            </summary>
+            <ul class="max-h-96 overflow-auto border-t border-default px-3 py-2 font-mono text-mini">
+              <li
+                v-for="file in unseenFiles"
+                :key="file.path"
+                class="truncate"
+              >
+                {{ FILE_STATUS_DISPLAY[file.status].label }} {{ file.oldPath ? `${file.oldPath} → ` : '' }}{{ file.path }}
+              </li>
+            </ul>
+          </details>
         </li>
       </ul>
     </template>

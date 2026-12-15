@@ -25,8 +25,6 @@ export interface ChangeSummary {
 
 export interface WorkingCopyDiff {
   readonly files: CodingDiffFile[]
-  /** Changed files past `DIFF_FILES_MAX`, counted in `totals` but not listed. */
-  readonly omitted: number
   readonly totals: ChangeSummary
 }
 
@@ -95,6 +93,19 @@ function numstatRecord(record: string): { added: string, removed: string, path: 
   return { added: record.slice(0, first), removed: record.slice(first + 1, second), path: record.slice(second + 1) }
 }
 
+/** Each working copy's (git directory's) last git call: knbun's git runs one at a time on each. */
+const queues = new Map<string, Promise<unknown>>()
+function oneAtATime<A>(key: string, run: () => Promise<A>): Promise<A> {
+  const previous = queues.get(key) ?? Promise.resolve()
+  const next = previous.then(run, run)
+  const settled = next.catch(() => undefined)
+  queues.set(key, settled)
+  void settled.then(() => {
+    if (queues.get(key) === settled) queues.delete(key)
+  })
+  return next
+}
+
 /** A tree's or index's submodule links (`-z` listing), by path: their commit. */
 function gitlinks(listing: string, shaField: number): Map<string, string> {
   const links = new Map<string, string>()
@@ -134,7 +145,23 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
     // system's git config is read, so none of their filters (git-lfs and the like) can be picked
     // by a `.gitattributes` the agent wrote. The commit's identity comes in the environment.
     const isolated = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-    return (args: string[], options: Parameters<typeof git>[2] = {}) => git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], { ...options, env: { ...isolated, ...options.env } })
+    return (args: string[], options: Parameters<typeof git>[2] = {}) => oneAtATime(gitDir, async () => {
+      try {
+        return await git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], { ...options, env: { ...isolated, ...options.env } })
+      } catch (error) {
+        // A git stopped on timeout can't remove the locks it held (the index; a commit's HEAD and
+        // branch), and every later git on the working copy would fail on them. Only knbun runs
+        // git here (the sandbox can't write the checkout), one at a time per working copy, and
+        // the branch is this copy's alone, so the locks are the stopped git's.
+        // (A git stopped for its output's size is not this: its read took no lock.)
+        const failure = error as { killed?: boolean, code?: unknown }
+        if (failure.killed && failure.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          const locks = [join(gitDir, 'index.lock'), join(gitDir, 'HEAD.lock'), join(checkoutPath, '.git', 'refs', 'heads', `${copy.branch}.lock`)]
+          await Promise.all(locks.map(lock => rm(lock, { force: true })))
+        }
+        throw error
+      }
+    })
   }
   const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '-M']
 
@@ -206,12 +233,15 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
           if (!file) continue
           Object.assign(file, added === '-' ? { binary: true } : { insertions: Number(added) || 0, deletions: Number(removed) || 0 })
         }
-        // Totals count every file; at most DIFF_FILES_MAX are listed (setup's untracked output
-        // can be thousands), the rest only counted.
+        // Every file is listed, as Open PR commits every one (D8); patches are read for the first
+        // DIFF_FILES_MAX only (setup's untracked output can be thousands), the rest too large.
         const totals = files.reduce((sum, f) => ({ files: sum.files + 1, insertions: sum.insertions + f.insertions, deletions: sum.deletions + f.deletions }), { files: 0, insertions: 0, deletions: 0 })
-        const listed = files.slice(0, DIFF_FILES_MAX)
-        for (const file of listed) {
+        for (const [index, file] of files.entries()) {
           if (file.binary) continue
+          if (index >= DIFF_FILES_MAX) {
+            file.tooLarge = true
+            continue
+          }
           try {
             file.patch = await inCopy(['diff', ...DIFF, copy.base, '--', ...file.oldPath === null ? [] : [file.oldPath], file.path], { maxBuffer: PATCH_MAX, raw: true })
           } catch (error) {
@@ -219,7 +249,7 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
             file.tooLarge = true
           }
         }
-        return { files: listed, omitted: files.length - listed.length, totals }
+        return { files, totals }
       },
       catch: failed('Could not read the changes')
     }),
@@ -251,14 +281,15 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
 
     gitDir: gitDirOf,
 
-    remove: (checkoutPath, copy) => Effect.promise(async () => {
+    // After every git already queued on the copy (a diff or commit in flight), never beside one.
+    remove: (checkoutPath, copy) => Effect.promise(() => oneAtATime(gitDirOf(checkoutPath, copy), async () => {
       if (existsSync(checkoutPath)) {
         await git(checkoutPath, ['worktree', 'remove', '--force', copy.path]).catch(() => undefined)
         await git(checkoutPath, ['worktree', 'prune']).catch(() => undefined)
         await git(checkoutPath, ['branch', '-D', copy.branch]).catch(() => undefined)
       }
       await rm(copy.path, { recursive: true, force: true })
-    }).pipe(
+    })).pipe(
       // Logged, never raised: the session is over either way, and a copy left on disk must not
       // keep its issue from another coding session.
       Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logError(`[coding] could not delete the working copy ${copy.path}`, cause))

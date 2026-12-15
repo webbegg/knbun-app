@@ -50,9 +50,8 @@ export const CodingDiff = Schema.Struct({
   prUrl: Schema.NullOr(Schema.String),
   /** `knbun.json`'s test commands, which the PR body lists. */
   testCommands: Schema.Array(Schema.String),
-  /** At most `DIFF_FILES_MAX`; the rest are `omitted`, counted in `totals` only. */
+  /** Every changed file; past `DIFF_FILES_MAX` they're `tooLarge`, without a patch. */
   files: Schema.Array(CodingDiffFile),
-  omitted: Schema.Number,
   totals: Schema.Struct({ files: Schema.Number, insertions: Schema.Number, deletions: Schema.Number })
 })
 export type CodingDiff = typeof CodingDiff.Type
