@@ -328,7 +328,8 @@ export const acceptProposal = Effect.fn('ideas.accept')(function* (
         if (movedOn(proposal.kind, error)) {
           // A document changed or went away after the checks passed (L68(c)): the same answer
           // the checks give, with what was already written kept for the retry.
-          return yield* stale(`The document changed since you read it; reload${applied.length === 0 ? '' : ` (${applied.length} of ${itemCount(proposal.kind, payload)} already applied)`}`)
+          const what = error instanceof NotFound ? 'A document or its project no longer exists' : 'The document changed since you read it'
+          return yield* stale(`${what}; reload${applied.length === 0 ? '' : ` (${applied.length} of ${itemCount(proposal.kind, payload)} already applied)`}`)
         }
         return yield* conflict(
           `${applied.length === 0 ? 'Nothing could be applied' : `Only part of it was applied (${applied.length} of ${itemCount(proposal.kind, payload)})`}: ${plainReason(error)}. Accept again to retry what is missing.`,
