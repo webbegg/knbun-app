@@ -137,6 +137,7 @@ const line = (idea: IdeaSummary): string | null =>
         <template v-else>
           <UAlert
             v-if="loadState === 'stale' && failure"
+            role="alert"
             icon="i-lucide-circle-alert"
             color="warning"
             variant="subtle"
