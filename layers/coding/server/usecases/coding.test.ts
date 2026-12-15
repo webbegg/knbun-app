@@ -144,7 +144,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
     runtime = scriptedRuntime(options => options.model === 'haiku' ? answer() : coding(options))
     app = makeTestApp(db, {
       agent: {
-        secret: SECRET, runtime: runtime.layer, sessionsDir: join(root, 'sessions'), reposDir: join(root, 'repos'),
+        secret: SECRET, runtime: runtime.layer, sessionsDir: join(root, 'sessions'), reposDir: join(root, 'repos'), databaseUrl: 'file:/srv/knbun/data.db',
         repoTransport: { remote: () => bare, allowProtocol: 'file' },
         env: { PATH: '/usr/bin:/bin', HOME: '/home/knbun', LANG: 'C.UTF-8', TMPDIR: '/tmp', SSH_AUTH_SOCK: '/run/ssh.sock', GH_TOKEN: 'gho_secret' }, minuteMs: 60_000,
         fetch: async () => new Response('{}', { status: 401, headers: { 'www-authenticate': 'Bearer realm="knbun"' } })
@@ -250,7 +250,7 @@ describe('starting a coding session (M6 S1, S2)', () => {
     expect(call!.sandbox).toEqual({
       allowWrite: [row.path, sessionDir, tmpDir],
       allowRead: [row.path, sessionDir, tmpDir],
-      denyRead: expect.arrayContaining(['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude', join(root, 'repos'), join(root, 'sessions'), process.cwd(), '/tmp/knbun-coding']),
+      denyRead: expect.arrayContaining(['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude', join(root, 'repos'), join(root, 'sessions'), process.cwd(), '/tmp/knbun-coding', '/srv/knbun/data.db', '/srv/knbun/data.db-wal']),
       allowedDomains: [...DEFAULT_ALLOWED_HOSTS, 'registry.yarnpkg.com']
     })
     expect(call!.env).toEqual({

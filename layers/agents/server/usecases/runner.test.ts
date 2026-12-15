@@ -115,7 +115,9 @@ describe('path guard', () => {
     // Nothing left running between calls, where it could swap a checked path for a symlink (review).
     expect((await coding('Bash', { command: 'npm run dev', run_in_background: true })).allow).toBe(false)
     // Never unsandboxed: the SDK's allowUnsandboxedCommands: false enforces it too (defence in depth).
-    expect((await coding('Bash', { command: 'npm test', dangerouslyDisableSandbox: true })).allow).toBe(false)
+    for (const flag of [true, 'true', 'false', 1]) {
+      expect((await coding('Bash', { command: 'npm test', dangerouslyDisableSandbox: flag })).allow, String(flag)).toBe(false)
+    }
     expect(await coding('Bash', { command: 'npm test', dangerouslyDisableSandbox: false })).toEqual({ allow: true })
     expect((await toolGuard(cwd, { edits: true, sandboxed: false })('Bash', { command: 'npm test' })).allow).toBe(false)
     // Other sessions change nothing and run nothing.
@@ -814,7 +816,19 @@ describe('the database files a coding run may not read (M6 review R1-001)', () =
   it('names a local database file and its journals, wherever NUXT_DB_URL puts it', () => {
     expect(databaseFiles('file:/srv/knbun/data.db')).toEqual(['/srv/knbun/data.db', '/srv/knbun/data.db-wal', '/srv/knbun/data.db-shm', '/srv/knbun/data.db-journal'])
     expect(databaseFiles('file:.data/knbun.db')[0]).toBe(join(process.cwd(), '.data/knbun.db'))
-    expect(databaseFiles('file:///srv/knbun/data.db?mode=rwc')[0]).toBe('/srv/knbun/data.db')
+    expect(databaseFiles('file:///srv/knbun/data.db?authToken=x')[0]).toBe('/srv/knbun/data.db')
+    expect(databaseFiles('file://localhost/srv/knbun/data.db#x')[0]).toBe('/srv/knbun/data.db')
+  })
+
+  it('reads the URL as libsql does: any case of scheme, percent-decoded, never throwing (verify)', () => {
+    expect(databaseFiles('FILE:/srv/knbun/data.db')[0]).toBe('/srv/knbun/data.db')
+    expect(databaseFiles('file:/srv/sp%20ace.db')[0]).toBe('/srv/sp ace.db')
+    expect(databaseFiles('file:///srv/enc%2Fslash.db')[0]).toBe('/srv/enc/slash.db')
+    // Forms libsql refuses to open: nothing to keep from reading.
+    expect(databaseFiles('file://db/x.db')).toEqual([])
+    expect(databaseFiles('file:/srv/bad%zz.db')).toEqual([])
+    expect(databaseFiles('file::memory:')).toEqual([])
+    expect(databaseFiles(':memory:')).toEqual([])
   })
 
   it('names nothing for a remote database', () => {

@@ -1,6 +1,5 @@
 import { chmod, lstat, mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { Cause, Clock, Duration, Effect, Exit, Stream } from 'effect'
 import { Conflict, RateLimited } from '#layers/core/shared/errors'
 import { issueSessionToken, revokeSessionTokens } from '#layers/auth/server/usecases/tokens'
@@ -201,11 +200,26 @@ export function runTools(kind: ServerSessionKind, withCheckout: boolean) {
  */
 export const CODING_DENY_READ = ['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude'] as const
 
-/** A local database's file and its journals (`NUXT_DB_URL` may put it outside knbun's directory); none for a remote one. */
+/**
+ * A local database's file and its journals (`db.url` may put it outside knbun's directory), read
+ * as libsql reads the URL (`@libsql/core` parseUri, the sqlite3 client): a `file:` scheme in any
+ * case, an optional `//` with no host or `localhost`, a percent-decoded path, relative to the
+ * server's directory. None for a remote or in-memory one, or one libsql would refuse to open.
+ */
 export function databaseFiles(url: string | undefined): string[] {
-  if (url === undefined || !url.startsWith('file:')) return []
-  const path = url.startsWith('file://') ? fileURLToPath(url.split('?')[0]!) : resolve(url.slice('file:'.length).split('?')[0]!)
-  return [path, `${path}-wal`, `${path}-shm`, `${path}-journal`]
+  const match = url === undefined ? null : /^file:(?:\/\/([^/?#]*))?([^?#]*)/i.exec(url)
+  if (!match) return []
+  const [, host, raw] = match
+  if (host !== undefined && host !== '' && host.toLowerCase() !== 'localhost') return []
+  let path: string
+  try {
+    path = decodeURIComponent(raw!)
+  } catch {
+    return []
+  }
+  if (path === '' || path.startsWith(':memory:')) return []
+  const file = resolve(path)
+  return [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]
 }
 
 /**
@@ -465,7 +479,7 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
       pendingSetup = copy.success.setup
       const coding = yield* codingRunEnv(id, join(config.sessionsDir, id), env)
       env = coding.env
-      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, tmpDir: coding.tmpDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts, databaseUrl: config.env.NUXT_DB_URL })
+      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, tmpDir: coding.tmpDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts, databaseUrl: config.databaseUrl })
     } else if (kind === 'evaluation') {
       // An evaluation reads untrusted pages and has web egress: no project code to leak (M4 D9).
       code = { reason: 'idea evaluations have no checkout, by design; compare with the briefing and the documents' }

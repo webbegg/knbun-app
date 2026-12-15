@@ -21,6 +21,7 @@ export default defineNitroPlugin((nitro) => {
       secret: String(agent.secret ?? ''),
       mcpUrl: String(agent.mcpUrl ?? ''),
       reposDir: String(agent.reposDir ?? ''),
+      databaseUrl: url,
       runtime: liveAgentRuntime({ claudePath: String(agent.claudePath ?? '') })
     }
   })

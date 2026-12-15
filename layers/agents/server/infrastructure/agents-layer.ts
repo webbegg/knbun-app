@@ -49,6 +49,8 @@ export interface AgentPlatformOptions {
   env?: NodeJS.ProcessEnv
   /** Where chats without a checkout keep their directories; default `<tmpdir>/knbun-sessions`. */
   sessionsDir?: string
+  /** The resolved runtimeConfig `db.url`, so coding runs can't read a local database (M6 review). */
+  databaseUrl?: string
   /** Test seam: the length of a timeout minute. */
   minuteMs?: number
 }
@@ -62,6 +64,7 @@ export const agentPlatformLayer = (options: AgentPlatformOptions = {}) => Layer.
     secret: options.secret ?? '',
     env: options.env ?? process.env,
     sessionsDir: options.sessionsDir ?? join(tmpdir(), 'knbun-sessions'),
+    databaseUrl: options.databaseUrl,
     minuteMs: options.minuteMs ?? 60_000
   })),
   Layer.sync(McpUrlCheck, () => McpUrlCheck.of({
