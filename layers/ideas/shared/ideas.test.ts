@@ -60,4 +60,10 @@ describe('editsSize (R1-001)', () => {
     expect(editsSize({ ab: ['c', 1, true, null] })).toBe(1 + 2 + 1 + 1 + 1 + 1 + 1)
     expect(editsSize({ name: 'x'.repeat(ASIDE_EDITS_MAX) })).toBeGreaterThan(ASIDE_EDITS_MAX)
   })
+
+  it('measures a huge array without throwing, so the draft is refused with a 400, not a 500 (round-2 re-review R4-001)', () => {
+    const huge = { items: Array.from({ length: 300_000 }, () => 0) }
+    expect(() => editsSize(huge)).not.toThrow()
+    expect(editsSize(huge)).toBeGreaterThan(ASIDE_EDITS_MAX)
+  })
 })

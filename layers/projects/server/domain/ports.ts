@@ -69,6 +69,10 @@ export type CreatedProject = ProjectSummary & { workspaceId: string }
  * them. The ideas layer provides it; by default every hook does nothing. A hook forks its work:
  * it never blocks or fails the write that reported it (the use-case also guards against a hook
  * that fails).
+ *
+ * Contract for providers: the use-case starts the hook at once, so everything up to the hook's
+ * first wait runs before the write answers. Do only cheap bookkeeping there (register, fork);
+ * never compute or do I/O synchronously.
  */
 export interface ProjectHooksShape {
   /** A project was created and the response is built. */

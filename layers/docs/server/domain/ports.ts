@@ -103,6 +103,10 @@ export type UpdatedDoc = Doc & { workspaceId: string }
  * What the docs layer tells others after a write (M4 S11, D2), so docs never imports them. The
  * ideas layer provides it; by default every hook does nothing. A hook forks its work: it never
  * blocks or fails the write that reported it (the use-case also guards against a hook that fails).
+ *
+ * Contract for providers: the use-case starts the hook at once, so everything up to the hook's
+ * first wait runs before the write answers. Do only cheap bookkeeping there (register, fork);
+ * never compute or do I/O synchronously.
  */
 export interface DocHooksShape {
   /** A `spec` document of a project changed (its title, body or kind) and the write is committed. */

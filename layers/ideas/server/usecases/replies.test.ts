@@ -30,6 +30,8 @@ import { ACTIVITIES_PER_SESSION_MAX } from '#layers/agents/shared/sessions'
 import { ideaProposalMessages, ideaProposals, ideas } from '../db/schema'
 import { IdeaWork } from '../infrastructure/idea-work'
 import { createIdeaRepository } from '../infrastructure/idea-repository'
+import { Ideas } from '../domain/ports'
+import { rejectProposal } from './decide'
 
 // Replies to a proposal and putting it aside (M4 S9) through the whole app: the real runner,
 // hooks and /mcp, over the scripted runtime. A scripted run acts as the agent over its own token.
@@ -606,6 +608,38 @@ describe('replies and put aside (S9)', () => {
       expect(await json(replied)).toMatchObject({ replyingProposalId: seeded.pitch })
       await idle()
       expect((await idea(seeded.id)).replyingProposalId).toBeNull()
+    })
+
+    it('a decision waits for a reply run that took the marker after the stale read, and goes through when that run already ended (round-2 re-review R3-001)', async () => {
+      const seeded = await seed()
+      // The decision reads a stale marker on `pitch`; between that read and its clear, something happens.
+      const rejectAmid = (between: () => Promise<unknown>) =>
+        app.runtime.runPromise(Effect.gen(function* () {
+          const real = yield* Ideas
+          const racing = new Proxy(real, {
+            get: (target, method) => method !== 'clearStaleReply'
+              ? target[method as keyof typeof target]
+              : (...args: Parameters<typeof target.clearStaleReply>) => Effect.promise(between).pipe(Effect.andThen(target.clearStaleReply(...args)))
+          })
+          return yield* Effect.result(rejectProposal(ana.id, 'acme', seeded.id, seeded.discard, {}).pipe(Effect.provideService(Ideas, racing)))
+        }).pipe(Effect.provide(liveUpdatesOn(null))) as never) as Promise<{ _tag: 'Success' | 'Failure', failure?: { reason?: string } }>
+
+      // A live reply run claims the session and takes the marker: the decision waits, the marker stays.
+      await db.update(ideas).set({ replyingProposalId: seeded.pitch }).where(eq(ideas.id, seeded.id))
+      const waited = await rejectAmid(async () => {
+        await db.update(agentSessions).set({ runningSince: Date.now() }).where(eq(agentSessions.id, seeded.sessionId))
+        await db.update(ideas).set({ replyingProposalId: seeded.discard }).where(eq(ideas.id, seeded.id))
+      })
+      expect(waited).toMatchObject({ _tag: 'Failure', failure: { reason: 'ProposalRevising' } })
+      expect((await idea(seeded.id)).replyingProposalId).toBe(seeded.discard)
+      expect(await proposal(seeded.discard)).toMatchObject({ state: 'pending' })
+
+      // That run ends (its marker cleared) between the read and the clear: the decision goes through.
+      await db.update(agentSessions).set({ runningSince: null }).where(eq(agentSessions.id, seeded.sessionId))
+      await db.update(ideas).set({ replyingProposalId: seeded.pitch }).where(eq(ideas.id, seeded.id))
+      const decided = await rejectAmid(() => db.update(ideas).set({ replyingProposalId: null }).where(eq(ideas.id, seeded.id)))
+      expect(decided._tag).toBe('Success')
+      expect(await proposal(seeded.discard)).toMatchObject({ state: 'rejected' })
     })
 
     it('clears a stale marker only if it is still the one read and no session runs, in one statement (R4-001, round 2)', async () => {

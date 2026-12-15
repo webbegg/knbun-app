@@ -240,6 +240,25 @@ describe('keeping a correction as guidance (S10)', () => {
     expect((await doc(guidance)).body).not.toContain('Prefer small')
   })
 
+  it('releases the per-workspace keep lock when a keep fails or is interrupted inside it (round-2 re-review R4-002)', async () => {
+    const guidance = (await (await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId })).json()).id
+    const seeds = await Promise.all([1, 2, 3].map(() => seed({ kind: 'enrich_project', state: 'edited' })))
+    const withUpdate = (update: () => Effect.Effect<never>, c: { id: string, proposalId: string }) =>
+      app.runtime.runPromise(Effect.gen(function* () {
+        const docs = yield* Docs
+        const broken = new Proxy(docs, { get: (target, method) => method !== 'update' ? target[method as keyof typeof target] : update })
+        return yield* Effect.exit(keepGuidance(ana.id, 'acme', c.id, c.proposalId, { scope: 'project', text: 'Never lands' }).pipe(Effect.provideService(Docs, broken), Effect.timeout('50 millis')))
+      }).pipe(Effect.provide(liveUpdatesOn(null))) as never) as Promise<{ _tag: 'Success' | 'Failure' }>
+
+    // A defect inside the lock, then a write that never answers and is interrupted by the timeout.
+    expect((await withUpdate(() => Effect.die(new Error('disk full')), seeds[0]!))._tag).toBe('Failure')
+    expect((await withUpdate(() => Effect.never, seeds[1]!))._tag).toBe('Failure')
+
+    const after = await keep(seeds[2]!.id, seeds[2]!.proposalId, { scope: 'project', text: 'Still keeps' })
+    expect(after.status).toBe(200)
+    expect((await doc(guidance)).body).toBe('Be brief\n- Still keeps')
+  }, 5000)
+
   it('keeps for the workspace: a workspace-level Guidance document, created or appended to', async () => {
     const { id, proposalId } = await seed({ kind: 'discard', state: 'rejected', rejectReason: 'I want to look at these anyway' })
 

@@ -54,7 +54,8 @@ export function editsSize(value: unknown): number {
       size += item.length
     } else if (Array.isArray(item)) {
       size += 1
-      pending.push(...item)
+      // One by one: spreading a huge array into `push` overflows the call stack (a 500, not a 400).
+      for (const child of item) pending.push(child)
     } else if (typeof item === 'object' && item !== null) {
       size += 1
       for (const [key, child] of Object.entries(item)) {
