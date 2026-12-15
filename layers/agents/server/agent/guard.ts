@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { ToolDecision } from './runtime'
@@ -11,11 +11,25 @@ const DENY_HOST = 'Local and private network addresses can\'t be fetched'
 
 const inside = (root: string, path: string) => path === root || path.startsWith(root + sep)
 
-/** `path` with symlinks resolved on its longest existing prefix (the rest kept as written). */
+/** Whether `path` is a symlink whose target does not exist (`existsSync` follows it and says no). */
+function danglingLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `path` with symlinks resolved on its longest existing prefix (the rest kept as written).
+ * Throws on a dangling symlink in the way: a write through it would create its target,
+ * wherever that is (M6 verify B1).
+ */
 function realpathOfLongestPrefix(path: string): string {
   let existing = path
   const rest: string[] = []
   while (!existsSync(existing)) {
+    if (danglingLink(existing)) throw new Error(`dangling symlink: ${existing}`)
     const parent = dirname(existing)
     if (parent === existing) break
     rest.unshift(existing.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)))
@@ -111,11 +125,28 @@ export function hostDenied(url: unknown): boolean {
 const deny = (reason: string): ToolDecision => ({ allow: false, reason })
 const ALLOW: ToolDecision = { allow: true }
 
-/** The runner's guard over `cwd`: `Read`/`Grep`/`Glob` paths and `WebFetch` hosts. */
-export function toolGuard(cwd: string) {
+const DENY_EDIT = 'Only files inside the working copy can be changed'
+const DENY_CHANGE = 'This session can\'t change files or run commands'
+const DENY_UNSANDBOXED = 'Commands run only inside the sandbox, which is off'
+
+/**
+ * The runner's guard over `cwd`: `Read`/`Grep`/`Glob` paths and `WebFetch` hosts. A coding run
+ * (M6 S3) also has `edits`: `Edit` and `Write` only inside `cwd` (the SDK's sandbox wraps Bash,
+ * not them), and `Bash` only while `sandboxed`. Every other session changes nothing and runs nothing.
+ */
+export function toolGuard(cwd: string, coding: { edits: boolean, sandboxed: boolean } = { edits: false, sandboxed: false }) {
   return async (tool: string, input: unknown): Promise<ToolDecision> => {
     const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>
     switch (tool) {
+      case 'Edit':
+      case 'Write':
+        if (!coding.edits) return deny(DENY_CHANGE)
+        return typeof args.file_path === 'string' && pathInside(cwd, args.file_path, { pattern: false }) ? ALLOW : deny(DENY_EDIT)
+      case 'Bash':
+        if (!coding.edits) return deny(DENY_CHANGE)
+        return coding.sandboxed ? ALLOW : deny(DENY_UNSANDBOXED)
+      case 'NotebookEdit':
+        return deny(DENY_CHANGE)
       case 'Read':
         return pathInside(cwd, args.file_path, { pattern: false }) ? ALLOW : deny(DENY_PATH)
       case 'Grep':

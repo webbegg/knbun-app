@@ -13,7 +13,7 @@ import {
   nextSessionState, SESSION_TOKEN_TTL_MS, SUMMARY_MAX
 } from '../../shared/sessions'
 import type { ActivityKind, ArtifactKind, CreateSessionInput, Session, SessionDetail, SessionOutcome, SessionState, SessionTargetKind } from '../../shared/sessions'
-import { AgentConfig, Agents, AgentSessions, EvaluationHooks, SessionLimits } from '../domain/ports'
+import { AgentConfig, Agents, AgentSessions, CodingWorkspace, EvaluationHooks, SessionLimits } from '../domain/ports'
 import { RunRegistry } from '../agent/run-registry'
 import type { SessionRecord } from '../domain/ports'
 
@@ -194,6 +194,10 @@ export const revokeRecord = Effect.fn('sessions.revokeRecord')(function* (record
   if (record.tool === 'knbun') {
     const stopped = yield* (yield* RunRegistry).abort(record.id, { by: 'revoke', actorName })
     yield* removeSessionDir(record.id)
+    if (record.kind === 'coding') {
+      // Its working copy and branch go with it (M6 S2).
+      yield* (yield* CodingWorkspace).onEnded(record)
+    }
     if (record.kind === 'evaluation' && !stopped) {
       const latest = (yield* (yield* AgentSessions).find(record.id)) ?? record
       yield* (yield* EvaluationHooks).onRevokedIdle(latest, actorName)
@@ -217,6 +221,9 @@ export const closeSession = Effect.fn('sessions.close')(function* (sessionId: st
     if (yield* sessions.transition(sessionId, record.state, { state: end.state, at, summary: end.summary, outcome: end.outcome, completed: true })) {
       yield* revokeSessionTokens(sessionId)
       yield* removeSessionDir(sessionId)
+      if (record.kind === 'coding') {
+        yield* (yield* CodingWorkspace).onEnded(record)
+      }
       yield* announce(record)
       return true
     }
@@ -224,10 +231,22 @@ export const closeSession = Effect.fn('sessions.close')(function* (sessionId: st
   return false
 })
 
-/** Removes a chat's stable working directory once the session has ended (S5). */
+/**
+ * A coding run's `TMPDIR` (M6 L7). The sandbox makes its network bridges' sockets there, and a
+ * socket's path has at most ~104 bytes, so it is short and fixed rather than in a session
+ * directory whose length depends on where knbun keeps them. They share one parent, which a
+ * coding run may not read (only its own directory in it), and which only knbun's user can enter.
+ */
+export const CODING_TMP_ROOT = '/tmp/knbun-coding'
+export const codingTmpDir = (sessionId: string) => join(CODING_TMP_ROOT, sessionId)
+
+/** Removes a chat's stable working directory (and a coding run's temp directory) once the session has ended (S5). */
 export const removeSessionDir = Effect.fn(function* (sessionId: string) {
   const { sessionsDir } = yield* AgentConfig
-  yield* Effect.promise(() => rm(join(sessionsDir, sessionId), { recursive: true, force: true }).catch(() => {}))
+  yield* Effect.promise(() => Promise.all([
+    rm(join(sessionsDir, sessionId), { recursive: true, force: true }),
+    rm(codingTmpDir(sessionId), { recursive: true, force: true })
+  ]).catch(() => {}))
 })
 
 /** The current record, or `ended` when it is final or the clock made it stale (written so). */

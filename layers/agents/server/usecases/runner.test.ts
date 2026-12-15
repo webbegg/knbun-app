@@ -15,7 +15,7 @@ import { apiTokens, users } from '#layers/auth/server/db/schema'
 import { issueSessionToken } from '#layers/auth/server/usecases/tokens'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { AGENT_REFUSALS } from '../../shared/agent-settings'
-import { EVALUATION_SESSION_TOOLS, SERVER_SESSION_TOOLS } from '../../shared/sessions'
+import { CODING_SESSION_TOOLS, EVALUATION_SESSION_TOOLS, SERVER_SESSION_TOOLS } from '../../shared/sessions'
 import { agentRuns, agentSessionActivities, agentSessions } from '../db/schema'
 import { SessionLimits } from '../domain/ports'
 import type { AgentSettingsRecord } from '../domain/ports'
@@ -100,6 +100,35 @@ describe('path guard', () => {
     ] as const) {
       expect((await guard(tool, input)).allow, `${tool} ${JSON.stringify(input)}`).toBe(false)
     }
+  })
+
+  it('lets Edit and Write change files only inside the working directory, and Bash run only when sandboxed (M6 S3)', async () => {
+    const coding = toolGuard(cwd, { edits: true, sandboxed: true })
+    for (const tool of ['Edit', 'Write'] as const) {
+      expect(await coding(tool, { file_path: join(cwd, 'src', 'a.ts') }), tool).toEqual({ allow: true })
+      expect(await coding(tool, { file_path: 'src/new.ts' }), tool).toEqual({ allow: true })
+      for (const path of [join(outside, 'secret.txt'), '/tmp/x', 'escape-dir/x.txt', join(cwd, 'escape.txt'), '../outside/x', '~/.bashrc', undefined]) {
+        expect((await coding(tool, { file_path: path })).allow, `${tool} ${path}`).toBe(false)
+      }
+    }
+    expect(await coding('Bash', { command: 'npm test' })).toEqual({ allow: true })
+    expect((await toolGuard(cwd, { edits: true, sandboxed: false })('Bash', { command: 'npm test' })).allow).toBe(false)
+    // Other sessions change nothing and run nothing.
+    for (const [tool, input] of [['Edit', { file_path: 'src/a.ts' }], ['Write', { file_path: 'src/a.ts' }], ['Bash', { command: 'ls' }], ['NotebookEdit', { notebook_path: 'a.ipynb' }]] as const) {
+      expect((await toolGuard(cwd)(tool, input)).allow, tool).toBe(false)
+    }
+  })
+
+  it('denies a dangling symlink, whose target a write would create outside (M6 verify B1)', async () => {
+    symlinkSync(join(outside, 'new.txt'), join(cwd, 'dangling.txt'))
+    symlinkSync(join(outside, 'missing'), join(cwd, 'dangling-dir'))
+    const coding = toolGuard(cwd, { edits: true, sandboxed: true })
+    for (const tool of ['Edit', 'Write', 'Read'] as const) {
+      for (const path of ['dangling.txt', join(cwd, 'dangling.txt'), 'dangling-dir/x.txt']) {
+        expect((await coding(tool, { file_path: path })).allow, `${tool} ${path}`).toBe(false)
+      }
+    }
+    expect(existsSync(join(outside, 'new.txt'))).toBe(false)
   })
 
   it('denies a path that is not a string', () => {
@@ -766,5 +795,12 @@ describe('runTools (M4 D23)', () => {
     expect(runTools('research', false).allowedTools).toEqual(['WebFetch', 'WebSearch', ...SERVER_SESSION_TOOLS.map(name => `mcp__knbun__${name}`), 'mcp__knbun__propose_description'])
     expect(runTools('chat', false).allowedTools).not.toContain('mcp__knbun__submit_proposals')
     expect(runTools('chat', false).allowedTools).not.toContain('mcp__knbun__propose_description')
+  })
+
+  it('gives a coding session its working copy\'s code tools and no web tools (M6 D9)', () => {
+    const coding = runTools('coding', true)
+    expect(coding.tools).toEqual(['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'])
+    expect(coding.allowedTools).toEqual([...coding.tools, ...CODING_SESSION_TOOLS.map(name => `mcp__knbun__${name}`)])
+    expect(coding.allowedTools).not.toContain('mcp__knbun__create_doc')
   })
 })

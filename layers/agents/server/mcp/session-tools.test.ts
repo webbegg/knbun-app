@@ -44,6 +44,7 @@ describe('per-kind tool lists (M4 S4, D23)', () => {
     expect(serverSessionTools('chat')).toEqual(SERVER_SESSION_TOOLS)
     expect(serverSessionTools('research')).toEqual([...SERVER_SESSION_TOOLS, 'propose_description'])
     expect(serverSessionTools('evaluation')).toEqual(EVALUATION_SESSION_TOOLS)
+    expect(serverSessionTools('coding')).toEqual(SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc'))
   })
 
   it('names only tools /mcp has, and never capture_idea', () => {

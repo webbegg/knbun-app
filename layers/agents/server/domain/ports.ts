@@ -1,4 +1,4 @@
-import { Context, Effect } from 'effect'
+import { Context, Data, Effect } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { DomainFailure } from '#layers/core/shared/errors'
 import type { ActivityKind, ArtifactKind, RunOutcome, SessionActivity, SessionArtifact, SessionKind, SessionOutcome, SessionState, SessionTargetKind, SessionTool } from '../../shared/sessions'
@@ -242,6 +242,47 @@ export class EvaluationHooks extends Context.Reference<EvaluationHooksShape>('kn
     onReconciled: () => Effect.void,
     onRevokedIdle: () => Effect.void,
     ideaBriefing: () => Effect.succeed(null)
+  })
+}) {}
+
+/** Why a coding session's run can't have its working copy; the run then ends with this reason. */
+export class CodingUnavailable extends Data.TaggedError('CodingUnavailable')<{ readonly reason: string }> {}
+
+/** What a coding session's run gets from the coding layer (M6 S3): where it works, and how to verify. */
+export interface CodingRun {
+  /** The session's working copy: the run's cwd, and the only place it may change. */
+  readonly cwd: string
+  /** `knbun.json`'s test commands, as read at start: the system prompt names them. */
+  readonly testCommands: readonly string[]
+  /** The hosts its commands may reach (M6 S4). */
+  readonly allowedHosts: readonly string[]
+  /** What its commands may not read besides the home directory's credentials: knbun's repositories. */
+  readonly denyRead: readonly string[]
+  /** `knbun.json`'s setup commands, while they are still to run before this run (M6 S4); else null. */
+  readonly setup: readonly string[] | null
+}
+
+/**
+ * What the agents layer asks of the coding layer about a `coding` session (M6 D5, L4), so agents
+ * never imports coding. Without the coding layer a coding run refuses to start.
+ */
+export interface CodingWorkspaceShape {
+  /** The session's working copy for its next run. */
+  readonly forRun: (session: SessionRecord) => Effect.Effect<CodingRun, CodingUnavailable>
+  /** The setup commands ran successfully: later runs have none. */
+  readonly setupDone: (session: SessionRecord) => Effect.Effect<void>
+  /** A line on the working copy's changes against its base, after a run; null when it can't be read. */
+  readonly changes: (session: SessionRecord) => Effect.Effect<string | null>
+  /** The session ended (a revoke, or knbun closing it): its working copy and branch go. Never fails. */
+  readonly onEnded: (session: SessionRecord) => Effect.Effect<void>
+}
+
+export class CodingWorkspace extends Context.Reference<CodingWorkspaceShape>('knbun/agents/CodingWorkspace', {
+  defaultValue: (): CodingWorkspaceShape => ({
+    forRun: () => Effect.fail(new CodingUnavailable({ reason: 'Coding sessions are not available in this server' })),
+    changes: () => Effect.succeed(null),
+    setupDone: () => Effect.void,
+    onEnded: () => Effect.void
   })
 }) {}
 

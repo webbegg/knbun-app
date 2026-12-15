@@ -30,6 +30,19 @@ describe('sdkOptions', () => {
     expect(sdkOptions(base, abort)).not.toHaveProperty('resume')
   })
 
+  it('runs a coding run\'s commands in the SDK\'s sandbox, never unsandboxed, its settings off the command line (M6 S3, D2)', () => {
+    const sandbox = { allowWrite: ['/work'], denyRead: ['~/.ssh', '/repos'], allowRead: ['/work'], allowedDomains: ['registry.npmjs.org'] }
+    const options = sdkOptions({ ...base, sandbox }, new AbortController())
+    expect(options.sandbox).toEqual({
+      enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false,
+      filesystem: { allowWrite: ['/work'], denyRead: ['~/.ssh', '/repos'], allowRead: ['/work'] },
+      credentials: { preset: 'standard' },
+      network: { allowedDomains: ['registry.npmjs.org'], strictAllowlist: true, allowLocalBinding: false }
+    })
+    expect(options.settingsDelivery).toBe('initialize')
+    expect(sdkOptions(base, new AbortController())).not.toHaveProperty('sandbox')
+  })
+
   it('turns the guard into a blocking PreToolUse hook whose denial carries the reason', async () => {
     const options = sdkOptions({ ...base, preToolUse: async tool => tool === 'Read' ? { allow: false, reason: 'outside' } : { allow: true } }, new AbortController())
     const [matcher] = options.hooks!.PreToolUse!
@@ -79,6 +92,19 @@ describe('toRuntimeMessage', () => {
     expect(toRuntimeMessage(sdk({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }))).toBeUndefined()
     expect(toRuntimeMessage(sdk({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', utilization: 0.9 } }))).toBeUndefined()
     expect(toRuntimeMessage(sdk({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour' } }))).toEqual({ type: 'rate_limit', message: 'rejected (five_hour)' })
+  })
+
+  it('keeps the main agent\'s tool results, their text joined (M6 S4\'s setup reads them)', () => {
+    expect(toRuntimeMessage(sdk({
+      type: 'user', parent_tool_use_id: null,
+      message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 't1', content: 'added 3 packages', is_error: false },
+        { type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: 'npm ERR!' }, { type: 'text', text: 'exit 1' }], is_error: true },
+        { type: 'text', text: 'ignored' }
+      ] }
+    }))).toEqual({ type: 'tool_results', results: [{ toolUseId: 't1', isError: false, text: 'added 3 packages' }, { toolUseId: 't2', isError: true, text: 'npm ERR!\nexit 1' }] })
+    expect(toRuntimeMessage(sdk({ type: 'user', parent_tool_use_id: 't9', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y' }] } }))).toBeUndefined()
+    expect(toRuntimeMessage(sdk({ type: 'user', parent_tool_use_id: null, message: { content: 'a prompt' } }))).toBeUndefined()
   })
 
   it('ignores sub-agent messages and everything else', () => {

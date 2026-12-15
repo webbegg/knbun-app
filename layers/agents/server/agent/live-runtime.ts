@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Effect, Layer, Result, Stream } from 'effect'
 import type { HookCallback, Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { AgentRuntime, RuntimeFailed } from './runtime'
-import type { RuntimeContent, RuntimeMessage, RuntimeOptions } from './runtime'
+import type { RuntimeContent, RuntimeMessage, RuntimeOptions, RuntimeSandbox } from './runtime'
 
 // The live `AgentRuntime` over the Claude Agent SDK's `query` (D2). Not run in CI: S1's live
 // checks and the T7 manual run prove it; tests use `scriptedRuntime`.
@@ -64,7 +64,28 @@ export function sdkOptions(options: RuntimeOptions, abortController: AbortContro
       ? {}
       : { mcpServers: Object.fromEntries(Object.entries(options.mcpServers).map(([name, server]) => [name, { type: 'http' as const, url: server.url, headers: { ...server.headers } }])) },
     // A failing guard blocks the call rather than letting it through.
-    ...preToolUse === undefined ? {} : { hooks: { PreToolUse: [{ hooks: [preToolUse], onFailure: 'block' as const }] } }
+    ...preToolUse === undefined ? {} : { hooks: { PreToolUse: [{ hooks: [preToolUse], onFailure: 'block' as const }] } },
+    ...options.sandbox === undefined ? {} : sandboxOptions(options.sandbox)
+  }
+}
+
+/**
+ * A coding run's sandbox (M6 S3, D2, spike items 1, 4): bubblewrap or no run at all, Bash
+ * allowed only inside it and never outside, the standard credential masking, only the given
+ * hosts and no local listening. The settings go over stdin, not on Claude Code's command line.
+ */
+function sandboxOptions(sandbox: RuntimeSandbox): Pick<Options, 'sandbox' | 'settingsDelivery'> {
+  return {
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: true,
+      allowUnsandboxedCommands: false,
+      filesystem: { allowWrite: [...sandbox.allowWrite], denyRead: [...sandbox.denyRead], allowRead: [...sandbox.allowRead] },
+      credentials: { preset: 'standard' },
+      network: { allowedDomains: [...sandbox.allowedDomains], strictAllowlist: true, allowLocalBinding: false }
+    },
+    settingsDelivery: 'initialize'
   }
 }
 
@@ -82,6 +103,19 @@ export function toRuntimeMessage(sdk: SDKMessage): RuntimeMessage | undefined {
         else if (block.type === 'tool_use') content.push({ type: 'tool_use', id: block.id, name: block.name, input: block.input })
       }
       return { type: 'assistant', content, ...sdk.error === undefined ? {} : { error: sdk.error } }
+    }
+    case 'user': {
+      // Only the main agent's tool results; a person's prompt is a string and adds nothing.
+      if (sdk.parent_tool_use_id !== null || typeof sdk.message.content === 'string') return undefined
+      const results = []
+      for (const block of sdk.message.content) {
+        if (block.type !== 'tool_result') continue
+        const text = typeof block.content === 'string'
+          ? block.content
+          : (block.content ?? []).flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+        results.push({ toolUseId: block.tool_use_id, isError: block.is_error === true, text })
+      }
+      return results.length === 0 ? undefined : { type: 'tool_results', results }
     }
     case 'rate_limit_event':
       // The SDK also reports allowed and warning states; only a rejection ends the run (D8).

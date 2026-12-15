@@ -39,6 +39,15 @@ export function actionLabel(name: string, input: unknown, cwd?: string): string 
       case 'Glob':
         label = `Listed files: ${field(input, 'pattern') ?? ''}`
         break
+      case 'Edit':
+        label = `Edited ${relative(field(input, 'file_path')) ?? 'a file'}`
+        break
+      case 'Write':
+        label = `Wrote ${relative(field(input, 'file_path')) ?? 'a file'}`
+        break
+      case 'Bash':
+        label = `Ran ${field(input, 'command') ?? 'a command'}`
+        break
       case 'WebSearch':
         label = `Searched the web: ${field(input, 'query') ?? ''}`
         break
@@ -64,7 +73,7 @@ const ASSISTANT_ERRORS: Record<string, string> = {
 
 /**
  * What a runtime message adds to the session's activity: assistant text as a `response`
- * (chat) or a `thought` (research), each tool call as an `action` with a one-line label,
+ * (chat, coding) or a `thought` (research, evaluation), each tool call as an `action` with a one-line label,
  * and a usage limit or an auth failure as an `error` with a plain reason. The result and
  * init messages add nothing (the runner records the end).
  */
@@ -78,7 +87,7 @@ export function toActivities(message: RuntimeMessage, kind: ServerSessionKind, c
       for (const block of message.content) {
         if (block.type === 'text') {
           const text = block.text.trim()
-          if (text !== '') activities.push({ kind: kind === 'chat' ? 'response' : 'thought', body: cut(text, ACTIVITY_BODY_MAX) })
+          if (text !== '') activities.push({ kind: kind === 'chat' || kind === 'coding' ? 'response' : 'thought', body: cut(text, ACTIVITY_BODY_MAX) })
         } else {
           activities.push({ kind: 'action', body: actionLabel(block.name, block.input, cwd) })
         }
