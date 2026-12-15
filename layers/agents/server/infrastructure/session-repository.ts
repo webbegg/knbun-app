@@ -181,6 +181,15 @@ export function createSessionRepository(db: Db): SessionRepository {
         .orderBy(asc(a.createdAt), asc(sql`rowid`))
     },
 
+    async firstSessionWithDocument(documentId) {
+      const a = agentSessionArtifacts
+      const [row] = await db.select({ sessionId: a.sessionId }).from(a)
+        .where(eq(a.documentId, documentId))
+        .orderBy(asc(a.createdAt), asc(sql`rowid`))
+        .limit(1)
+      return row?.sessionId
+    },
+
     async claimRun(id, at) {
       const result = await db.run(sql`UPDATE agent_sessions SET running_since = ${at}, updated_at = ${at}
         WHERE id = ${id} AND running_since IS NULL AND state NOT IN ${FINAL}`)

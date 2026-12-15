@@ -174,6 +174,8 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
   const idea = async () => (await db.select().from(ideas).where(eq(ideas.id, ideaId)))[0]!
 
   it('stores a valid submission as pending proposals of the idea\'s round, moving it to proposed with its answer and research', async () => {
+    // Reopened for a project: the forced project has done its job once proposals are in.
+    await db.update(ideas).set({ forcedProjectId: projectId }).where(eq(ideas.id, ideaId))
     const client = await connectMcp(app.mcp, token)
     const docId = await research(client)
     const result = await submit(client, {
@@ -184,7 +186,7 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     expect(result.isError, result.text).toBe(false)
     expect(result.json()).toEqual({ submitted: 4, state: 'proposed' })
 
-    expect(await idea()).toMatchObject({ state: 'proposed', answer: 'Yes: a local-first board fits Launch.', researchDocId: docId, round: 2 })
+    expect(await idea()).toMatchObject({ state: 'proposed', answer: 'Yes: a local-first board fits Launch.', researchDocId: docId, round: 2, forcedProjectId: null })
     const rows = await stored()
     expect(rows.map(r => [r.kind, r.state, r.round, r.sessionId])).toEqual([
       ['create_issues', 'pending', 2, sessionId], ['discard', 'pending', 2, sessionId], ['enrich_project', 'pending', 2, sessionId], ['new_project', 'pending', 2, sessionId]
@@ -197,7 +199,7 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     ])
     expect(JSON.parse(rows.find(r => r.kind === 'create_issues')!.payload).teamKey).toBe('ACM')
     expect(JSON.parse(rows[0]!.axes)).toEqual(axes)
-    // The research document was not attached, so the tool attached it.
+    // create_doc attached the research document to the session.
     const attached = await createSessionRepository(db).artifacts(sessionId)
     expect(attached).toEqual([expect.objectContaining({ kind: 'document', documentId: docId })])
     expect(events.at(-1)).toMatchObject({ scope: 'ideas', ideaId })
@@ -207,10 +209,9 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     expect(read.proposals).toHaveLength(4)
   })
 
-  it('does not attach a research document twice', async () => {
+  it('does not attach a research document twice: create_doc attached it, submitting adds nothing', async () => {
     const client = await connectMcp(app.mcp, token)
     const docId = await research(client)
-    expect((await client.call('attach_artifact', { kind: 'document', document: docId })).isError).toBe(false)
     expect((await submit(client, { researchDocumentId: docId, answer: 'Yes.', proposals: [discardProposal()] })).isError).toBe(false)
     expect(await createSessionRepository(db).artifacts(sessionId)).toHaveLength(1)
   })
@@ -277,6 +278,21 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     expect((await idea()).state).toBe('evaluating')
   })
 
+  it('refuses an enrich of a guidance document, or of an existing document under another kind (backlog A4)', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    const guidance = (await json(await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId }))).id
+    const enrichOne = (document: Record<string, unknown>) => submit(client, { researchDocumentId: docId, answer: 'Yes.', proposals: [proposal('enrich_project', { projectId, documents: [document] })] })
+
+    const onGuidance = await enrichOne({ documentId: guidance, title: 'Rules', kind: 'note', body: 'Be long' })
+    expect(onGuidance.isError).toBe(true)
+    expect(onGuidance.text).toContain('guidance')
+    const otherKind = await enrichOne({ documentId: specId, title: 'Board spec', kind: 'note', body: 'x' })
+    expect(otherKind.isError).toBe(true)
+    expect(otherKind.text).toContain('is a spec')
+    expect(await stored()).toEqual([])
+  })
+
   it('refuses a research document that is not a workspace-level research document the agent wrote in this evaluation', async () => {
     const client = await connectMcp(app.mcp, token)
     const submitWith = async (researchDocumentId: string) => submit(client, { researchDocumentId, answer: 'Yes.', proposals: [discardProposal()] })
@@ -289,6 +305,31 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     await db.update(agentSessions).set({ createdAt: Date.now() + 60_000 }).where(eq(agentSessions.id, sessionId))
     expect((await submitWith(docId)).text).toContain('one you created in this evaluation')
     expect(await stored()).toEqual([])
+  })
+
+  it('attaches a research document to the evaluation session that creates it, at once (backlog A1)', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    expect(await createSessionRepository(db).artifacts(sessionId)).toEqual([expect.objectContaining({ kind: 'document', documentId: docId })])
+  })
+
+  it('refuses another concurrent evaluation\'s research document, even attached, and leaves it to its own evaluation (backlog A1)', async () => {
+    const otherIdea = await newIdea('evaluating', 1, 'Offline mode')
+    const other = await sessionOf('evaluation', { idea: otherIdea })
+    const client = await connectMcp(app.mcp, token)
+    const otherClient = await connectMcp(app.mcp, other.token)
+    const theirs = await research(otherClient, 'Research: offline mode')
+
+    const taken = await submit(client, { researchDocumentId: theirs, answer: 'Yes.', proposals: [discardProposal()] })
+    expect(taken.isError).toBe(true)
+    expect(taken.text).toContain('one you created in this evaluation')
+    // Attaching it to this session first changes nothing: it belongs to the session that created it.
+    expect((await client.call('attach_artifact', { kind: 'document', document: theirs })).isError).toBe(false)
+    expect((await submit(client, { researchDocumentId: theirs, answer: 'Yes.', proposals: [discardProposal()] })).isError).toBe(true)
+    expect(await stored()).toEqual([])
+
+    const own = await submit(otherClient, { researchDocumentId: theirs, answer: 'Yes.', proposals: [discardProposal()] })
+    expect(own.isError, own.text).toBe(false)
   })
 
   it('refuses a second submission, keeping the first', async () => {

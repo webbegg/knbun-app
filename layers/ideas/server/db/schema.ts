@@ -32,6 +32,11 @@ export const ideas = sqliteTable('ideas', {
   round: integer('round').notNull().default(0),
   /** A project S11's Reopen keeps among the candidates until a session starts. */
   forcedProjectId: text('forced_project_id').references(() => projects.id, { onDelete: 'set null' }),
+  /**
+   * The candidate project ids (JSON array) the open evaluation started with, so every run of it,
+   * after a restart too, gets the same briefing; null when no evaluation is open (backlog A2).
+   */
+  candidateProjectIds: text('candidate_project_ids'),
   /** The proposal a reply run is about, while one runs (S9); decisions are refused meanwhile. */
   replyingProposalId: text('replying_proposal_id').references((): AnySQLiteColumn => ideaProposals.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at'),

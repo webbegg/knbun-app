@@ -1,0 +1,1 @@
+ALTER TABLE `ideas` ADD `candidate_project_ids` text;

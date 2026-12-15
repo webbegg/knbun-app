@@ -7,7 +7,7 @@ import { getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
 import { createDoc, getDoc, updateDoc } from '#layers/docs/server/usecases/docs'
 import { isFinalSessionState } from '#layers/agents/shared/sessions'
 import { DESCRIPTION_MAX } from '#layers/issues/shared/domain'
-import { PAYLOAD_INPUTS } from '../../shared/proposals'
+import { enrichTargetProblem, PAYLOAD_INPUTS } from '../../shared/proposals'
 import type { AppliedItem, ProposalPayload } from '../../shared/proposals'
 import { nextIdeaState } from '../../shared/ideas'
 import type { IdeaStart, StoredProposal } from '../domain/ports'
@@ -90,6 +90,10 @@ const check = Effect.fn('ideas.checkProposal')(function* (
         if (current.projectId !== projectId || (base !== null && current.version !== base)) {
           return yield* stale('The document changed since you read it; reload')
         }
+        const problem = enrichTargetProblem(current, document.kind)
+        if (problem !== null) {
+          return yield* new Invalid({ message: problem })
+        }
       }
       return
     }
@@ -165,6 +169,10 @@ const applyItem = Effect.fn('ideas.applyItem')(function* (
       return yield* Effect.die('a discard has no item to apply')
   }
 })
+
+/** Whether an apply failure is a document moving on after the checks (a version conflict, or gone): stale, not a failure. */
+const movedOn = (kind: StoredProposal['kind'], error: unknown) =>
+  kind === 'enrich_project' && (error instanceof Conflict || error instanceof NotFound)
 
 /** How many items accepting has to apply, in order. */
 const itemCount = (kind: StoredProposal['kind'], payload: ProposalPayload) => {
@@ -317,6 +325,12 @@ export const acceptProposal = Effect.fn('ideas.accept')(function* (
         const error = Cause.squash(result.cause)
         yield* ideas.recordProgress(proposalId, { applied, applyError: plainReason(error), edited: wasEdited, ...wasEdited && { payload } })
         yield* announceIdea(workspace.id, ideaId)
+        if (movedOn(proposal.kind, error)) {
+          // A document changed or went away after the checks passed (L68(c)): the same answer
+          // the checks give, with what was already written kept for the retry.
+          const what = error instanceof NotFound ? 'A document or its project no longer exists' : 'The document changed since you read it'
+          return yield* stale(`${what}; reload${applied.length === 0 ? '' : ` (${applied.length} of ${itemCount(proposal.kind, payload)} already applied)`}`)
+        }
         return yield* conflict(
           `${applied.length === 0 ? 'Nothing could be applied' : `Only part of it was applied (${applied.length} of ${itemCount(proposal.kind, payload)})`}: ${plainReason(error)}. Accept again to retry what is missing.`,
           'ApplyFailed'

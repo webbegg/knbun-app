@@ -4,9 +4,8 @@ import { getProject } from '#layers/projects/server/usecases/projects'
 import { getWorkspaceShell } from '#layers/workspace/server/usecases/workspace'
 import { getDoc } from '#layers/docs/server/usecases/docs'
 import { AgentSessions } from '#layers/agents/server/domain/ports'
-import { attachSessionArtifact } from '#layers/agents/server/usecases/sessions'
 import { IDEA_SEARCH_MAX } from '../../shared/domain'
-import { ReviseProposalPayload, SettleProposalPayload, SubmitProposalsPayload } from '../../shared/proposals'
+import { enrichTargetProblem, ReviseProposalPayload, SettleProposalPayload, SubmitProposalsPayload } from '../../shared/proposals'
 import type { ProposalInput, ProposalPayload } from '../../shared/proposals'
 import { Ideas } from '../domain/ports'
 import type { IdeaStart, NewMessage, NewProposal } from '../domain/ports'
@@ -57,6 +56,10 @@ const validate = Effect.fn('ideas.validateProposal')(function* (agentId: string,
         if (existing.projectId !== projectId) {
           return yield* refuse(`Document ${document.documentId} does not belong to project ${projectId}`)
         }
+        const problem = enrichTargetProblem(existing, document.kind)
+        if (problem !== null) {
+          return yield* refuse(problem)
+        }
         withBases.push({ ...document, baseVersion: existing.version })
       }
       return stored({ projectId, documents: withBases })
@@ -77,8 +80,8 @@ const validate = Effect.fn('ideas.validateProposal')(function* (agentId: string,
 
 /**
  * `submit_proposals` (M4 S5, D12), called by an idea's evaluation session acting as `agentId`:
- * validates the arguments, the research document (a workspace-level `research` document the
- * agent created after the session started, attached to the session if it is not yet) and each
+ * validates the arguments, the research document (a workspace-level `research` document this
+ * evaluation created with `create_doc`, which attached it to the session) and each
  * proposal; then stores them as `pending` with the idea's current round, sets the idea's
  * `answer` and `research_doc_id` and moves it to `proposed`. Refused unless the idea is still
  * `evaluating`, so a second submission is.
@@ -103,7 +106,10 @@ export const submitProposals = Effect.fn('ideas.submitProposals')(function* (age
   if (research.kind !== 'research' || research.projectId !== null) {
     return yield* refuse('The research document must be a workspace-level document of kind research')
   }
-  if (research.createdBy?.id !== agentId || research.createdAt < record.createdAt) {
+  // `create_doc` attaches a document to the evaluation that creates it, so the first session it
+  // was attached to is its own: another concurrent evaluation's document is refused (backlog A1).
+  if (research.createdBy?.id !== agentId || research.createdAt < record.createdAt
+    || (yield* sessions.firstSessionWithDocument(research.id)) !== session.sessionId) {
     return yield* refuse('The research document must be one you created in this evaluation')
   }
   const proposals: NewProposal[] = []
@@ -111,9 +117,6 @@ export const submitProposals = Effect.fn('ideas.submitProposals')(function* (age
     proposals.push(yield* validate(agentId, slug, proposal))
   }
 
-  if (!(yield* sessions.artifacts(session.sessionId)).some(a => a.documentId === research.id)) {
-    yield* attachSessionArtifact(session.sessionId, agentId, slug, { kind: 'document', document: research.id, title: research.title })
-  }
   const at = yield* Clock.currentTimeMillis
   if (!(yield* ideas.submitProposals(session.ideaId, { sessionId: session.sessionId, answer: data.answer, researchDocId: research.id, proposals, at }))) {
     return yield* new Conflict({ message: 'This idea already has proposals, or its evaluation is not running; nothing was stored', reason: 'ProposalsSubmitted' })

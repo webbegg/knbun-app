@@ -41,6 +41,21 @@ const Changes = Schema.Array(bounded(1, CHANGE_MAX, 'change')).check(
 /** The documents an `enrich_project` writes: kinds an agent may propose (spec | decision | note | research). */
 export const ENRICH_DOC_KINDS = ['spec', 'decision', 'note', 'research'] as const
 
+/**
+ * Why an `enrich_project` may not update an existing document, or null when it may: guidance
+ * changes only when a person keeps a correction (D21), and an update keeps the document's kind
+ * (what the person approves is what is written).
+ */
+export function enrichTargetProblem(target: { id: string, kind: string }, proposedKind: string): string | null {
+  if (target.kind === 'guidance') {
+    return `Document ${target.id} is a guidance document: guidance changes only when a person keeps a correction, never through a proposal`
+  }
+  if (target.kind !== proposedKind) {
+    return `Document ${target.id} is a ${target.kind}, not a ${proposedKind}: an update keeps the document's kind`
+  }
+  return null
+}
+
 const EnrichDocument = Schema.Struct({
   /** The existing document to update, or null for a new one. */
   documentId: Schema.NullOr(Schema.String),

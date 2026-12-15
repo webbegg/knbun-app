@@ -15,6 +15,8 @@ import { agentSessions } from '#layers/agents/server/db/schema'
 import { createSessionRepository } from '#layers/agents/server/infrastructure/session-repository'
 import { ideaProposals, ideas } from '../db/schema'
 import { retryEvaluations } from './evaluation'
+import { acceptProposal } from './decide'
+import { Docs } from '#layers/docs/server/domain/ports'
 
 // Deciding proposals (M4 S6) through the whole app: the HTTP endpoints, the real use-cases of
 // docs, issues and projects, over a throwaway database. Proposals are stored directly.
@@ -223,6 +225,57 @@ describe('deciding proposals (S6)', () => {
       const fine = await accept(id, proposals[0]!, { baseVersions: { [docId]: 2 } })
       expect(fine.status).toBe(200)
       expect(await doc(docId)).toMatchObject({ body: 'Proposed spec', version: 3 })
+    })
+
+    it('refuses to write a guidance document: guidance changes only through Keep (backlog A4)', async () => {
+      const guidance = (await (await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId })).json()).id
+      const { id, proposals } = await seed([enrich([existing({ documentId: guidance, title: 'Rules', kind: 'note', body: 'Be long' })])])
+
+      const response = await accept(id, proposals[0]!)
+
+      expect(response.status).toBe(400)
+      expect((await json(response)).statusMessage).toContain('guidance')
+      expect(await doc(guidance)).toMatchObject({ body: 'Be brief', version: 1 })
+      expect((await row(proposals[0]!)).state).toBe('pending')
+    })
+
+    it('refuses an existing document under another kind than its own, stored or edited (backlog A4)', async () => {
+      const stored = await seed([enrich([existing({ kind: 'note' })])])
+      const response = await accept(stored.id, stored.proposals[0]!)
+      expect(response.status).toBe(400)
+      expect((await json(response)).statusMessage).toContain('is a spec')
+
+      const fine = await seed([enrich([existing()])])
+      const edited = await accept(fine.id, fine.proposals[0]!, { edits: { documents: [{ documentId: docId, title: 'Spec', kind: 'decision', body: 'x' }] } })
+      expect(edited.status).toBe(400)
+      expect(await doc(docId)).toMatchObject({ kind: 'spec', body: 'Old spec', version: 1 })
+    })
+
+    it('gives 409 ProposalStale, not ApplyFailed, when a document changes between the check and the write (backlog A5)', async () => {
+      const { id, proposals } = await seed([enrich([fresh(), existing()])])
+      // Someone saves the spec after the checks passed, just before the proposal writes it.
+      const result = await app.runtime.runPromise(Effect.gen(function* () {
+        const docs = yield* Docs
+        let bumped = false
+        const racing = new Proxy(docs, {
+          get: (target, method) => method !== 'update'
+            ? target[method as keyof typeof target]
+            : (...args: Parameters<typeof target.update>) => Effect.suspend(() => {
+                if (bumped) return target.update(...args)
+                bumped = true
+                return Effect.promise(() => db.run(sql`UPDATE documents SET version = version + 1, body = 'Someone else' WHERE id = ${docId}`)).pipe(Effect.andThen(target.update(...args)))
+              })
+        })
+        return yield* Effect.result(acceptProposal(ana.id, 'acme', id, proposals[0]!, {}).pipe(Effect.provideService(Docs, racing)))
+      }).pipe(Effect.provide(liveUpdatesOn(null))) as never) as { _tag: string, failure?: { reason?: string, message?: string } }
+
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'ProposalStale' } })
+      expect(result.failure?.message).toContain('changed since you read it')
+      expect(await doc(docId)).toMatchObject({ body: 'Someone else' })
+      // What was applied before it is recorded, so a retry applies only what is missing.
+      const pending = await row(proposals[0]!)
+      expect(pending.state).toBe('pending')
+      expect(JSON.parse(pending.applied!).items).toHaveLength(1)
     })
 
     it('gives 409 ProposalStale for a missing project or document', async () => {
