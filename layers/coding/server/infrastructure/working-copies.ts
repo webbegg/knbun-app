@@ -149,12 +149,16 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
       try {
         return await git(copy.path, ['-c', 'core.fsmonitor=false', '-c', 'diff.external=', '--literal-pathspecs', `--git-dir=${gitDir}`, `--work-tree=${copy.path}`, ...args], { ...options, env: { ...isolated, ...options.env } })
       } catch (error) {
-        // A git stopped on timeout can't remove the index lock it held, and every later git on
-        // the working copy would fail on it. Only knbun runs git here (the sandbox can't write
-        // the checkout), one at a time per working copy, so the lock is the stopped git's.
+        // A git stopped on timeout can't remove the locks it held (the index; a commit's HEAD and
+        // branch), and every later git on the working copy would fail on them. Only knbun runs
+        // git here (the sandbox can't write the checkout), one at a time per working copy, and
+        // the branch is this copy's alone, so the locks are the stopped git's.
         // (A git stopped for its output's size is not this: its read took no lock.)
         const failure = error as { killed?: boolean, code?: unknown }
-        if (failure.killed && failure.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') await rm(join(gitDir, 'index.lock'), { force: true })
+        if (failure.killed && failure.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          const locks = [join(gitDir, 'index.lock'), join(gitDir, 'HEAD.lock'), join(checkoutPath, '.git', 'refs', 'heads', `${copy.branch}.lock`)]
+          await Promise.all(locks.map(lock => rm(lock, { force: true })))
+        }
         throw error
       }
     })
@@ -277,14 +281,15 @@ export function makeWorkingCopies(config: WorkingCopiesConfig = {}): WorkingCopi
 
     gitDir: gitDirOf,
 
-    remove: (checkoutPath, copy) => Effect.promise(async () => {
+    // After every git already queued on the copy (a diff or commit in flight), never beside one.
+    remove: (checkoutPath, copy) => Effect.promise(() => oneAtATime(gitDirOf(checkoutPath, copy), async () => {
       if (existsSync(checkoutPath)) {
         await git(checkoutPath, ['worktree', 'remove', '--force', copy.path]).catch(() => undefined)
         await git(checkoutPath, ['worktree', 'prune']).catch(() => undefined)
         await git(checkoutPath, ['branch', '-D', copy.branch]).catch(() => undefined)
       }
       await rm(copy.path, { recursive: true, force: true })
-    }).pipe(
+    })).pipe(
       // Logged, never raised: the session is over either way, and a copy left on disk must not
       // keep its issue from another coding session.
       Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logError(`[coding] could not delete the working copy ${copy.path}`, cause))

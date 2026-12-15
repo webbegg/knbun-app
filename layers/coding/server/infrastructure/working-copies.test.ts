@@ -189,6 +189,18 @@ exec ${realGit} "$@"
     expect((await Effect.runPromise(copies().diff(checkoutPath, copy))).totals.files).toBe(1)
   })
 
+  it('removes the HEAD and branch locks a commit stopped on timeout left, so Open PR can be pressed again (review)', async () => {
+    const { copy, checkoutPath } = await freshCopy()
+    writeFileSync(join(copy.path, 'README.md'), 'hello\nworld\n')
+    const branchLock = join(checkoutPath, '.git', 'refs', 'heads', `${copy.branch}.lock`)
+    const slow = gitWrapper(`case "$args" in *" commit "*) : > "$d/HEAD.lock"; : > "${branchLock}"; exec sleep 30;; esac`, 500)
+    const author = { name: 'Ana', email: 'ana@example.com' }
+    await Effect.runPromise(Effect.flip(slow.commit(checkoutPath, copy, { title: 't', body: '', author })))
+    expect(existsSync(join(checkoutPath, '.git', 'worktrees', 'abc123ff', 'HEAD.lock'))).toBe(false)
+    expect(existsSync(branchLock)).toBe(false)
+    expect(await Effect.runPromise(copies().commit(checkoutPath, copy, { title: 't', body: '', author }))).toEqual({ type: 'committed' })
+  })
+
   /** A git on PATH that runs `script` (sh, `$d` the --git-dir, `$args` the arguments) before the real git. */
   function gitWrapper(script: string, timeoutMs: number) {
     const bin = join(root, `bin-${Math.random().toString(36).slice(2)}`)
