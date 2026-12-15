@@ -106,13 +106,16 @@ export const queueAccess = (state: QueueState, userId: string | null): QueueAcce
  * This tab's queue joined with what storage now holds, for the first write after storage refused
  * some: storage's order first, then the notes only this tab has. This tab's copy wins for a key both
  * hold. `removed` are the keys this tab sent or deleted meanwhile: storage still has them, and they
- * must not come back. Notes of another owner are not merged in (they are not this user's to send),
- * so this tab's queue replaces them. The result may go over `QUEUE_MAX`: a merge never drops a
- * note, and `addNote` refuses new ones until the queue is back under the cap.
+ * must not come back. A queue holds one owner's notes: when storage holds another account's notes,
+ * this tab's (if it has none) leave them as they are, and otherwise there is no merge (`null`): the
+ * caller keeps its notes in memory and never writes over the other account's. The result may go
+ * over `QUEUE_MAX`: a merge never drops a note, and `addNote` refuses new ones until the queue is
+ * back under the cap.
  */
-export function mergeQueues(memory: QueueState, stored: QueueState, removed: ReadonlySet<string>): QueueState {
+export function mergeQueues(memory: QueueState, stored: QueueState, removed: ReadonlySet<string>): QueueState | null {
   const owner = memory.owner ?? stored.owner
   const sameOwner = memory.owner === undefined || stored.owner === undefined || memory.owner === stored.owner
+  if (!sameOwner && stored.items.length > 0) return memory.items.length === 0 ? stored : null
   if (!sameOwner) return memory
   const mine = new Map(memory.items.map(item => [item.clientKey, item]))
   const kept = stored.items.filter(item => !removed.has(item.clientKey)).map(item => mine.get(item.clientKey) ?? item)

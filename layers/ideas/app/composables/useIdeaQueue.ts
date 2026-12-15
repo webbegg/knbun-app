@@ -16,6 +16,11 @@ import type { NoteDraft, QueuedNote, QueueState, SendResult } from '#layers/idea
 // who loads it.
 
 const IN_FLIGHT_MESSAGE = 'This note is being sent right now. Save it again in a moment.'
+/**
+ * How long a request that never answers still counts as out. After that its note can be edited and
+ * sent again; it keeps its key, so knbun never stores it twice.
+ */
+const IN_FLIGHT_MAX_MS = 3 * SEND_TIMEOUT_MS
 
 interface QueueStore {
   view: { state: QueueState, draining: boolean, /** Storage refused the last write: the note lives only in this tab. */ unsaved: boolean }
@@ -52,7 +57,8 @@ function createStore(slug: string): QueueStore {
   const userId = () => session.user.value?.id ?? null
   /**
    * The notes with a request still out, counted per key: editing one would race with its removal.
-   * A request leaves only when it settles, even after the drain gave up on it at the timeout.
+   * A request leaves when it settles, even after the drain gave up on it at the timeout, or at the
+   * latest after `IN_FLIGHT_MAX_MS`: one that never settles must not lock its note for good.
    */
   const inFlight = new Map<string, number>()
   let running: Promise<void> | null = null
@@ -69,6 +75,12 @@ function createStore(slug: string): QueueStore {
       return
     }
     const toWrite = view.unsaved ? mergeQueues(changed, loadQueue(storage, slug), removed) : changed
+    // Storage holds another account's notes: never write over them, keep this tab's in memory.
+    if (toWrite === null) {
+      view.state = changed
+      view.unsaved = true
+      return
+    }
     if (saveQueue(storage, slug, toWrite)) {
       view.state = toWrite
       view.unsaved = false
@@ -107,11 +119,21 @@ function createStore(slug: string): QueueStore {
   const send = async (item: QueuedNote): Promise<SendResult> => {
     const key = item.clientKey
     inFlight.set(key, (inFlight.get(key) ?? 0) + 1)
+    let left = false
+    const leave = () => {
+      if (left) return
+      left = true
+      const count = (inFlight.get(key) ?? 1) - 1
+      if (count > 0) inFlight.set(key, count)
+      else inFlight.delete(key)
+    }
     let timedOut = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let release: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<SendResult>((resolve) => {
       timer = setTimeout(() => {
         timedOut = true
+        release = setTimeout(leave, IN_FLIGHT_MAX_MS - SEND_TIMEOUT_MS)
         resolve({ kind: 'network' })
       }, SEND_TIMEOUT_MS)
     })
@@ -123,9 +145,8 @@ function createStore(slug: string): QueueStore {
         return resultOfFailure(cause)
       }
     })().then((result) => {
-      const left = (inFlight.get(key) ?? 1) - 1
-      if (left > 0) inFlight.set(key, left)
-      else inFlight.delete(key)
+      clearTimeout(release)
+      leave()
       // The drain gave up on this request at the timeout, but it still landed: fold in its answer (a success removes the note).
       if (timedOut) update(state => sendResult(state, key, result))
       return result
@@ -146,6 +167,8 @@ function createStore(slug: string): QueueStore {
       for (let item = next(view.state); item !== null && !tried.has(item.clientKey); item = next(view.state)) {
         // Another account's notes are private: send nothing, keep them.
         if (isForeign(view.state, userId())) break
+        // A note whose earlier request is still out (abandoned at the timeout) is sent again with the
+        // same key: knbun stores it once, and a dead request never holds the queue.
         const key = item.clientKey
         tried.add(key)
         const result = await send(item)
