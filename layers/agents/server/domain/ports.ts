@@ -123,6 +123,8 @@ export interface SessionRepository {
   addArtifact(id: string, artifact: { id: string, kind: ArtifactKind, url: string | null, issue: string | null, documentId: string | null, title: string | null, createdAt: number }, max: number): Promise<'added' | 'closed' | 'full'>
   activities(id: string): Promise<SessionActivity[]>
   artifacts(id: string): Promise<SessionArtifact[]>
+  /** The session a document was first attached to, if any: the evaluation that created it (M4, backlog A1). */
+  firstSessionWithDocument(documentId: string): Promise<string | undefined>
 
   // Server sessions' runs (M3 S5).
 

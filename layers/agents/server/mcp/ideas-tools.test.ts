@@ -197,7 +197,7 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     ])
     expect(JSON.parse(rows.find(r => r.kind === 'create_issues')!.payload).teamKey).toBe('ACM')
     expect(JSON.parse(rows[0]!.axes)).toEqual(axes)
-    // The research document was not attached, so the tool attached it.
+    // create_doc attached the research document to the session.
     const attached = await createSessionRepository(db).artifacts(sessionId)
     expect(attached).toEqual([expect.objectContaining({ kind: 'document', documentId: docId })])
     expect(events.at(-1)).toMatchObject({ scope: 'ideas', ideaId })
@@ -207,10 +207,9 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     expect(read.proposals).toHaveLength(4)
   })
 
-  it('does not attach a research document twice', async () => {
+  it('does not attach a research document twice: create_doc attached it, submitting adds nothing', async () => {
     const client = await connectMcp(app.mcp, token)
     const docId = await research(client)
-    expect((await client.call('attach_artifact', { kind: 'document', document: docId })).isError).toBe(false)
     expect((await submit(client, { researchDocumentId: docId, answer: 'Yes.', proposals: [discardProposal()] })).isError).toBe(false)
     expect(await createSessionRepository(db).artifacts(sessionId)).toHaveLength(1)
   })
@@ -304,6 +303,31 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     await db.update(agentSessions).set({ createdAt: Date.now() + 60_000 }).where(eq(agentSessions.id, sessionId))
     expect((await submitWith(docId)).text).toContain('one you created in this evaluation')
     expect(await stored()).toEqual([])
+  })
+
+  it('attaches a research document to the evaluation session that creates it, at once (backlog A1)', async () => {
+    const client = await connectMcp(app.mcp, token)
+    const docId = await research(client)
+    expect(await createSessionRepository(db).artifacts(sessionId)).toEqual([expect.objectContaining({ kind: 'document', documentId: docId })])
+  })
+
+  it('refuses another concurrent evaluation\'s research document, even attached, and leaves it to its own evaluation (backlog A1)', async () => {
+    const otherIdea = await newIdea('evaluating', 1, 'Offline mode')
+    const other = await sessionOf('evaluation', { idea: otherIdea })
+    const client = await connectMcp(app.mcp, token)
+    const otherClient = await connectMcp(app.mcp, other.token)
+    const theirs = await research(otherClient, 'Research: offline mode')
+
+    const taken = await submit(client, { researchDocumentId: theirs, answer: 'Yes.', proposals: [discardProposal()] })
+    expect(taken.isError).toBe(true)
+    expect(taken.text).toContain('one you created in this evaluation')
+    // Attaching it to this session first changes nothing: it belongs to the session that created it.
+    expect((await client.call('attach_artifact', { kind: 'document', document: theirs })).isError).toBe(false)
+    expect((await submit(client, { researchDocumentId: theirs, answer: 'Yes.', proposals: [discardProposal()] })).isError).toBe(true)
+    expect(await stored()).toEqual([])
+
+    const own = await submit(otherClient, { researchDocumentId: theirs, answer: 'Yes.', proposals: [discardProposal()] })
+    expect(own.isError, own.text).toBe(false)
   })
 
   it('refuses a second submission, keeping the first', async () => {

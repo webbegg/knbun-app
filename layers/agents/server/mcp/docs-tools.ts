@@ -2,6 +2,7 @@ import { Effect, Layer, Schema } from 'effect'
 import { Toolkit } from 'effect/ai'
 import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
 import type { Events } from '#layers/core/server/realtime/service'
+import type { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import type { Workspaces } from '#layers/workspace/server/domain/ports'
 import type { Projects } from '#layers/projects/server/domain/ports'
 import type { Docs, DocsLimits, DocWriteLock } from '#layers/docs/server/domain/ports'
@@ -10,10 +11,12 @@ import { CreateDocPayload, DOC_KINDS, DOC_KIND_VALUES, effectiveGuidance, Update
 import type { DocFilter } from '#layers/docs/shared/domain'
 import { Invalid } from '#layers/core/shared/errors'
 import { AgentSessions } from '../domain/ports'
+import { attachSessionArtifact } from '../usecases/sessions'
 import { answer, decode, load, McpUser, optional, text, tool } from './tooling'
 
 /** What the document tools read and write through. */
 type DocsToolServices = Workspaces | Projects | Docs | DocsLimits | DocWriteLock | Events | AgentSessions
+  | Exclude<Effect.Services<ReturnType<typeof attachSessionArtifact>>, LiveUpdates>
 
 /** The lines of the server instructions about documents. */
 export const DOCS_INSTRUCTIONS = `Documents hold the team's specs, decisions, research, notes, pitches and guidance, for the workspace or for one project. Read guidance before you work: get_project lists the guidance that applies to a project (the project's wins where it conflicts with the workspace's), and get_doc reads one.
@@ -112,11 +115,16 @@ export const DocsToolsLive = DocsTools.toLayer(Effect.gen(function* () {
         parentId: args.parent?.trim()
       })
       // An idea's evaluation writes only its research document, at the workspace level (M4 D23).
-      if (sessionId !== null && (yield* (yield* AgentSessions).find(sessionId))?.kind === 'evaluation'
-        && (data.kind !== 'research' || (data.projectId ?? null) !== null)) {
+      const evaluation = sessionId !== null && (yield* (yield* AgentSessions).find(sessionId))?.kind === 'evaluation'
+      if (evaluation && (data.kind !== 'research' || (data.projectId ?? null) !== null)) {
         return yield* new Invalid({ message: 'In an idea\'s evaluation you may create only a research document at the workspace level (no project)' })
       }
-      return yield* createDoc(userId, slug, data)
+      const created = yield* createDoc(userId, slug, data)
+      if (evaluation) {
+        // Attached at once: the document belongs to this evaluation, and no other may submit it (backlog A1).
+        yield* attachSessionArtifact(sessionId, userId, slug, { kind: 'document', document: created.id, title: created.title })
+      }
+      return created
     })),
 
     update_doc: args => asUser(userId => Effect.gen(function* () {

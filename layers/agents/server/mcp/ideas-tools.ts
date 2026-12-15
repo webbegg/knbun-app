@@ -33,9 +33,9 @@ export const IdeasTools = Toolkit.make(
     title: 'Submit the evaluation\'s proposals',
     description: [
       'Ends your evaluation: stores 1 to 5 proposals for the person to decide (at most one discard) and the research\'s answer. Only inside an idea\'s evaluation session, once.',
-      'researchDocumentId: the research document you wrote (workspace level, kind research); it is attached to your session if it is not yet. answer: one sentence, at most 300 characters.',
+      'researchDocumentId: the research document you wrote with create_doc in this evaluation (workspace level, kind research); create_doc attached it to your session. answer: one sentence, at most 300 characters.',
       'Each proposal: { kind, why (one sentence, 1-300 characters), changes (1-6 strings of at most 200 characters), axes: { fit, evidence, effort, reversibility }, payload }. Each axis is { level: "low" | "medium" | "high", reason (1-200 characters) }. Give no score or total, and no other field.',
-      'kind and payload: enrich_project { projectId, documents: 1-3 x { documentId (an existing document of that project, or null for a new one), title, kind (spec | decision | note | research), body (Markdown, at most 50000 characters) } }; create_issues { projectId, teamKey, issues: 1-10 x { title (1-200), description (at most 10000) } }; new_project { name (1-100), description (at most 500), pitch (Markdown, at most 50000) }; discard { reason (1-500) }. A project is a name\'s id from the briefing or get_workspace\'s project; a team is its key.'
+      'kind and payload: enrich_project { projectId, documents: 1-3 x { documentId (an existing document of that project, never a guidance one, or null for a new one), title, kind (spec | decision | note | research; an existing document keeps its own), body (Markdown, at most 50000 characters) } }; create_issues { projectId, teamKey, issues: 1-10 x { title (1-200), description (at most 10000) } }; new_project { name (1-100), description (at most 500), pitch (Markdown, at most 50000) }; discard { reason (1-500) }. A project is a name\'s id from the briefing or get_workspace\'s project; a team is its key.'
     ].join('\n'),
     parameters: Schema.Struct({
       researchDocumentId: text('The id of your research document'),
