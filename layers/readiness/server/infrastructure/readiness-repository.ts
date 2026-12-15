@@ -1,20 +1,50 @@
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
 import { issues } from '#layers/issues/server/db/schema'
 import { teams, workflowStates } from '#layers/workspace/server/db/schema'
+import { documents } from '#layers/docs/server/db/schema'
 import type { Db } from '#layers/core/server/db/client'
 import type { ReadinessScores } from '../../shared/readiness'
-import type { ReadinessRecord, ReadinessRepository } from '../domain/ports'
-import { issueReadiness } from '../db/schema'
+import type { DescriptionProposalRecord, ReadinessRecord, ReadinessRepository } from '../domain/ports'
+import { issueDescriptionProposals, issueReadiness } from '../db/schema'
 
 const parseScores = (value: string | null): ReadinessScores | null => value === null ? null : JSON.parse(value) as ReadinessScores
 
 export function createReadinessRepository(db: Db): ReadinessRepository {
   const r = issueReadiness
+  const p = issueDescriptionProposals
+  const proposals = (where: ReturnType<typeof and>) => db.select({
+    id: p.id, issueId: p.issueId, sessionId: p.sessionId, docId: documents.id, docTitle: documents.title, baseDescription: p.baseDescription,
+    description: p.description, why: p.why, state: p.state, rejectReason: p.rejectReason, decidedBy: p.decidedBy, decidedAt: p.decidedAt, createdAt: p.createdAt
+  }).from(p).leftJoin(documents, eq(documents.id, p.researchDocId)).where(where).limit(1)
+    .then(([row]) => {
+      if (!row) {
+        return undefined
+      }
+      const { docId, docTitle, createdAt, ...rest } = row
+      return { ...rest, researchDoc: docId === null ? null : { id: docId, title: docTitle! }, createdAt: createdAt.getTime() } satisfies DescriptionProposalRecord
+    })
   return {
+    pendingProposal: issueId => proposals(and(eq(p.issueId, issueId), eq(p.state, 'pending'))),
+
+    findProposal: (issueId, id) => proposals(and(eq(p.issueId, issueId), eq(p.id, id))),
+
+    async replacePendingProposal(issueId, { id, sessionId, researchDocId, baseDescription, description, why, at }) {
+      await db.batch([
+        db.delete(p).where(and(eq(p.issueId, issueId), eq(p.state, 'pending'))),
+        db.insert(p).values({ id, issueId, sessionId, researchDocId, baseDescription, description, why, createdAt: new Date(at) })
+      ])
+    },
+
+    async decideProposal(id, { state, decidedBy, at, rejectReason = null }) {
+      const rows = await db.update(p).set({ state, decidedBy, decidedAt: at, rejectReason })
+        .where(and(eq(p.id, id), eq(p.state, 'pending'))).returning({ id: p.id })
+      return rows.length === 1
+    },
+
     async issueForScoring(issueId) {
       const [row] = await db.select({
         issueId: issues.id, workspaceId: teams.workspaceId, teamId: teams.id, teamKey: teams.key, number: issues.number,
-        title: issues.title, description: issues.description, stateType: workflowStates.type, deletedAt: issues.deletedAt
+        title: issues.title, description: issues.description, stateType: workflowStates.type, deletedAt: issues.deletedAt, updatedAt: issues.updatedAt
       }).from(issues)
         .innerJoin(teams, eq(teams.id, issues.teamId))
         .innerJoin(workflowStates, eq(workflowStates.id, issues.stateId))
@@ -22,8 +52,8 @@ export function createReadinessRepository(db: Db): ReadinessRepository {
       if (!row) {
         return undefined
       }
-      const { deletedAt, ...rest } = row
-      return { ...rest, deleted: deletedAt !== null }
+      const { deletedAt, updatedAt, ...rest } = row
+      return { ...rest, deleted: deletedAt !== null, updatedAt: updatedAt.getTime() }
     },
 
     async pendingIssues(limit) {

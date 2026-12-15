@@ -3,7 +3,9 @@ import { HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
 import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { READINESS_FIELDS, READINESS_VERDICTS, ReadinessScores } from './readiness'
-import { READINESS_STATES } from './domain'
+import { DESCRIPTION_PROPOSAL_STATES, READINESS_STATES } from './domain'
+import { DESCRIPTION_MAX } from '#layers/issues/shared/domain'
+import { CreatedServerSession } from '#layers/agents/shared/sessions'
 
 /** An issue's readiness as people read it (M5 S3, S4). */
 export const ReadinessView = Schema.Struct({
@@ -28,7 +30,43 @@ export type ReadinessView = typeof ReadinessView.Type
 export const TeamVerdicts = Schema.Record(Schema.String, Schema.Literals(READINESS_VERDICTS))
 export type TeamVerdicts = typeof TeamVerdicts.Type
 
+/** A research session's proposed description, as people decide it (M5 S5). */
+export const DescriptionProposalView = Schema.Struct({
+  id: Schema.String,
+  state: Schema.Literals(DESCRIPTION_PROPOSAL_STATES),
+  description: Schema.String,
+  why: Schema.String,
+  /** The description it was written against: accepting needs the issue's to be the same. */
+  baseDescription: Schema.String,
+  researchDoc: Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  sessionId: Schema.NullOr(Schema.String),
+  createdAt: Schema.Number
+})
+export type DescriptionProposalView = typeof DescriptionProposalView.Type
+
+export const WHY_MAX = 300
+export const REJECT_REASON_MAX = 500
+
+/** What `propose_description` takes (the agent's raw arguments, decoded by the readiness layer). */
+export const ProposeDescriptionPayload = Schema.Struct({
+  researchDocumentId: Schema.String,
+  description: Schema.String.check(Schema.isMaxLength(DESCRIPTION_MAX, { message: `description: at most ${DESCRIPTION_MAX} characters` })),
+  why: Schema.Trim.check(
+    Schema.isMinLength(1, { message: 'why: write one sentence' }),
+    Schema.isMaxLength(WHY_MAX, { message: `why: at most ${WHY_MAX} characters` })
+  )
+})
+
+/** Accepting: `description` given means the person edited it first (state `edited`). */
+export const AcceptDescriptionPayload = Schema.Struct({
+  description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(DESCRIPTION_MAX, { message: `Use at most ${DESCRIPTION_MAX} characters` })))
+})
+export const RejectDescriptionPayload = Schema.Struct({
+  reason: Schema.optionalKey(Schema.Trim.check(Schema.isMaxLength(REJECT_REASON_MAX, { message: `Use at most ${REJECT_REASON_MAX} characters` })))
+})
+
 const issue = { slug: Schema.String, identifier: Schema.String }
+const proposal = { ...issue, proposalId: Schema.String }
 const team = { slug: Schema.String, teamKey: Schema.String }
 
 /**
@@ -44,5 +82,18 @@ export class ReadinessApi extends HttpApiGroup.make('readiness').add(
    * for the job; a reached budget or an unusable answer shows as the reason.
    */
   HttpApiEndpoint.post('check', '/api/workspaces/:slug/issues/:identifier/readiness', { params: issue, success: ReadinessView }),
-  HttpApiEndpoint.get('team', '/api/workspaces/:slug/teams/:teamKey/readiness', { params: team, success: TeamVerdicts })
+  HttpApiEndpoint.get('team', '/api/workspaces/:slug/teams/:teamKey/readiness', { params: team, success: TeamVerdicts }),
+  /**
+   * "Research this" (M5 S5): owners and admins, only while the verdict is `needsInfo` (409
+   * `NotBelowGate`). Starts M3's research session on the issue; M3's refusals apply.
+   */
+  HttpApiEndpoint.post('research', '/api/workspaces/:slug/issues/:identifier/readiness/research', { params: issue, success: CreatedServerSession }),
+  /** The issue's pending description proposal, or null; anyone who can see the issue. */
+  HttpApiEndpoint.get('proposal', '/api/workspaces/:slug/issues/:identifier/readiness/proposal', { params: issue, success: Schema.NullOr(DescriptionProposalView) }),
+  /**
+   * Writes the proposed (or edited) description as the approver (owners and admins), only if
+   * the issue's description is still the proposal's base (409 `ProposalStale`).
+   */
+  HttpApiEndpoint.post('accept', '/api/workspaces/:slug/issues/:identifier/readiness/proposal/:proposalId/accept', { params: proposal, payload: AcceptDescriptionPayload, success: DescriptionProposalView }),
+  HttpApiEndpoint.post('reject', '/api/workspaces/:slug/issues/:identifier/readiness/proposal/:proposalId/reject', { params: proposal, payload: RejectDescriptionPayload, success: DescriptionProposalView })
 ).middleware(JsonBody).middleware(Authentication) {}

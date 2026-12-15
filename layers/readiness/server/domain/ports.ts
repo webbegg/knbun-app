@@ -1,7 +1,7 @@
 import { Context } from 'effect'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { ReadinessScores, ReadinessVerdict } from '../../shared/readiness'
-import type { ReadinessState } from '../../shared/domain'
+import type { DescriptionProposalState, ReadinessState } from '../../shared/domain'
 import type { WorkflowStateType } from '#layers/workspace/shared/domain'
 
 /** An issue's readiness as stored (M5 S2). */
@@ -41,10 +41,45 @@ export interface IssueForScoring {
   stateType: WorkflowStateType
   /** In the trash: never scored. */
   deleted: boolean
+  /** When the issue last changed (epoch ms): a research session's proposal needs it unchanged since the session started. */
+  updatedAt: number
+}
+
+/** A research session's proposed description for an issue (M5 S5). */
+export interface DescriptionProposalRecord {
+  id: string
+  issueId: string
+  sessionId: string | null
+  researchDoc: { id: string, title: string } | null
+  baseDescription: string
+  description: string
+  why: string
+  state: DescriptionProposalState
+  rejectReason: string | null
+  decidedBy: string | null
+  decidedAt: number | null
+  createdAt: number
+}
+
+export interface NewDescriptionProposal {
+  id: string
+  sessionId: string
+  researchDocId: string
+  baseDescription: string
+  description: string
+  why: string
+  at: number
 }
 
 /** Readiness rows, one per issue, beside it (M5 S2, D4). */
 export interface ReadinessRepository {
+  /** The issue's pending description proposal, if any (at most one). */
+  pendingProposal(issueId: string): Promise<DescriptionProposalRecord | undefined>
+  findProposal(issueId: string, id: string): Promise<DescriptionProposalRecord | undefined>
+  /** Stores the proposal as the issue's pending one, in one batch dropping a pending one it replaces. */
+  replacePendingProposal(issueId: string, proposal: NewDescriptionProposal): Promise<void>
+  /** Decides a pending proposal; false when it is no longer pending. */
+  decideProposal(id: string, decision: { state: 'accepted' | 'edited' | 'rejected', decidedBy: string, at: number, rejectReason?: string | null }): Promise<boolean>
   issueForScoring(issueId: string): Promise<IssueForScoring | undefined>
   /** Issues with a check waiting, oldest request first, at most `limit`. */
   pendingIssues(limit: number): Promise<string[]>
