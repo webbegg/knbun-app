@@ -32,6 +32,8 @@ import { IdeaWork } from '../infrastructure/idea-work'
 import { RETRY_AFTER_FAILURE_MS, RETRY_AFTER_START_MS } from '../../shared/evaluation-outcome'
 import { applyEvaluationEvent } from './evaluation-lifecycle'
 import { EVALUATION_PROMPT, retryEvaluations, startEvaluation } from './evaluation'
+import { deleteIdea } from './ideas'
+import { AgentSessions } from '#layers/agents/server/domain/ports'
 
 // An idea's evaluation (M4 S4) through the whole app: the real runner, hooks and /mcp, over
 // the scripted runtime. A scripted run acts as the agent by calling /mcp with its own token.
@@ -729,6 +731,45 @@ describe('idea evaluation (S4)', () => {
       expect(await db.select().from(ideas).where(eq(ideas.id, captured.id))).toEqual([])
       expect((await db.select().from(agentSessions).where(eq(agentSessions.id, session!.id)))[0]).toMatchObject({ state: 'error', summary: 'Revoked by Mia', runningSince: null, targetIdeaId: null })
       expect(await db.select().from(apiTokens).where(and(eq(apiTokens.sessionId, session!.id), isNull(apiTokens.revokedAt)))).toEqual([])
+    })
+
+    it('keeps the idea when its evaluation cannot be revoked, so no session runs on without it (backlog A3)', async () => {
+      evaluate = () => ({ messages: [init()], hang: true })
+      const captured = await capture()
+      await until(() => evaluationCalls().length === 1)
+      const [session] = await sessionsOf(captured.id)
+      await db.run(sql`CREATE TRIGGER no_revoke BEFORE UPDATE OF state ON agent_sessions WHEN NEW.state = 'error' BEGIN SELECT RAISE(ABORT, 'disk on fire'); END`)
+
+      const refused = await api('DELETE', `/ideas/${captured.id}`, undefined, mia)
+
+      expect(refused.status).toBeGreaterThanOrEqual(400)
+      expect(await db.select().from(ideas).where(eq(ideas.id, captured.id))).toHaveLength(1)
+      await db.run(sql`DROP TRIGGER no_revoke`)
+      expect((await api('DELETE', `/ideas/${captured.id}`, undefined, mia)).status).toBe(204)
+      await settledRun(session!.id)
+      expect(await db.select().from(ideas).where(eq(ideas.id, captured.id))).toEqual([])
+    })
+
+    it('keeps the idea when revoking loses every race (a typed failure, not only a defect), and the session runs on (backlog A3)', async () => {
+      evaluate = () => ({ messages: [init()], hang: true })
+      const captured = await capture()
+      await until(() => evaluationCalls().length === 1)
+      const [session] = await sessionsOf(captured.id)
+
+      // Every revoke finds the session moved on: `applyEvent` gives up with a Conflict.
+      const result = await run(Effect.gen(function* () {
+        const sessions = yield* AgentSessions
+        const moving = new Proxy(sessions, {
+          get: (target, method) => method === 'transition' ? () => Effect.succeed(false) : target[method as keyof typeof target]
+        })
+        return yield* Effect.result(deleteIdea(mia.id, 'acme', captured.id).pipe(Effect.provideService(AgentSessions, moving)))
+      })) as { _tag: string }
+
+      expect(result._tag).toBe('Failure')
+      expect(await db.select().from(ideas).where(eq(ideas.id, captured.id))).toHaveLength(1)
+      expect((await db.select().from(agentSessions).where(eq(agentSessions.id, session!.id)))[0]!.state).not.toBe('error')
+      expect((await api('DELETE', `/ideas/${captured.id}`, undefined, mia)).status).toBe(204)
+      await settledRun(session!.id)
     })
   })
 })

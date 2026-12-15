@@ -94,8 +94,14 @@ export const deleteIdea = Effect.fn('ideas.delete')(function* (actorId: string, 
   for (const open of (yield* ideas.sessionsOf(id)).filter(s => !isFinalSessionState(s.state))) {
     const record = yield* sessions.find(open.id)
     if (record) {
-      // A session that ended meanwhile is fine.
-      yield* Effect.ignore(revokeRecord(record, actorName))
+      // A session that ended meanwhile is fine; one still open after a failed revoke keeps the
+      // idea, so no evaluation runs on for an idea that is gone (backlog A3).
+      yield* revokeRecord(record, actorName).pipe(Effect.catch(error => Effect.gen(function* () {
+        const now = yield* sessions.find(open.id)
+        if (now !== undefined && !isFinalSessionState(now.state)) {
+          return yield* Effect.fail(error)
+        }
+      })))
     }
   }
   if (!(yield* ideas.delete(id))) {
