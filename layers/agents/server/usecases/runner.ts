@@ -25,7 +25,7 @@ import { RepoCheckouts } from '../repos/checkouts'
 import { briefingFor } from './briefing'
 import type { BriefingTarget } from './briefing'
 import { redact, resolveApiKey } from './agent-settings'
-import { announce, memberName, removeSessionDir, requireManager, requireVisible, resolveTarget, toSession } from './sessions'
+import { announce, closeSession, memberName, removeSessionDir, requireManager, requireVisible, resolveTarget, toSession } from './sessions'
 import type { SessionTarget } from './sessions'
 
 // knbun's own agent (M3 S5, S6): server sessions, each run one SDK `query` behind the
@@ -242,7 +242,93 @@ interface Consumed {
   logFull: boolean
   /** The SDK session's running cost before this run: its result reports the session's whole cost. */
   costBefore: number
+  /** What a coding session's setup run spent before this run (M6 S4). */
+  extra?: { costUsd: number, turns: number }
+  /** The session ends with this reason once the run is recorded (a failed setup, M6 S4). */
+  endSession?: string
 }
+
+/** How much of a setup's output its activity shows. */
+const SETUP_TAIL_LINES = 20
+const SETUP_TAIL_CHARS = 1500
+
+const tail = (text: string) => {
+  const lines = text.trimEnd().split('\n').slice(-SETUP_TAIL_LINES).join('\n')
+  return lines.length <= SETUP_TAIL_CHARS ? lines : `…${lines.slice(-SETUP_TAIL_CHARS)}`
+}
+
+/** The one command a setup run may run: `knbun.json`'s setup commands, stopping at the first failure. */
+export const setupScript = (commands: readonly string[]) => ['set -e', ...commands].join('\n')
+
+const SETUP_SYSTEM_PROMPT = [
+  'You set up a project\'s working copy for knbun. Your only tool is Bash, and the only command you may run is the setup script in the message, exactly as written, in one Bash call with a timeout of 600000.',
+  'Run it once, then stop. Do not fix, retry or explain a failure: knbun reads the result itself.'
+].join('\n\n')
+
+type SetupResult
+  = | { type: 'done', report: string, spent: { costUsd: number, turns: number } }
+    | { type: 'failed', reason: string, spent: { costUsd: number, turns: number } }
+    | { type: 'interrupted', ending: Ending, spent: { costUsd: number, turns: number } }
+
+/**
+ * A coding session's setup run (M6 S4, L7): a short agent run, in the same working copy, sandbox
+ * and environment as the session's runs, whose guard lets it run the setup script and nothing
+ * else, with no knbun tools. The script's own result decides: its output tail is the report, or
+ * the reason the session ends. A Stop, a revoke, the timeout or a runtime failure only interrupts
+ * it: the setup runs again before the next run.
+ */
+const runSetup = Effect.fn('runner.setup')(function* (commands: readonly string[], base: RuntimeOptions, aborted: Effect.Effect<RunAbort>, timeoutMs: number) {
+  const script = setupScript(commands)
+  const options: RuntimeOptions = {
+    prompt: `Run this setup script:\n\n${script}`,
+    systemPrompt: SETUP_SYSTEM_PROMPT,
+    cwd: base.cwd,
+    model: base.model,
+    tools: ['Bash'],
+    allowedTools: ['Bash'],
+    maxTurns: 3,
+    maxBudgetUsd: base.maxBudgetUsd,
+    env: base.env,
+    preToolUse: async (tool, input) => tool === 'Bash' && typeof input === 'object' && input !== null && (input as { command?: unknown }).command === script
+      ? { allow: true }
+      : { allow: false, reason: 'Only the setup script runs here' },
+    ...base.sandbox === undefined ? {} : { sandbox: base.sandbox }
+  }
+  let callId: string | undefined
+  let output: { isError: boolean, text: string } | undefined
+  let result: Extract<RuntimeMessage, { type: 'result' }> | undefined
+  const handle = (message: RuntimeMessage) => Effect.sync(() => {
+    if (message.type === 'assistant') {
+      for (const block of message.content) {
+        if (callId === undefined && block.type === 'tool_use' && block.name === 'Bash' && (block.input as { command?: unknown } | null)?.command === script) {
+          callId = block.id
+        }
+      }
+    } else if (message.type === 'tool_results') {
+      output ??= message.results.find(r => r.toolUseId === callId)
+    } else if (message.type === 'result') {
+      result = message
+    }
+  })
+  const ending = yield* Effect.raceAll([
+    Stream.runForEach((yield* AgentRuntime).run(options), handle).pipe(
+      Effect.map((): Ending => ({ type: 'done', result })),
+      Effect.catch(error => Effect.succeed<Ending>({ type: 'failed', message: error.message }))
+    ),
+    Effect.map(aborted, (abort): Ending => ({ type: 'stopped', reason: abortReason(abort), by: abort.by, ...abort.actorName !== undefined && { actorName: abort.actorName } })),
+    Effect.as(Effect.sleep(Duration.millis(timeoutMs)), { type: 'stopped', reason: 'The setup timed out', by: 'timeout' } satisfies Ending)
+  ])
+  const spent = { costUsd: result?.costUsd ?? 0, turns: result?.turns ?? 0 }
+  if (output !== undefined) {
+    return output.isError
+      ? { type: 'failed', reason: `Setup failed:\n${tail(output.text)}`, spent } satisfies SetupResult
+      : { type: 'done', report: `Setup ran (${commands.join('; ')}):\n${tail(output.text) || '(no output)'}`, spent } satisfies SetupResult
+  }
+  if (ending.type !== 'done') {
+    return { type: 'interrupted', ending, spent } satisfies SetupResult
+  }
+  return { type: 'failed', reason: 'Setup did not run: the agent did not run the setup script', spent } satisfies SetupResult
+})
 
 class StopRun extends Error {
   constructor(readonly reason: string, readonly by: StopBy) {
@@ -346,6 +432,7 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
     let testCommands: readonly string[] | undefined
     let env = runtimeEnv(prepared.apiKey, config.env)
     let sandbox: RuntimeSandbox | undefined
+    let pendingSetup: readonly string[] | null = null
     if (kind === 'coding') {
       // The session's own working copy (M6 S2), from the coding layer; without it the run does not start.
       const copy = yield* Effect.result((yield* CodingWorkspace).forRun(record))
@@ -355,6 +442,7 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
       cwd = copy.success.cwd
       code = { cwd }
       testCommands = copy.success.testCommands
+      pendingSetup = copy.success.setup
       const coding = yield* codingRunEnv(join(config.sessionsDir, id), env)
       env = coding.env
       sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts })
@@ -443,6 +531,22 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
       return state
     })
 
+    // A coding session's setup, before its first run (M6 S4).
+    let extra = { costUsd: 0, turns: 0 }
+    if (pendingSetup !== null) {
+      const setup = yield* runSetup(pendingSetup, options, aborted, settings.timeoutMinutes * config.minuteMs)
+      extra = setup.spent
+      if (setup.type !== 'done') {
+        return {
+          ending: setup.type === 'failed' ? { type: 'refused', reason: setup.reason } : setup.ending,
+          sawAssistant: false, logFull: false, costBefore: 0, extra,
+          ...setup.type === 'failed' ? { endSession: setup.reason } : {}
+        } satisfies Consumed
+      }
+      yield* sessions.forceActivity(id, { id: crypto.randomUUID(), kind: 'action', body: setup.report, createdAt: yield* Clock.currentTimeMillis })
+      yield* (yield* CodingWorkspace).setupDone(record)
+    }
+
     let outcome = yield* consume(options)
     // A chat whose SDK transcript is gone: say so, and run once more without resume (D9).
     const transcriptGone = options.resume !== undefined && !outcome.sawAssistant && (
@@ -466,7 +570,7 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
         yield* sessions.forceActivity(id, { id: crypto.randomUUID(), kind: 'action', body: changes, createdAt: yield* Clock.currentTimeMillis })
       }
     }
-    return outcome
+    return { ...outcome, extra }
   })).pipe(
     // A broken step (a database failure, a defect) still ends the run on record; an app shutdown does not.
     Effect.catchCause((cause) => {
@@ -510,8 +614,8 @@ const recordEnd = Effect.fn('runner.recordEnd')(function* (ctx: RunContext, cons
   const { success, endReason } = described
   const error = redact(described.error, ctx.prepared.apiKey)
   const result = consumed.ending.type === 'done' ? consumed.ending.result : undefined
-  const costUsd = result === undefined ? 0 : Math.max(0, result.costUsd - consumed.costBefore)
-  const turns = result?.turns ?? 0
+  const costUsd = (result === undefined ? 0 : Math.max(0, result.costUsd - consumed.costBefore)) + (consumed.extra?.costUsd ?? 0)
+  const turns = (result?.turns ?? 0) + (consumed.extra?.turns ?? 0)
   const durationMs = result?.durationMs || endedAt - startedAt
   yield* (yield* AgentRuns).record({ id: crypto.randomUUID(), sessionId: id, workspaceId: ctx.record.workspaceId, startedAt, endedAt, endReason: redact(endReason, ctx.prepared.apiKey)!, costUsd, turns, durationMs })
   if (error !== null) {
@@ -536,6 +640,10 @@ const recordEnd = Effect.fn('runner.recordEnd')(function* (ctx: RunContext, cons
     if (next === null ? isFinalSessionState(current.state) : isFinalSessionState(next)) {
       yield* removeSessionDir(id)
     }
+  }
+  if (consumed.endSession !== undefined) {
+    // A coding session whose setup failed ends here (M6 S4); its working copy goes with it.
+    yield* closeSession(id, { state: 'error', summary: consumed.endSession.slice(0, SUMMARY_MAX), outcome: 'failed' })
   }
   if (ctx.kind === 'evaluation') {
     // The one report of this run's end (M4 S4), before the run mark clears, so an answer can't race it.

@@ -5,7 +5,7 @@ import { effectPort } from '#layers/core/server/db/port'
 import { CodingWorkspace } from '#layers/agents/server/domain/ports'
 import type { CodingWorkspaceShape } from '#layers/agents/server/domain/ports'
 import { CodingSessions, SandboxCheck } from '../domain/ports'
-import { endWorkingCopy, workingCopyChanges, workingCopyForRun } from '../usecases/coding'
+import { endWorkingCopy, setupDone, workingCopyChanges, workingCopyForRun } from '../usecases/coding'
 import { createCodingSessionRepository } from './coding-session-repository'
 import { sandboxCheckLayer } from './sandbox-check'
 import { WorkingCopies } from './working-copies'
@@ -28,6 +28,7 @@ export const CodingWorkspaceLive = Layer.effect(CodingWorkspace, Effect.gen(func
   const services = yield* Effect.context<CodingSessions | WorkingCopies>()
   return {
     forRun: session => workingCopyForRun(session.id).pipe(Effect.provide(services)),
+    setupDone: session => setupDone(session.id).pipe(Effect.provide(services)),
     changes: session => workingCopyChanges(session.id).pipe(
       Effect.provide(services),
       Effect.catchCause(cause => Cause.hasInterruptsOnly(cause)

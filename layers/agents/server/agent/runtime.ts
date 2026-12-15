@@ -59,6 +59,8 @@ export type RuntimeMessage
   = | { readonly type: 'init', readonly sessionId: string, readonly apiKeySource: string }
     | { readonly type: 'assistant', readonly content: readonly RuntimeContent[], readonly error?: string }
     | { readonly type: 'rate_limit', readonly message: string }
+    /** The main agent's tool results: a coding session's setup reads its command's (M6 S4). */
+    | { readonly type: 'tool_results', readonly results: readonly { readonly toolUseId: string, readonly isError: boolean, readonly text: string }[] }
     | {
       readonly type: 'result'
       readonly subtype: RuntimeResultSubtype

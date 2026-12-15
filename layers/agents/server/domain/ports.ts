@@ -258,6 +258,8 @@ export interface CodingRun {
   readonly allowedHosts: readonly string[]
   /** What its commands may not read besides the home directory's credentials: knbun's repositories. */
   readonly denyRead: readonly string[]
+  /** `knbun.json`'s setup commands, while they are still to run before this run (M6 S4); else null. */
+  readonly setup: readonly string[] | null
 }
 
 /**
@@ -267,6 +269,8 @@ export interface CodingRun {
 export interface CodingWorkspaceShape {
   /** The session's working copy for its next run. */
   readonly forRun: (session: SessionRecord) => Effect.Effect<CodingRun, CodingUnavailable>
+  /** The setup commands ran successfully: later runs have none. */
+  readonly setupDone: (session: SessionRecord) => Effect.Effect<void>
   /** A line on the working copy's changes against its base, after a run; null when it can't be read. */
   readonly changes: (session: SessionRecord) => Effect.Effect<string | null>
   /** The session ended (a revoke, or knbun closing it): its working copy and branch go. Never fails. */
@@ -277,6 +281,7 @@ export class CodingWorkspace extends Context.Reference<CodingWorkspaceShape>('kn
   defaultValue: (): CodingWorkspaceShape => ({
     forRun: () => Effect.fail(new CodingUnavailable({ reason: 'Coding sessions are not available in this server' })),
     changes: () => Effect.succeed(null),
+    setupDone: () => Effect.void,
     onEnded: () => Effect.void
   })
 }) {}

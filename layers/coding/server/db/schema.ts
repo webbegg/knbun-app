@@ -26,6 +26,8 @@ export const codingSessions = sqliteTable('coding_sessions', {
    * from the working copy, so the agent can't widen its own allowed hosts.
    */
   config: text('config').notNull(),
+  /** When `knbun.json`'s setup commands ran successfully (M6 S4); null while they are still to run. */
+  setupAt: integer('setup_at', { mode: 'number' }),
   /** The draft PR knbun opened from it (M6 S5). */
   prUrl: text('pr_url'),
   createdAt: integer('created_at', { mode: 'number' }).notNull(),

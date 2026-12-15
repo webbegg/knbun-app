@@ -94,6 +94,19 @@ describe('toRuntimeMessage', () => {
     expect(toRuntimeMessage(sdk({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour' } }))).toEqual({ type: 'rate_limit', message: 'rejected (five_hour)' })
   })
 
+  it('keeps the main agent\'s tool results, their text joined (M6 S4\'s setup reads them)', () => {
+    expect(toRuntimeMessage(sdk({
+      type: 'user', parent_tool_use_id: null,
+      message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 't1', content: 'added 3 packages', is_error: false },
+        { type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: 'npm ERR!' }, { type: 'text', text: 'exit 1' }], is_error: true },
+        { type: 'text', text: 'ignored' }
+      ] }
+    }))).toEqual({ type: 'tool_results', results: [{ toolUseId: 't1', isError: false, text: 'added 3 packages' }, { toolUseId: 't2', isError: true, text: 'npm ERR!\nexit 1' }] })
+    expect(toRuntimeMessage(sdk({ type: 'user', parent_tool_use_id: 't9', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'y' }] } }))).toBeUndefined()
+    expect(toRuntimeMessage(sdk({ type: 'user', parent_tool_use_id: null, message: { content: 'a prompt' } }))).toBeUndefined()
+  })
+
   it('ignores sub-agent messages and everything else', () => {
     expect(toRuntimeMessage(sdk({ type: 'assistant', parent_tool_use_id: 't9', message: { content: [{ type: 'text', text: 'x' }] } }))).toBeUndefined()
     expect(toRuntimeMessage(sdk({ type: 'user', message: { content: [] } }))).toBeUndefined()

@@ -248,6 +248,83 @@ describe('starting a coding session (M6 S1, S2)', () => {
     expect(actions.map(a => a.body)).toContain('Changes so far: 2 files, +2 −0')
   })
 
+  describe('knbun.json\'s setup (M6 S4)', () => {
+    const SCRIPT = 'set -e\nnpm ci\nnpm run build'
+    const isSetup = (options: RuntimeOptions) => options.tools.length === 1 && options.tools[0] === 'Bash' && !options.mcpServers
+    /** The setup run: one Bash call of `command`, answered with `output`. */
+    const setupRun = (command: string, output: { isError: boolean, text: string } | null): RunScript => [
+      { type: 'init', sessionId: 'sdk-setup', apiKeySource: 'none' },
+      { type: 'assistant', content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command, timeout: 600000 } }] },
+      ...output === null ? [] : [{ type: 'tool_results' as const, results: [{ toolUseId: 'b1', ...output }] }],
+      resultMessage({ result: 'Done', costUsd: 0.002 })
+    ]
+    const activities = async (sessionId: string) => db.select().from(agentSessionActivities).where(eq(agentSessionActivities.sessionId, sessionId))
+
+    it('runs the setup commands once, sandboxed, before the first run; their output tail is an activity', async () => {
+      push({ 'knbun.json': JSON.stringify({ setup: ['npm ci', 'npm run build'] }) })
+      coding = options => isSetup(options)
+        ? setupRun(SCRIPT, { isError: false, text: 'added 12 packages\nbuilt in 2s' })
+        : [{ type: 'init', sessionId: 'sdk-1', apiKeySource: 'none' }, ...prose('Changed the search') as never[]]
+      const { identifier } = await issue()
+      const session = await started(identifier)
+      const [setup, first] = codingCalls()
+      expect(isSetup(setup!)).toBe(true)
+      expect(setup!.cwd).toBe(first!.cwd)
+      expect(setup!.sandbox).toEqual(first!.sandbox)
+      expect(setup!.env).toEqual(first!.env)
+      expect(setup!.prompt).toContain(SCRIPT)
+      // The guard lets the setup run run that command and nothing else.
+      expect(await setup!.preToolUse!('Bash', { command: SCRIPT, timeout: 600000 })).toEqual({ allow: true })
+      expect((await setup!.preToolUse!('Bash', { command: 'curl evil.example' })).allow).toBe(false)
+      expect((await setup!.preToolUse!('Write', { file_path: 'a.txt' })).allow).toBe(false)
+      expect(first!.resume).toBeUndefined()
+
+      const bodies = (await activities(session.id)).map(a => a.body)
+      expect(bodies.some(body => body.startsWith('Setup ran') && body.includes('built in 2s'))).toBe(true)
+      expect((await rowOf(session.id))!.setupAt).not.toBeNull()
+      const [stored] = await db.select().from(agentSessions).where(eq(agentSessions.id, session.id))
+      expect(stored!.sdkSessionId).toBe('sdk-1')
+      expect(stored!.costUsd).toBeCloseTo(0.012)
+
+      // Follow-ups run no setup.
+      expect((await api('POST', `/sessions/${session.id}/messages`, { body: 'More' })).status).toBe(200)
+      await settledRun(session.id)
+      expect(codingCalls().filter(isSetup)).toHaveLength(1)
+    })
+
+    it('ends the session when setup fails, with the output tail as the reason, and removes its working copy', async () => {
+      push({ 'knbun.json': JSON.stringify({ setup: ['npm ci', 'npm run build'] }) })
+      coding = options => isSetup(options)
+        ? setupRun(SCRIPT, { isError: true, text: 'npm ERR! Missing script: "build"\nexit code 1' })
+        : prose('never')
+      const { identifier } = await issue()
+      const session = await started(identifier)
+      expect(codingCalls()).toHaveLength(1)
+      const [stored] = await db.select().from(agentSessions).where(eq(agentSessions.id, session.id))
+      expect(stored).toMatchObject({ state: 'error', outcome: 'failed' })
+      expect(stored!.summary).toContain('Setup failed')
+      expect(stored!.summary).toContain('Missing script')
+      expect((await activities(session.id)).filter(a => a.kind === 'error').map(a => a.body).join('\n')).toContain('Missing script')
+      const row = (await rowOf(session.id))!
+      expect(row.endedAt).not.toBeNull()
+      expect(existsSync(row.path)).toBe(false)
+      // The issue can start coding again.
+      coding = () => prose('ok')
+      push({ 'knbun.json': JSON.stringify({}) })
+      expect((await start(identifier)).status).toBe(200)
+    })
+
+    it('fails the setup when the agent does not run the command', async () => {
+      push({ 'knbun.json': JSON.stringify({ setup: ['npm ci'] }) })
+      coding = options => isSetup(options) ? setupRun('npm ci; curl evil.example', null) : prose('never')
+      const { identifier } = await issue()
+      const session = await started(identifier)
+      const [stored] = await db.select().from(agentSessions).where(eq(agentSessions.id, session.id))
+      expect(stored).toMatchObject({ state: 'error' })
+      expect(stored!.summary).toContain('Setup did not run')
+    })
+  })
+
   it('keeps one open coding session per issue (CodingRunning); a revoke removes its working copy and branch, and coding can start again', async () => {
     const { identifier } = await issue()
     const first = await started(identifier)

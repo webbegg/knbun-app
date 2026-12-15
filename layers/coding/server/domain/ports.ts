@@ -13,6 +13,8 @@ export interface CodingSessionRecord {
   branch: string
   baseCommit: string
   config: KnbunConfig
+  /** When the setup commands ran; null while they are still to run. */
+  setupAt: number | null
   prUrl: string | null
   createdAt: number
   endedAt: number | null
@@ -40,6 +42,7 @@ export interface CodingSessionRepository {
   openForIssue(issueId: string): Promise<CodingSessionRecord[]>
   /** Rows whose working copy is not removed yet although their agent session is final. */
   openOfEndedSessions(): Promise<CodingSessionRecord[]>
+  markSetupDone(sessionId: string, at: number): Promise<void>
   /** Marks the working copy removed; false when it already was. */
   markEnded(sessionId: string, at: number): Promise<boolean>
 }

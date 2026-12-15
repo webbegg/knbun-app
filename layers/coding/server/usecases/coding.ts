@@ -70,7 +70,18 @@ export const workingCopyForRun = Effect.fn('coding.forRun')(function* (sessionId
     return yield* new CodingUnavailable({ reason: 'This coding session\'s working copy is gone' })
   }
   // knbun's repositories: `<reposDir>/<workspace>/<project>` is the checkout.
-  return { cwd: row.path, testCommands: row.config.test, allowedHosts: allowedHosts(row.config), denyRead: [dirname(dirname(row.checkoutPath))] } satisfies CodingRun
+  return {
+    cwd: row.path,
+    testCommands: row.config.test,
+    allowedHosts: allowedHosts(row.config),
+    denyRead: [dirname(dirname(row.checkoutPath))],
+    setup: row.setupAt === null && row.config.setup.length > 0 ? row.config.setup : null
+  } satisfies CodingRun
+})
+
+/** The setup commands ran (M6 S4): later runs have none. */
+export const setupDone = Effect.fn('coding.setupDone')(function* (sessionId: string) {
+  yield* (yield* CodingSessions).markSetupDone(sessionId, yield* Clock.currentTimeMillis)
 })
 
 /** The working copy's changes against its base, as one line, after a run (M6 S3). */

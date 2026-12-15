@@ -25,6 +25,10 @@ export function createCodingSessionRepository(db: Db): CodingSessionRepository {
 
     openOfEndedSessions: () => select(and(isNull(c.endedAt), inArray(agentSessions.state, [...FINAL_SESSION_STATES]))),
 
+    async markSetupDone(sessionId, at) {
+      await db.update(c).set({ setupAt: at }).where(eq(c.sessionId, sessionId))
+    },
+
     async markEnded(sessionId, at) {
       const rows = await db.update(c).set({ endedAt: at }).where(and(eq(c.sessionId, sessionId), isNull(c.endedAt))).returning({ id: c.sessionId })
       return rows.length === 1

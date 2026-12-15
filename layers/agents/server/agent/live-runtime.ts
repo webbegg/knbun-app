@@ -104,6 +104,19 @@ export function toRuntimeMessage(sdk: SDKMessage): RuntimeMessage | undefined {
       }
       return { type: 'assistant', content, ...sdk.error === undefined ? {} : { error: sdk.error } }
     }
+    case 'user': {
+      // Only the main agent's tool results; a person's prompt is a string and adds nothing.
+      if (sdk.parent_tool_use_id !== null || typeof sdk.message.content === 'string') return undefined
+      const results = []
+      for (const block of sdk.message.content) {
+        if (block.type !== 'tool_result') continue
+        const text = typeof block.content === 'string'
+          ? block.content
+          : (block.content ?? []).flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+        results.push({ toolUseId: block.tool_use_id, isError: block.is_error === true, text })
+      }
+      return results.length === 0 ? undefined : { type: 'tool_results', results }
+    }
     case 'rate_limit_event':
       // The SDK also reports allowed and warning states; only a rejection ends the run (D8).
       return sdk.rate_limit_info.status === 'rejected'
