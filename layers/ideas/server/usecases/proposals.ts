@@ -139,7 +139,11 @@ const requireEvaluationIdea = Effect.fn(function* (agentId: string, slug: string
   return { workspace, idea }
 })
 
-/** A proposal of the idea that the reply tools may touch: in its current round and pending (S9). */
+/**
+ * A proposal of the idea that the reply tools may touch: in its current round and pending, and
+ * the one a person's reply is being answered on (S9, D18: a reply revises or settles only the
+ * proposal it was written on, so a run with no reply behind it changes nothing).
+ */
 const requireRevisable = Effect.fn(function* (idea: IdeaStart, proposalId: string) {
   const proposal = yield* (yield* Ideas).findProposal(idea.id, proposalId)
   if (!proposal) {
@@ -150,6 +154,9 @@ const requireRevisable = Effect.fn(function* (idea: IdeaStart, proposalId: strin
   }
   if (proposal.state !== 'pending') {
     return yield* refuse(`Proposal ${proposalId} is not pending: it was already decided`)
+  }
+  if (idea.replyingProposalId !== proposal.id) {
+    return yield* refuse(`Proposal ${proposalId} can only be revised or settled while a person's reply about it is being answered`)
   }
   return proposal
 })

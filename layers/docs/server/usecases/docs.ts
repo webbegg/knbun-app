@@ -182,10 +182,11 @@ export const updateDoc = Effect.fn('docs.update')(function* (actorId: string, sl
   if (changed) {
     yield* announceDoc(workspace.id, doc)
     if (doc.kind === 'spec' && doc.projectId !== null) {
-      // Others (resurfacing, M4 S11) hear of it after the write: a hook never fails or blocks it.
-      yield* (yield* DocHooks).onUpdated({ ...doc, workspaceId: workspace.id }).pipe(
+      // Others (resurfacing, M4 S11) hear of it after the write: a hook never fails or blocks it,
+      // so it is forked (detached), whatever the provider does with it.
+      yield* Effect.forkDetach((yield* DocHooks).onUpdated({ ...doc, workspaceId: workspace.id }).pipe(
         Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`[docs] the update hook of ${doc.id} failed`, cause))
-      )
+      ))
     }
   }
   return doc

@@ -358,6 +358,23 @@ describe('search_ideas and submit_proposals (M4 S4, S5)', () => {
     expect((await db.select().from(ideaProposals).where(eq(ideaProposals.id, foreign)))[0]).toMatchObject({ revisedAt: null, previous: null })
     expect(await db.select().from(ideaProposalMessages)).toEqual([])
 
+    // Bound to a reply in progress (R1-001): with no marker, or one on another proposal, both are refused.
+    const sibling = crypto.randomUUID()
+    await db.insert(ideaProposals).values({ id: sibling, ideaId, round: 1, kind: 'discard', why: 'Because', changes: '["x"]', axes: JSON.stringify(axes), payload: JSON.stringify({ reason: 'Out of scope' }) })
+    for (const marker of [null, sibling]) {
+      await db.update(ideas).set({ replyingProposalId: marker }).where(eq(ideas.id, ideaId))
+      for (const result of [
+        await client.call('revise_proposal', { proposalId: own, note: 'Changed', proposal: discardProposal({ why: 'New why' }) }),
+        await client.call('settle_proposal', { proposalId: own, note: 'Fine' })
+      ]) {
+        expect(result.isError, `${marker}: ${result.text}`).toBe(true)
+        expect(result.text).toContain('reply')
+      }
+    }
+    expect((await db.select().from(ideaProposals).where(eq(ideaProposals.id, own)))[0]).toMatchObject({ why: 'Because', revisedAt: null })
+    expect(await db.select().from(ideaProposalMessages)).toEqual([])
+
+    await db.update(ideas).set({ replyingProposalId: own }).where(eq(ideas.id, ideaId))
     expect((await client.call('revise_proposal', { proposalId: own, note: 'Changed', proposal: discardProposal({ why: 'New why' }) })).isError).toBe(false)
     expect((await client.call('settle_proposal', { proposalId: own, note: 'Fine' })).isError).toBe(false)
     expect((await db.select().from(ideaProposals).where(eq(ideaProposals.id, own)))[0]).toMatchObject({ why: 'New why' })

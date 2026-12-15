@@ -117,6 +117,8 @@ export interface SessionRepository {
    * meanwhile; 'full' that it is at the cap.
    */
   addActivity(id: string, from: SessionState, to: SessionState, activity: { id: string, kind: ActivityKind, body: string, createdAt: number, authorId?: string | null }, max: number): Promise<'added' | 'moved' | 'full'>
+  /** Takes back an activity `addActivity` just added, for a start that failed afterwards (the session's state is left as it is). */
+  removeActivity(id: string, activityId: string): Promise<void>
   /** Adds the artifact if the session is open (state not final) and under `max` artifacts. */
   addArtifact(id: string, artifact: { id: string, kind: ArtifactKind, url: string | null, issue: string | null, documentId: string | null, title: string | null, createdAt: number }, max: number): Promise<'added' | 'closed' | 'full'>
   activities(id: string): Promise<SessionActivity[]>

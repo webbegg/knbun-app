@@ -486,7 +486,7 @@ const startRun = Effect.fn('runner.start')(function* (ctx: RunContext) {
  * What a start that failed before handing its run over gives back: the slot, the session's
  * run mark, and (for a session made by this start) the session itself, ended as error.
  */
-const undoStart = (prepared: Prepared, handOff: { claimed: string | null, created: string | null, done: boolean }) =>
+const undoStart = (prepared: Prepared, handOff: { claimed: string | null, created: string | null, activity?: string | null, done: boolean }) =>
   handOff.done
     ? Effect.void
     : Effect.gen(function* () {
@@ -495,6 +495,10 @@ const undoStart = (prepared: Prepared, handOff: { claimed: string | null, create
         const now = yield* Clock.currentTimeMillis
         if (handOff.claimed !== null) {
           yield* sessions.finishRun(handOff.claimed, { at: now, costUsd: 0, turns: 0, runMs: 0 })
+          // The prompt this start recorded never ran: it is taken back, so the transcript shows no orphan.
+          if (handOff.activity) {
+            yield* sessions.removeActivity(handOff.claimed, handOff.activity)
+          }
         }
         if (handOff.created !== null) {
           yield* sessions.transition(handOff.created, 'pending', { state: 'error', at: now, summary: 'knbun could not start this session', outcome: 'failed', completed: true })
@@ -576,8 +580,9 @@ const requireServerSession = Effect.fn(function* (actorId: string, slug: string,
 
 /**
  * A reply run (M4 S9): the run's `prompt` (the activity records the person's own words), and
- * `begin`, which the caller uses to store its own state after every refusal has passed and
- * just before the run starts.
+ * `begin`, which the caller uses to store its own state once the run is claimed and before the
+ * prompt is recorded (a refusal there leaves nothing of this start behind); if the start fails
+ * afterwards, the caller takes its state back.
  */
 export interface ReplyRun {
   readonly prompt: string
@@ -613,7 +618,7 @@ const sendPrompt = Effect.fn('runner.prompt')(function* (
     return yield* sessionFull(activitiesPerSession)
   }
   const prepared = yield* prepareRun(workspace.id)
-  const handOff = { claimed: null as string | null, created: null, done: false }
+  const handOff = { claimed: null as string | null, created: null, activity: null as string | null, done: false }
   return yield* Effect.gen(function* () {
     const sessions = yield* AgentSessions
     const now = yield* Clock.currentTimeMillis
@@ -621,16 +626,20 @@ const sendPrompt = Effect.fn('runner.prompt')(function* (
       return yield* sessionBusy()
     }
     handOff.claimed = sessionId
-    const to = nextSessionState(record.state, { type: 'activity', kind: 'prompt' })!
-    const added = yield* sessions.addActivity(sessionId, record.state, to, { id: crypto.randomUUID(), kind: 'prompt', body, authorId: actorId, createdAt: now }, activitiesPerSession)
-    if (added !== 'added') {
-      return yield* added === 'full' ? sessionFull(activitiesPerSession) : new Conflict({ message: 'This session changed meanwhile; try again' })
-    }
-    const fresh = (yield* sessions.find(sessionId))!
-    // The caller's own writes for the run (S9's reply: the thread message), once nothing can refuse it any more.
+    // The caller's own writes for the run (S9's reply: the marker and the thread message) come
+    // first, so a refusal there (another reply won) leaves no prompt activity behind; the
+    // caller takes them back if what follows fails.
     if (reply !== undefined) {
       yield* reply.begin
     }
+    const to = nextSessionState(record.state, { type: 'activity', kind: 'prompt' })!
+    const activityId = crypto.randomUUID()
+    const added = yield* sessions.addActivity(sessionId, record.state, to, { id: activityId, kind: 'prompt', body, authorId: actorId, createdAt: now }, activitiesPerSession)
+    if (added !== 'added') {
+      return yield* added === 'full' ? sessionFull(activitiesPerSession) : new Conflict({ message: 'This session changed meanwhile; try again' })
+    }
+    handOff.activity = activityId
+    const fresh = (yield* sessions.find(sessionId))!
     yield* startRun({ record: fresh, slug, kind: expected.kind, prompt: reply?.prompt ?? body, prepared })
     handOff.done = true
     yield* announce(fresh).pipe(Effect.ignore)

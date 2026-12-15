@@ -61,6 +61,10 @@ export const applyEvaluationEvent = Effect.fn('ideas.evaluationEvent')(function*
     return
   }
   yield* applySession(ideaId, outcome, event, session)
+  if (outcome.clearReplyTo) {
+    // Before anything that can fail below: the marker must never outlive the run it belongs to (R4-001).
+    yield* ideas.clearReply(ideaId)
+  }
   if ((event.type === 'runEnded' || event.type === 'restarted') && outcome.replyNoChange !== null && event.replyTo !== null) {
     // A reply run that neither revised nor settled the proposal (the thread's newest message is
     // still the person's) says so; one that answered has its own agent message (S9).
@@ -69,9 +73,6 @@ export const applyEvaluationEvent = Effect.fn('ideas.evaluationEvent')(function*
         id: crypto.randomUUID(), authorKind: 'agent', authorId: session?.agent?.id ?? null, body: noChangeMade(outcome.replyNoChange.reason), at: yield* Clock.currentTimeMillis
       })
     }
-  }
-  if (outcome.clearReplyTo) {
-    yield* ideas.clearReply(ideaId)
   }
   if (outcome.idea !== null || event.type === 'ideaClosed' || event.type === 'deleted') {
     // The evaluation is over: its candidates are forgotten (the next start chooses again).

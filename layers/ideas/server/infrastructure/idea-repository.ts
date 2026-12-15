@@ -7,6 +7,7 @@ import { workspaces } from '../../../workspace/server/db/schema'
 import { documents, documentRevisions } from '../../../docs/server/db/schema'
 import { agentSessionActivities, agentSessions } from '../../../agents/server/db/schema'
 import { likePattern } from '../../../docs/shared/domain'
+import { isFinalSessionState } from '../../../agents/shared/sessions'
 import { ideaProposalMessages, ideaProposals, ideaReferences, ideaSuggestions, ideas } from '../db/schema'
 import type { IdeaDetail, IdeaFilter, IdeaProposal, IdeaSuggestion, IdeaSummary, ProposalMessage } from '../../shared/domain'
 import type { AppliedItem, ProposalPayload, StoredApplied } from '../../shared/proposals'
@@ -128,7 +129,7 @@ export function createIdeaRepository(db: Db): IdeaRepository {
           .leftJoin(users, eq(users.id, ideaProposalMessages.authorId))
           .where(eq(ideaProposals.ideaId, id))
           .orderBy(asc(ideaProposalMessages.createdAt), asc(sql`${ideaProposalMessages}.rowid`)),
-        db.select({ id: agentSessions.id, state: agentSessions.state, costUsd: agentSessions.costUsd }).from(agentSessions)
+        db.select({ id: agentSessions.id, state: agentSessions.state, costUsd: agentSessions.costUsd, runningSince: agentSessions.runningSince }).from(agentSessions)
           .where(eq(agentSessions.targetIdeaId, id)).orderBy(desc(agentSessions.createdAt), desc(sql`${agentSessions}.rowid`)).limit(1),
         researchDocId === null
           ? Promise.resolve([])
@@ -172,7 +173,8 @@ export function createIdeaRepository(db: Db): IdeaRepository {
           messages: messagesOf.get(p.id) ?? []
         })),
         evaluation: session === undefined ? null : { sessionId: session.id, state: session.state, costUsd: session.costUsd, question },
-        replyingProposalId,
+        // A marker with no run behind it is stale (decisions clear it): never shown as a reply in progress.
+        replyingProposalId: session !== undefined && !isFinalSessionState(session.state) && session.runningSince !== null ? replyingProposalId : null,
         researchDoc: researchDoc ?? null
       }
       return detail

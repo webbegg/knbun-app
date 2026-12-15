@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Effect } from 'effect'
 import { eq, sql } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
@@ -428,7 +428,8 @@ describe('documents', () => {
 
       await updateDoc(deps, 'mia', 'acme', spec.id, { body: 'v2' })
 
-      expect(reported).toEqual([expect.objectContaining({ id: spec.id, projectId: launchId, kind: 'spec', body: 'v2', workspaceId: expect.any(String) })])
+      // The hook runs forked, just after the write answered.
+      await vi.waitFor(() => expect(reported).toEqual([expect.objectContaining({ id: spec.id, projectId: launchId, kind: 'spec', body: 'v2', workspaceId: expect.any(String) })]))
     })
 
     it('reports nothing for other kinds, workspace-level specs, creations and updates that change nothing', async () => {
@@ -440,8 +441,16 @@ describe('documents', () => {
       await updateDoc(deps, 'mia', 'acme', loose.id, { body: 'edited' })
       await updateDoc(deps, 'mia', 'acme', spec.id, { body: 'v1' })
 
+      await new Promise(resolve => setTimeout(resolve, 10))
       expect(reported).toEqual([])
     })
+
+    it('answers while a hook never completes (the hook is forked, whatever the provider)', async () => {
+      const spec = await create('Spec', { kind: 'spec', projectId: launchId, body: 'v1' })
+      deps.hooks = { onUpdated: () => Effect.never }
+
+      await expect(updateDoc(deps, 'mia', 'acme', spec.id, { body: 'v2' })).resolves.toMatchObject({ body: 'v2', version: 2 })
+    }, 2000)
 
     it('never lets the hook fail or block the write', async () => {
       const spec = await create('Spec', { kind: 'spec', projectId: launchId, body: 'v1' })

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Effect } from 'effect'
 import { eq, sql } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
 import type { Db } from '#layers/core/server/db/client'
@@ -8,6 +9,9 @@ import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { ideaProposals, ideas } from '../db/schema'
+import { liveUpdatesOn } from '#layers/core/server/realtime/live-updates'
+import { DISCARDED_REASON } from './decide'
+import { keepGuidance } from './keep-guidance'
 
 // Corrections become guidance, by consent (M4 S10): nothing is kept without the person's call.
 
@@ -34,6 +38,12 @@ describe('keeping a correction as guidance (S10)', () => {
   let otherProjectId: string
 
   const api = (method: string, path: string, body?: object, as = ana) => callApi(app, method, `/api/workspaces/acme${path}`, { as, body })
+  /** Keeps several at once, as concurrent fibers of the app (their reads and writes interleave). */
+  const keepTogether = (calls: { id: string, proposalId: string, scope: 'project' | 'workspace', text: string }[]) =>
+    app.runtime.runPromise(Effect.all(
+      calls.map(c => Effect.result(keepGuidance(ana.id, 'acme', c.id, c.proposalId, { scope: c.scope, text: c.text }))),
+      { concurrency: 'unbounded' }
+    ).pipe(Effect.provide(liveUpdatesOn(null))) as never) as Promise<{ _tag: 'Success' | 'Failure', success?: { documentId: string, created: boolean }, failure?: unknown }[]>
   const json = async (response: Response) => (await response.json()) as Json
   const keep = (ideaId: string, proposalId: string, body: object, as = ana) => api('POST', `/ideas/${ideaId}/proposals/${proposalId}/keep`, body, as)
   const guidanceDocs = async (project: string | null) => (await (await api('GET', `/docs?kind=guidance${project === null ? '' : `&projectId=${project}`}`)).json() as { id: string, title: string, projectId: string | null }[])
@@ -114,6 +124,59 @@ describe('keeping a correction as guidance (S10)', () => {
     expect((await doc(empty)).body).toBe('- First\n- Second')
   })
 
+  it('is idempotent: keeping the same text again adds no second line and no revision (R4-002)', async () => {
+    const guidance = (await (await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId })).json()).id
+    const { id, proposalId } = await seed({ kind: 'enrich_project', state: 'edited' })
+
+    const first = await json(await keep(id, proposalId, { scope: 'project', text: 'Prefer small' }))
+    const second = await keep(id, proposalId, { scope: 'project', text: ' Prefer small ' })
+
+    expect(second.status).toBe(200)
+    expect(await json(second)).toMatchObject({ documentId: guidance, created: false })
+    expect(first).toMatchObject({ documentId: guidance })
+    expect(await doc(guidance)).toMatchObject({ body: 'Be brief\n- Prefer small', version: 2 })
+  })
+
+  it('answers two concurrent keeps of the same text with one line, not a 409 (R4-002)', async () => {
+    const guidance = (await (await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId })).json()).id
+    const { id, proposalId } = await seed({ kind: 'enrich_project', state: 'edited' })
+
+    const results = await keepTogether([1, 2].map(() => ({ id, proposalId, scope: 'project' as const, text: 'Prefer small' })))
+
+    expect(results.map(r => r._tag), JSON.stringify(results)).toEqual(['Success', 'Success'])
+    expect((await doc(guidance)).body).toBe('Be brief\n- Prefer small')
+  })
+
+  it('retries once after a version conflict, so two concurrent keeps of different lines both land (R4-002)', async () => {
+    const guidance = (await (await api('POST', '/docs', { title: 'Rules', kind: 'guidance', body: 'Be brief', projectId })).json()).id
+    const one = await seed({ kind: 'enrich_project', state: 'edited' })
+    const two = await seed({ kind: 'enrich_project', state: 'edited' })
+
+    const results = await keepTogether([
+      { id: one.id, proposalId: one.proposalId, scope: 'project', text: 'First' },
+      { id: two.id, proposalId: two.proposalId, scope: 'project', text: 'Second' }
+    ])
+
+    expect(results.map(r => r._tag), JSON.stringify(results)).toEqual(['Success', 'Success'])
+    expect((await doc(guidance)).body.split('\n').sort()).toEqual(['- First', '- Second', 'Be brief'])
+  })
+
+  it('writes to the oldest document when two concurrent keeps both create "Guidance" (R4-002)', async () => {
+    const one = await seed({ kind: 'enrich_project', state: 'edited' })
+    const two = await seed({ kind: 'enrich_project', state: 'edited' })
+
+    const results = await keepTogether([
+      { id: one.id, proposalId: one.proposalId, scope: 'workspace', text: 'First' },
+      { id: two.id, proposalId: two.proposalId, scope: 'workspace', text: 'Second' }
+    ])
+
+    expect(results.map(r => r._tag), JSON.stringify(results)).toEqual(['Success', 'Success'])
+    const docs = await guidanceDocs(null)
+    expect(docs).toHaveLength(1)
+    expect((await doc(docs[0]!.id)).body.split('\n').sort()).toEqual(['- First', '- Second'])
+    expect(results.map(r => r.success?.documentId)).toEqual([docs[0]!.id, docs[0]!.id])
+  })
+
   it('keeps for the workspace: a workspace-level Guidance document, created or appended to', async () => {
     const { id, proposalId } = await seed({ kind: 'discard', state: 'rejected', rejectReason: 'I want to look at these anyway' })
 
@@ -154,7 +217,9 @@ describe('keeping a correction as guidance (S10)', () => {
       { kind: 'create_issues', state: 'accepted' },
       { kind: 'create_issues', state: 'rejected', rejectReason: null },
       { kind: 'create_issues', state: 'rejected', rejectReason: '' },
-      { kind: 'create_issues', state: 'pending' }
+      { kind: 'create_issues', state: 'pending' },
+      // A sibling rejected automatically by an accepted discard was not a person's correction.
+      { kind: 'create_issues', state: 'rejected', rejectReason: DISCARDED_REASON }
     ]
     for (const c of cases) {
       const { id, proposalId } = await seed(c)

@@ -147,6 +147,10 @@ export function createSessionRepository(db: Db): SessionRepository {
       return row?.state === from ? 'full' : 'moved'
     },
 
+    async removeActivity(id, activityId) {
+      await db.delete(agentSessionActivities).where(and(eq(agentSessionActivities.id, activityId), eq(agentSessionActivities.sessionId, id)))
+    },
+
     async addArtifact(id, artifact, max) {
       const result = await db.run(sql`INSERT INTO agent_session_artifacts (id, session_id, kind, url, issue, document_id, title, created_at)
         SELECT ${artifact.id}, ${id}, ${artifact.kind}, ${artifact.url}, ${artifact.issue}, ${artifact.documentId}, ${artifact.title}, ${artifact.createdAt}

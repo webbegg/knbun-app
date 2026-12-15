@@ -192,10 +192,17 @@ export const requirePending = Effect.fn(function* (workspaceId: string, ideaId: 
   if (!proposal) {
     return yield* new NotFound({ message: 'Proposal not found' })
   }
-  // A reply run may be revising this very proposal: its session runs, or its reply is not yet recorded as ended.
-  if (options.ignoreRevising !== true
-    && (idea.replyingProposalId !== null || (yield* ideas.sessionsOf(ideaId)).some(s => !isFinalSessionState(s.state) && s.runningSince !== null))) {
-    return yield* conflict('The agent is revising this idea\'s proposals; wait for it to finish', 'ProposalRevising')
+  // A reply run may be revising this very proposal: its session runs. A marker with no run behind
+  // it (the run's end could not be recorded, the process died) is stale: cleared here, never a lock.
+  let current: IdeaStart = idea
+  if (options.ignoreRevising !== true) {
+    if ((yield* ideas.sessionsOf(ideaId)).some(s => !isFinalSessionState(s.state) && s.runningSince !== null)) {
+      return yield* conflict('The agent is revising this idea\'s proposals; wait for it to finish', 'ProposalRevising')
+    }
+    if (idea.replyingProposalId !== null) {
+      yield* ideas.clearReply(ideaId)
+      current = { ...idea, replyingProposalId: null }
+    }
   }
   if (idea.state !== 'proposed') {
     return yield* conflict('This idea has no proposals to decide', 'IdeaNotProposed')
@@ -206,7 +213,7 @@ export const requirePending = Effect.fn(function* (workspaceId: string, ideaId: 
   if (proposal.state !== 'pending') {
     return yield* conflict('This proposal was already decided', 'ProposalDecided')
   }
-  return { idea, proposal }
+  return { idea: current, proposal }
 })
 
 const requireDecidable = (workspaceId: string, ideaId: string, proposalId: string) => requirePending(workspaceId, ideaId, proposalId)

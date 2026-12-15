@@ -1,9 +1,10 @@
 import { Effect } from 'effect'
 import { Conflict, Invalid, NotFound } from '#layers/core/shared/errors'
-import { createDoc, getDoc, listDocs, updateDoc } from '#layers/docs/server/usecases/docs'
+import { createDoc, deleteDoc, getDoc, listDocs, updateDoc } from '#layers/docs/server/usecases/docs'
 import type { KeepGuidanceInput } from '../../shared/domain'
 import { Ideas } from '../domain/ports'
 import { notFound, requireManager } from './common'
+import { DISCARDED_REASON } from './decide'
 
 // Corrections become guidance, by consent (M4 S10, D20): the person writes the line, and
 // nothing is kept without this call.
@@ -17,7 +18,11 @@ export const NOT_KEEPABLE_REASON = 'NotKeepable'
  * Keeps `text` as guidance for the project or the workspace (owners and admins): appends
  * `- <text>` to the oldest (by creation) guidance document at that scope, or creates "Guidance",
  * as the person, the revision citing the idea. Only for an `edited` proposal or a `rejected`
- * one with a reason (409 `NotKeepable`); `project` scope needs a proposal with a project (400).
+ * one with a reason a person gave (409 `NotKeepable`; the reason an accepted discard gives the
+ * others is not one); `project` scope needs a proposal with a project (400). Keeping is
+ * idempotent: a line already in the document is not added again, a concurrent write (the
+ * version check) is retried once after reading again, and two keeps that both created a
+ * "Guidance" document settle on the oldest.
  */
 export const keepGuidance = Effect.fn('ideas.keepGuidance')(function* (actorId: string, slug: string, ideaId: string, proposalId: string, input: KeepGuidanceInput) {
   const { workspace } = yield* requireManager(actorId, slug, 'keep guidance')
@@ -30,7 +35,8 @@ export const keepGuidance = Effect.fn('ideas.keepGuidance')(function* (actorId: 
   if (!proposal) {
     return yield* new NotFound({ message: 'Proposal not found' })
   }
-  const kept = proposal.state === 'edited' || (proposal.state === 'rejected' && (proposal.rejectReason ?? '').trim() !== '')
+  const reason = (proposal.rejectReason ?? '').trim()
+  const kept = proposal.state === 'edited' || (proposal.state === 'rejected' && reason !== '' && reason !== DISCARDED_REASON)
   if (!kept) {
     return yield* new Conflict({ message: 'Only an edited proposal, or one rejected with a reason, can be kept as guidance', reason: NOT_KEEPABLE_REASON })
   }
@@ -41,15 +47,35 @@ export const keepGuidance = Effect.fn('ideas.keepGuidance')(function* (actorId: 
   const projectId = input.scope === 'project' ? proposalProject : null
   const line = `- ${input.text.trim()}`
 
+  type Guidance = Effect.Success<ReturnType<typeof getDoc>>
   // The oldest guidance document of the scope (summaries carry no creation time, so each is read).
-  const candidates = yield* listDocs(actorId, slug, { projectId, kind: 'guidance' })
-  const docs = yield* Effect.forEach(candidates, doc => getDoc(actorId, slug, doc.id))
-  const oldest = docs.toSorted((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0]
-  if (oldest !== undefined) {
-    const body = oldest.body.trimEnd()
-    yield* updateDoc(actorId, slug, oldest.id, { body: body === '' ? line : `${body}\n${line}`, version: oldest.version }, { ideaId })
-    return { documentId: oldest.id, created: false }
-  }
-  const created = yield* createDoc(actorId, slug, { title: GUIDANCE_TITLE, kind: 'guidance', body: line, ...projectId !== null && { projectId } }, { ideaId })
-  return { documentId: created.id, created: true }
+  const oldestGuidance = Effect.gen(function* () {
+    const docs = yield* Effect.forEach(yield* listDocs(actorId, slug, { projectId, kind: 'guidance' }), doc => getDoc(actorId, slug, doc.id))
+    return docs.toSorted((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0]
+  })
+  const append = Effect.fn(function* (target: Guidance) {
+    const body = target.body.trimEnd()
+    if (body.split('\n').some(existing => existing.trimEnd() === line)) {
+      return { documentId: target.id, created: false }
+    }
+    yield* updateDoc(actorId, slug, target.id, { body: body === '' ? line : `${body}\n${line}`, version: target.version }, { ideaId })
+    return { documentId: target.id, created: false }
+  })
+  const attempt = Effect.gen(function* () {
+    const oldest = yield* oldestGuidance
+    if (oldest !== undefined) {
+      return yield* append(oldest)
+    }
+    const created = yield* createDoc(actorId, slug, { title: GUIDANCE_TITLE, kind: 'guidance', body: line, ...projectId !== null && { projectId } }, { ideaId })
+    // Another keep may have created one too: the oldest keeps the lines, the later one goes.
+    const first = yield* oldestGuidance
+    if (first !== undefined && first.id !== created.id) {
+      const result = yield* append(first)
+      yield* Effect.ignore(deleteDoc(actorId, slug, created.id))
+      return result
+    }
+    return { documentId: created.id, created: true }
+  })
+  // A concurrent write moved the document's version on: read again and try once more.
+  return yield* attempt.pipe(Effect.catchTag('Conflict', () => attempt))
 })

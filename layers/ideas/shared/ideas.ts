@@ -34,6 +34,11 @@ export const REFERENCE_URL_MAX = 2000
 export const REFERENCE_TITLE_MAX = 200
 /** A reply or an agent's answer in a proposal's thread (S9). */
 export const MESSAGE_MAX = 2000
+/**
+ * The most characters the JSON of a put-aside draft's edits may take (S9, R1-002). Above the largest
+ * valid payload (three enrich bodies of `ENRICH_BODY_MAX` = 50 000 each), so no real edit is refused.
+ */
+export const ASIDE_EDITS_MAX = 160_000
 /** The line a person keeps as guidance (S10). */
 export const KEEP_TEXT_MAX = 500
 /** What the agent's thread message says when a reply run changed nothing (S9). */

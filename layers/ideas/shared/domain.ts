@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { SESSION_STATES } from '#layers/agents/shared/sessions'
 import {
-  AXIS_LEVELS, IDEA_STATES, KEEP_TEXT_MAX, MESSAGE_AUTHOR_KINDS, MESSAGE_MAX, NOTE_MAX, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS, REFERENCE_TITLE_MAX, REFERENCE_URL_MAX, REFERENCES_MAX
+  ASIDE_EDITS_MAX, AXIS_LEVELS, IDEA_STATES, KEEP_TEXT_MAX, MESSAGE_AUTHOR_KINDS, MESSAGE_MAX, NOTE_MAX, PROPOSAL_KINDS, PROPOSAL_STATES, REFERENCE_KINDS, REFERENCE_TITLE_MAX, REFERENCE_URL_MAX, REFERENCES_MAX
 } from './ideas'
 import { isHttpUrl } from './references'
 import { DISCARD_REASON_MAX, ProposalPayload } from './proposals'
@@ -70,7 +70,10 @@ export type ReplyProposalInput = typeof ReplyProposalPayload.Encoded
 export const AsideDraft = Schema.Struct({
   reply: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MESSAGE_MAX, { message: `Use at most ${MESSAGE_MAX} characters` }))),
   edits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
-}).check(Schema.makeFilter((draft: { reply?: string, edits?: unknown }) => draft.reply !== undefined || draft.edits !== undefined || 'A draft holds a reply or edits'))
+}).check(
+  Schema.makeFilter((draft: { reply?: string, edits?: unknown }) => draft.reply !== undefined || draft.edits !== undefined || 'A draft holds a reply or edits'),
+  Schema.makeFilter((draft: { edits?: unknown }) => draft.edits === undefined || JSON.stringify(draft.edits).length <= ASIDE_EDITS_MAX || `Keep the edits under ${ASIDE_EDITS_MAX} characters`)
+)
 export type AsideDraft = typeof AsideDraft.Type
 
 /** Puts a proposal aside, with the draft the person had begun, if any (S9). */

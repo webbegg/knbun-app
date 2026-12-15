@@ -75,10 +75,11 @@ export const createProject = Effect.fn('projects.create')(function* (actorId: st
   }
   yield* announce(workspace.id)
   const created = yield* requireProject(workspace.id, project.id, teamIds)
-  // Others (resurfacing, M4 S11) hear of it after the write: a hook never fails or blocks it.
-  yield* (yield* ProjectHooks).onCreated({ ...created, workspaceId: workspace.id }).pipe(
+  // Others (resurfacing, M4 S11) hear of it after the write: a hook never fails or blocks it,
+  // so it is forked (detached), whatever the provider does with it.
+  yield* Effect.forkDetach((yield* ProjectHooks).onCreated({ ...created, workspaceId: workspace.id }).pipe(
     Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`[projects] the creation hook of ${created.id} failed`, cause))
-  )
+  ))
   return created
 })
 

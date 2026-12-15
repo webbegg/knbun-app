@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Effect } from 'effect'
 import { eq } from 'drizzle-orm'
 import { createTestDb } from '#layers/core/server/db/testing'
@@ -175,9 +175,11 @@ describe('projects', () => {
 
       const launch = await createProject(deps, 'mia', 'acme', { name: 'Launch', description: 'Ship it' })
 
-      expect(reported).toEqual([expect.objectContaining({ workspaceId, id: launch.id, name: 'Launch', description: 'Ship it' })])
+      // The hook runs forked, just after the write answered.
+      await vi.waitFor(() => expect(reported).toEqual([expect.objectContaining({ workspaceId, id: launch.id, name: 'Launch', description: 'Ship it' })]))
       // A refused creation reports nothing.
       await expect(createProject(deps, 'mia', 'acme', { name: 'launch' })).rejects.toMatchObject({ code: 'conflict' })
+      await new Promise(resolve => setTimeout(resolve, 10))
       expect(reported).toHaveLength(1)
     })
 
@@ -188,6 +190,12 @@ describe('projects', () => {
       await expect(createProject(deps, 'mia', 'acme', { name: 'B' })).resolves.toMatchObject({ name: 'B' })
       expect((await listProjects(deps, 'mia', 'acme')).map(p => p.name)).toEqual(['A', 'B'])
     })
+
+    it('answers while a hook never completes (the hook is forked, whatever the provider)', async () => {
+      deps.hooks = { onCreated: () => Effect.never }
+
+      await expect(createProject(deps, 'mia', 'acme', { name: 'Slow hook' })).resolves.toMatchObject({ name: 'Slow hook' })
+    }, 2000)
 
     it('does nothing by default', async () => {
       await expect(createProject(deps, 'mia', 'acme', { name: 'Plain' })).resolves.toMatchObject({ name: 'Plain' })

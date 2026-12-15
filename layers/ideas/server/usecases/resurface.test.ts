@@ -69,6 +69,8 @@ describe('resurfacing archived ideas (S11)', () => {
   }
   /** Waits for the background work, then for every run to have recorded its end. */
   const idle = async () => {
+    // The hooks are forked by the write, which answers first: let that fork reach IdeaWork.
+    await new Promise(resolve => setTimeout(resolve, 5))
     await app.runtime.runPromise(Effect.flatMap(Effect.service(IdeaWork), work => work.settled()))
     for (const session of await db.select().from(agentSessions)) await settledRun(session.id)
   }
@@ -271,6 +273,63 @@ describe('resurfacing archived ideas (S11)', () => {
       expect(decisions()).toHaveLength(3)
       expect(await stored()).toEqual([])
       expect(announced).toEqual([])
+    })
+
+    it('keeps the project\'s hour after a real abstain, and releases it after a transient failure (R4-003)', async () => {
+      await store('archived')
+      const hourOf = (projectId: string) => app.runtime.runPromise(Effect.map(Effect.service(IdeaWork), work => work.resurfaced.get(projectId)))
+      const answered = async (answer: RunScript) => {
+        decide = () => answer
+        const created = await createProject(`Board ${crypto.randomUUID()}`)
+        await idle()
+        return created.id
+      }
+
+      // The model answered: prose, an unknown id, an empty list. The hour is used.
+      for (const answer of [prose('I would pick the first'), prose('["no-such-idea"]'), prose('[]')]) {
+        expect(await hourOf(await answered(answer)), 'abstain').toBeGreaterThan(0)
+      }
+      // It did not (an error result, a timeout-like failure): the hour is given back.
+      expect(await hourOf(await answered([init(), resultMessage({ subtype: 'error_max_turns' })])), 'error result').toBeUndefined()
+      await db.insert(agentRuns).values({ id: 'spent', sessionId: null, workspaceId, startedAt: Date.now(), endedAt: Date.now(), endReason: 'success', costUsd: 50, turns: 1, durationMs: 1 })
+      expect(await hourOf(await answered(prose('[]'))), 'budget reached').toBeUndefined()
+      await db.delete(agentRuns).where(eq(agentRuns.id, 'spent'))
+      await saveSettings({ agentId: null })
+      expect(await hourOf(await answered(prose('[]'))), 'not configured').toBeUndefined()
+      await saveSettings()
+      const slots = await app.runtime.runPromise(Effect.service(AgentSlots))
+      const held = Array.from({ length: 10 }, () => slots.take(workspaceId, 10)).filter(release => release !== undefined)
+      expect(await hourOf(await answered(prose('[]'))), 'no free slot').toBeUndefined()
+      for (const release of held) release()
+    })
+
+    it('releases the hour when storing the suggestions fails, so the next trigger can try again (R4-003)', async () => {
+      const htmx = await store('archived')
+      decide = () => prose(JSON.stringify([htmx]))
+      await db.run(sql`CREATE TRIGGER no_suggestions BEFORE INSERT ON idea_suggestions BEGIN SELECT RAISE(ABORT, 'busy'); END`)
+      const created = await createProject('Board')
+      await idle()
+      expect(await stored()).toEqual([])
+      expect(await app.runtime.runPromise(Effect.map(Effect.service(IdeaWork), work => work.resurfaced.has(created.id)))).toBe(false)
+
+      await db.run(sql`DROP TRIGGER no_suggestions`)
+      const spec = await (await api('POST', '/docs', { title: 'Spec', kind: 'spec', projectId: created.id, body: 'v1' })).json()
+      await api('PATCH', `/docs/${spec.id}`, { body: 'v2' })
+      await idle()
+      expect((await stored()).map(s => s.ideaId)).toEqual([htmx])
+    })
+
+    it('evicts the hours older than an hour when it claims one (R4-003)', async () => {
+      await store('archived')
+      await resurfacedAt('gone-project', Date.now() - HOUR - 1000)
+      await resurfacedAt('recent-project', Date.now() - 1000)
+
+      await createProject('Board')
+      await idle()
+
+      const hours = await app.runtime.runPromise(Effect.map(Effect.service(IdeaWork), work => [...work.resurfaced.keys()]))
+      expect(hours).not.toContain('gone-project')
+      expect(hours).toContain('recent-project')
     })
 
     it('stores nothing when the model picks none, and announces each new suggestion to the open apps', async () => {

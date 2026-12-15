@@ -2,7 +2,7 @@ import { Cause, Clock, Effect } from 'effect'
 import { NotFound } from '#layers/core/shared/errors'
 import { Projects } from '#layers/projects/server/domain/ports'
 import { getProject } from '#layers/projects/server/usecases/projects'
-import { DecisionModel } from '#layers/agents/server/usecases/decision-model'
+import { DecisionModel, UNUSABLE_ANSWER } from '#layers/agents/server/usecases/decision-model'
 import { oneLine } from '#layers/agents/shared/briefing'
 import { Ideas } from '../domain/ports'
 import { IdeaWork } from '../infrastructure/idea-work'
@@ -60,21 +60,42 @@ export const resurface = Effect.fn('ideas.resurface')(function* (project: Resurf
   if (!dueAt(work.resurfaced, project.projectId, startedAt)) {
     return
   }
+  // Hours that have passed are forgotten, so the map holds at most the last hour's projects.
+  for (const [projectId, at] of work.resurfaced) {
+    if (startedAt - at >= RESURFACE_WINDOW_MS) {
+      work.resurfaced.delete(projectId)
+    }
+  }
   work.resurfaced.set(project.projectId, startedAt)
-  const choice = yield* DecisionModel.choose({
-    workspaceId: project.workspaceId,
-    question: 'Which of these archived ideas relate to the project in the context, so that it is worth looking at them again?',
-    options: archived.map(idea => ({ id: idea.id, label: `${oneLine(idea.title, 80)} — ${oneLine(idea.answer ?? idea.archivedReason ?? '', LABEL_ANSWER_MAX) || 'no answer'}` })),
-    context: [`Project: ${project.name}`, `Description: ${project.description || 'none'}`, `Spec:\n${project.spec.slice(0, RESURFACE_SPEC_MAX) || 'none yet'}`].join('\n'),
-    max: RESURFACE_CHOSEN_MAX
-  })
-  if (!('ids' in choice) || choice.ids.length === 0) {
-    return
-  }
-  const added = yield* (yield* Ideas).addSuggestions(project.workspaceId, project.projectId, choice.ids, yield* Clock.currentTimeMillis)
-  for (const ideaId of added) {
-    yield* announceIdea(project.workspaceId, ideaId)
-  }
+  // The hour stays used only when the model really answered (a pick, or its own abstention);
+  // a failure, a busy agent, a reached budget or a failed store gives it back for the next trigger.
+  let answered = false
+  yield* Effect.gen(function* () {
+    const choice = yield* DecisionModel.choose({
+      workspaceId: project.workspaceId,
+      question: 'Which of these archived ideas relate to the project in the context, so that it is worth looking at them again?',
+      options: archived.map(idea => ({ id: idea.id, label: `${oneLine(idea.title, 80)} — ${oneLine(idea.answer ?? idea.archivedReason ?? '', LABEL_ANSWER_MAX) || 'no answer'}` })),
+      context: [`Project: ${project.name}`, `Description: ${project.description || 'none'}`, `Spec:\n${project.spec.slice(0, RESURFACE_SPEC_MAX) || 'none yet'}`].join('\n'),
+      max: RESURFACE_CHOSEN_MAX
+    })
+    if (!('ids' in choice)) {
+      answered = choice.abstained === UNUSABLE_ANSWER
+      return
+    }
+    if (choice.ids.length === 0) {
+      answered = true
+      return
+    }
+    const added = yield* (yield* Ideas).addSuggestions(project.workspaceId, project.projectId, choice.ids, yield* Clock.currentTimeMillis)
+    answered = true
+    for (const ideaId of added) {
+      yield* announceIdea(project.workspaceId, ideaId)
+    }
+  }).pipe(Effect.ensuring(Effect.sync(() => {
+    if (!answered && work.resurfaced.get(project.projectId) === startedAt) {
+      work.resurfaced.delete(project.projectId)
+    }
+  })))
 })
 
 /** A spec document of a project was updated: resurfaces for its project, with the spec as context. */
