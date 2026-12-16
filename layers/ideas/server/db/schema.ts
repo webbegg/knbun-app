@@ -120,6 +120,16 @@ export const ideaSuggestions = sqliteTable('idea_suggestions', {
   index('idea_suggestions_idea_idx').on(t.ideaId)
 ])
 
+/**
+ * When each project was last resurfaced for (M4 S11, D21): at most once per project per hour.
+ * Stored, so a restart does not spend another model call (backlog A7).
+ */
+export const ideaResurfacings = sqliteTable('idea_resurfacings', {
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  /** Epoch ms the decision model was last asked for the project. */
+  at: integer('at', { mode: 'number' }).notNull()
+})
+
 /** The thread under a proposal: a person's replies and the agent's answers (S9). */
 export const ideaProposalMessages = sqliteTable('idea_proposal_messages', {
   id: text('id').primaryKey(),

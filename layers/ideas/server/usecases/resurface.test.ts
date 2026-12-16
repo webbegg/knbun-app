@@ -22,12 +22,12 @@ import { resultMessage, scriptedRuntime } from '#layers/agents/server/agent/runt
 import type { RunScript, ScriptedRuntime } from '#layers/agents/server/agent/runtime-testing'
 import type { RuntimeMessage, RuntimeOptions } from '#layers/agents/server/agent/runtime'
 import { defaultAgentSettings } from '#layers/agents/server/usecases/agent-settings'
-import { ideaSuggestions, ideas } from '../db/schema'
+import { ideaResurfacings, ideaSuggestions, ideas } from '../db/schema'
 import { createIdeaRepository } from '../infrastructure/idea-repository'
 import { IdeaWork } from '../infrastructure/idea-work'
 import { RETRY_AFTER_START_MS } from '../../shared/evaluation-outcome'
 import { retryEvaluations } from './evaluation'
-import { reopenSuggestedIdea } from './resurface'
+import { reopenSuggestedIdea, resurface } from './resurface'
 import { ideaBriefing } from './idea-briefing'
 import { applyEvaluationEvent } from './evaluation-lifecycle'
 
@@ -88,7 +88,9 @@ describe('resurfacing archived ideas (S11)', () => {
     expect(response.status).toBe(201)
     return (await response.json()) as { id: string }
   }
-  const resurfacedAt = (projectId: string, at: number) => app.runtime.runPromise(Effect.map(Effect.service(IdeaWork), work => work.resurfaced.set(projectId, at)))
+  const resurfacedAt = (projectId: string, at: number) => db.insert(ideaResurfacings).values({ projectId, at })
+    .onConflictDoUpdate({ target: ideaResurfacings.projectId, set: { at } })
+  const hourOf = async (projectId: string) => (await db.select().from(ideaResurfacings).where(eq(ideaResurfacings.projectId, projectId)))[0]?.at
 
   /** An idea stored directly: no background start. `updatedAt` orders the archived ones. */
   async function store(state: 'new' | 'evaluating' | 'proposed' | 'resolved' | 'archived' = 'archived', fields: Partial<typeof ideas.$inferInsert> = {}) {
@@ -278,7 +280,6 @@ describe('resurfacing archived ideas (S11)', () => {
 
     it('keeps the project\'s hour whenever the model ran, and releases it only for the no-cost conditions (R4-003)', async () => {
       await store('archived')
-      const hourOf = (projectId: string) => app.runtime.runPromise(Effect.map(Effect.service(IdeaWork), work => work.resurfaced.get(projectId)))
       const answered = async (answer: RunScript) => {
         decide = () => answer
         const created = await createProject(`Board ${crypto.randomUUID()}`)
@@ -310,7 +311,7 @@ describe('resurfacing archived ideas (S11)', () => {
       const created = await createProject('Board')
       await idle()
       expect(await stored()).toEqual([])
-      expect(await app.runtime.runPromise(Effect.map(Effect.service(IdeaWork), work => work.resurfaced.has(created.id)))).toBe(false)
+      expect(await hourOf(created.id)).toBeUndefined()
 
       await db.run(sql`DROP TRIGGER no_suggestions`)
       const spec = await (await api('POST', '/docs', { title: 'Spec', kind: 'spec', projectId: created.id, body: 'v1' })).json()
@@ -319,17 +320,30 @@ describe('resurfacing archived ideas (S11)', () => {
       expect((await stored()).map(s => s.ideaId)).toEqual([htmx])
     })
 
-    it('evicts the hours older than an hour when it claims one (R4-003)', async () => {
+    it('keeps the project\'s hour across a restart (backlog A7)', async () => {
       await store('archived')
-      await resurfacedAt('gone-project', Date.now() - HOUR - 1000)
-      await resurfacedAt('recent-project', Date.now() - 1000)
-
-      await createProject('Board')
+      const spec = await (await api('POST', '/docs', { title: 'Spec', kind: 'spec', projectId: launchId, body: 'v1' })).json()
+      await api('PATCH', `/docs/${spec.id}`, { body: 'v2' })
       await idle()
+      expect(decisions()).toHaveLength(1)
 
-      const hours = await app.runtime.runPromise(Effect.map(Effect.service(IdeaWork), work => [...work.resurfaced.keys()]))
-      expect(hours).not.toContain('gone-project')
-      expect(hours).toContain('recent-project')
+      await app.dispose()
+      build()
+      await api('PATCH', `/docs/${spec.id}`, { body: 'v3' })
+      await idle()
+      expect(decisions()).toHaveLength(0)
+    })
+
+    it('claims the hour once when two triggers race, in one process or two (backlog A7)', async () => {
+      await store('archived')
+      const project = { workspaceId, projectId: launchId, name: 'Launch', description: '', spec: '' }
+      const other = makeTestApp(db, { agent: { secret: SECRET, runtime: runtime.layer, sessionsDir: join(root, 'sessions'), reposDir: join(root, 'repos'), env: {}, fetch: async () => knbun401(), minuteMs: 60_000 } })
+      try {
+        await Promise.all([run(resurface(project)), run(resurface(project)), other.runtime.runPromise(resurface(project).pipe(Effect.provide(liveUpdatesOn(null))) as never)])
+      } finally {
+        await other.dispose()
+      }
+      expect(decisions()).toHaveLength(1)
     })
 
     it('stores nothing when the model picks none, and announces each new suggestion to the open apps', async () => {

@@ -15,8 +15,6 @@ export class IdeaWork extends Context.Service<IdeaWork, {
   readonly deciding: Set<string>
   /** Runs `effect` once the workspace's earlier keeps (guidance, S10) are done, so keeps of one workspace run one at a time. */
   readonly keeping: <A, E, R>(workspaceId: string, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
-  /** When each project was last resurfaced for (epoch ms): at most once per project per hour (S11, D21). */
-  readonly resurfaced: Map<string, number>
 }>()('knbun/ideas/IdeaWork') {
   static readonly layer = Layer.effect(IdeaWork, Effect.gen(function* () {
     const scope = yield* Effect.acquireRelease(Scope.make(), scope => Scope.close(scope, Exit.void))
@@ -35,8 +33,7 @@ export class IdeaWork extends Context.Service<IdeaWork, {
         const lock = keeps.get(workspaceId) ?? Semaphore.makeUnsafe(1)
         keeps.set(workspaceId, lock)
         return lock.withPermits(1)(effect)
-      },
-      resurfaced: new Map()
+      }
     })
   }))
 }

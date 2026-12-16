@@ -228,6 +228,13 @@ export interface IdeaRepository {
   suggestionsFor(projectId: string): Promise<IdeaSuggestion[]>
   /** Whether the idea is suggested for the project and not dismissed. */
   hasSuggestion(projectId: string, ideaId: string): Promise<boolean>
+  /**
+   * Takes the project's resurfacing hour at `at` unless one was taken within `windowMs` before
+   * it: a single statement, so of racing triggers (in any process) one wins (backlog A7).
+   */
+  claimResurfacing(projectId: string, at: number, windowMs: number): Promise<boolean>
+  /** Gives back the hour taken at `at`, if it is still that one. */
+  releaseResurfacing(projectId: string, at: number): Promise<void>
   /** Settles an undismissed suggestion (Dismiss, or a Reopen that acted on it). False if there is none. */
   dismissSuggestion(projectId: string, ideaId: string, at: number): Promise<boolean>
   submitProposals(ideaId: string, submission: { sessionId: string, answer: string, researchDocId: string, proposals: readonly NewProposal[], at: number }): Promise<boolean>
