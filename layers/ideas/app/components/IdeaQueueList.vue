@@ -15,6 +15,16 @@ const queue = useIdeaQueue(slug)
 
 const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== '')?.trim() ?? note
 const own = computed(() => queue.access.value === 'own')
+/** Why the last delete was refused (the note was being sent, backlog C4). */
+const refusal = ref<string | null>(null)
+function remove(clientKey: string) {
+  const result = queue.remove(clientKey)
+  refusal.value = result.ok ? null : result.message
+}
+// Once the note has gone out (or stayed), the refusal no longer applies.
+watch(() => queue.items.value, () => {
+  refusal.value = null
+})
 </script>
 
 <template>
@@ -78,6 +88,13 @@ const own = computed(() => queue.access.value === 'own')
       {{ queue.problem.value }}
     </p>
     <p
+      v-if="refusal"
+      class="text-small text-warning"
+      role="alert"
+    >
+      {{ refusal }}
+    </p>
+    <p
       v-if="queue.unsaved.value"
       class="text-small text-error"
       role="alert"
@@ -135,7 +152,7 @@ const own = computed(() => queue.access.value === 'own')
           color="neutral"
           variant="ghost"
           aria-label="Delete this note"
-          @click="queue.remove(item.clientKey)"
+          @click="remove(item.clientKey)"
         />
       </li>
     </ul>

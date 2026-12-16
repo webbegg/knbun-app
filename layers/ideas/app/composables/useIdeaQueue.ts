@@ -16,6 +16,7 @@ import type { NoteDraft, QueuedNote, QueueState, SendResult } from '#layers/idea
 // who loads it.
 
 const IN_FLIGHT_MESSAGE = 'This note is being sent right now. Save it again in a moment.'
+const DELETE_IN_FLIGHT_MESSAGE = 'This note is being sent right now. If it arrives, delete the idea from the Ideas page; if not, delete it here in a moment.'
 /**
  * How long a request that never answers still counts as out. After that its note can be edited and
  * sent again; it keeps its key, so knbun never stores it twice.
@@ -26,7 +27,8 @@ interface QueueStore {
   view: { state: QueueState, draining: boolean, /** Storage refused the last write: the note lives only in this tab. */ unsaved: boolean }
   /** `sent`: the note has gone out. `unsaved`: storage refused the queue, so what still waits lives only in this tab. */
   save: (draft: NoteDraft, editing?: string) => Promise<{ ok: true, sent: boolean, unsaved: boolean } | { ok: false, message: string }>
-  remove: (clientKey: string) => void
+  /** Refused while the note's request is out: knbun may already be storing it as an idea (backlog C4). */
+  remove: (clientKey: string) => { ok: true } | { ok: false, message: string }
   /** Delete every note: the way out when another account's notes block capture. */
   clear: () => void
   drain: () => Promise<void>
@@ -239,7 +241,9 @@ function createStore(slug: string): QueueStore {
     },
     /** Delete one note: the person's own, or another signed-in account's unread. Never while signed out. */
     remove(clientKey) {
+      if (inFlight.has(clientKey)) return { ok: false, message: DELETE_IN_FLIGHT_MESSAGE }
       update(state => queueAccess(state, userId()) === 'locked' ? state : removeNote(state, clientKey))
+      return { ok: true }
     },
     /** Delete another signed-in account's notes, unread. Never the person's own (signed out included). */
     clear() {
