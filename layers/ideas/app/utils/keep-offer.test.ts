@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { IdeaProposal } from '#layers/ideas/shared/domain'
-import { KEEP_OFFERS_MAX, keepButtons, keepOfferFor, keepOffersKey, loadKeepOffers, saveKeepOffers } from './keep-offer'
+import { KEEP_OFFERS_MAX, keepButtons, keepOfferFor, keepOffersFor, keepOffersKey, loadKeepOffers, saveKeepOffers } from './keep-offer'
 import type { KeepOffer } from './keep-offer'
 
 describe('the keep offers kept for this tab (backlog C1)', () => {
@@ -27,6 +27,19 @@ describe('the keep offers kept for this tab (backlog C1)', () => {
     expect(keepOffersKey('u1')).not.toBe(keepOffersKey('u2'))
     saveKeepOffers(storage, 'u1', [])
     expect(storage.data.has(keepOffersKey('u1'))).toBe(false)
+  })
+
+  it('never hands one account\'s cards to another signing in on the same tab (review R4-002)', () => {
+    const storage = memory()
+    saveKeepOffers(storage, 'u1', [offer(1)])
+    saveKeepOffers(storage, 'u2', [offer(2)])
+    // After hydration: the stored ones, then those added meanwhile.
+    expect(keepOffersFor({ owner: null, offers: [offer(3)] }, 'u1', storage)).toEqual({ owner: 'u1', offers: [offer(1), offer(3)] })
+    expect(keepOffersFor({ owner: 'u1', offers: [offer(3)] }, 'u1', storage)).toEqual({ owner: 'u1', offers: [offer(3)] })
+    // Another account: only its own stored cards.
+    expect(keepOffersFor({ owner: 'u1', offers: [offer(1), offer(3)] }, 'u2', storage)).toEqual({ owner: 'u2', offers: [offer(2)] })
+    // Signed out: none.
+    expect(keepOffersFor({ owner: 'u1', offers: [offer(1)] }, null, storage)).toEqual({ owner: null, offers: [] })
   })
 
   it('keeps the newest few, drops what is not an offer, and never throws', () => {

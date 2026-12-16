@@ -15,16 +15,14 @@ const queue = useIdeaQueue(slug)
 
 const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== '')?.trim() ?? note
 const own = computed(() => queue.access.value === 'own')
-/** Why the last delete was refused (the note was being sent, backlog C4). */
-const refusal = ref<string | null>(null)
+const toast = useToast()
+/** A delete refused while the note was being sent, or deleted with a warning, says so (backlog C4). */
 function remove(clientKey: string) {
   const result = queue.remove(clientKey)
-  refusal.value = result.ok ? null : result.message
+  if (result.message !== null) {
+    toast.add({ title: result.ok ? 'Note deleted' : 'Not deleted yet', description: result.message, color: 'warning', icon: 'i-lucide-circle-alert' })
+  }
 }
-// Once the note has gone out (or stayed), the refusal no longer applies.
-watch(() => queue.items.value, () => {
-  refusal.value = null
-})
 </script>
 
 <template>
@@ -86,13 +84,6 @@ watch(() => queue.items.value, () => {
       role="alert"
     >
       {{ queue.problem.value }}
-    </p>
-    <p
-      v-if="refusal"
-      class="text-small text-warning"
-      role="alert"
-    >
-      {{ refusal }}
     </p>
     <p
       v-if="queue.unsaved.value"

@@ -70,6 +70,25 @@ export function saveKeepOffers(storage: OfferStorage | undefined, userId: string
   }
 }
 
+/** The tab's keep cards and the user they belong to (`null`: not yet restored, or signed out). */
+export interface HeldOffers {
+  owner: string | null
+  offers: KeepOffer[]
+}
+
+/**
+ * The cards to show for `userId` (review R4-002): the held ones while they are theirs; on the first
+ * restore after hydration, their stored cards then those added meanwhile; for another account,
+ * only that account's stored cards; signed out, none.
+ */
+export function keepOffersFor(held: HeldOffers, userId: string | null, storage: OfferStorage | undefined): HeldOffers {
+  if (userId === null) return { owner: null, offers: [] }
+  if (held.owner === userId) return held
+  const stored = loadKeepOffers(storage, userId)
+  if (held.owner !== null) return { owner: userId, offers: stored }
+  return { owner: userId, offers: [...stored.filter(s => !held.offers.some(o => o.proposalId === s.proposalId)), ...held.offers] }
+}
+
 export interface KeepButtons {
   /** `null`: no project button (no project, or one the person cannot see). Otherwise whether it can be clicked. */
   project: boolean | null

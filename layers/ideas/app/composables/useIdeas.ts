@@ -1,8 +1,8 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { docKeys } from '#layers/docs/app/composables/useDocs'
 import type { AcceptProposalInput, AsideDraft, AsideProposalInput, IdeaDetail, IdeaSummary, KeepGuidanceInput, RejectProposalInput } from '#layers/ideas/shared/domain'
-import { loadKeepOffers, saveKeepOffers } from '#layers/ideas/app/utils/keep-offer'
-import type { KeepOffer } from '#layers/ideas/app/utils/keep-offer'
+import { keepOffersFor, saveKeepOffers } from '#layers/ideas/app/utils/keep-offer'
+import type { HeldOffers, KeepOffer } from '#layers/ideas/app/utils/keep-offer'
 import { assembleDetails, boardFetchPlan, createBoardHints } from '#layers/ideas/app/utils/board-refresh'
 
 /**
@@ -117,28 +117,26 @@ const sessionStorageOf = (): Storage | undefined => {
  * them (backlog C1). They are read back once the app has hydrated, so the server render matches.
  */
 export function useKeepOffers() {
-  const offers = useState<KeepOffer[]>('ideas:keep-offers', () => [])
-  const restored = useState<string | null>('ideas:keep-offers-user', () => null)
+  const held = useState<HeldOffers>('ideas:keep-offers', () => ({ owner: null, offers: [] }))
   const { user } = useUserSession()
   const userId = () => user.value?.id ?? null
-  if (import.meta.client) {
-    onNuxtReady(() => {
-      const id = userId()
-      if (id === null || restored.value === id) return
-      restored.value = id
-      const stored = loadKeepOffers(sessionStorageOf(), id)
-      offers.value = [...stored.filter(s => !offers.value.some(o => o.proposalId === s.proposalId)), ...offers.value]
-    })
+  /** The held cards, made the current user's first (another account's are never shown or written). */
+  const current = () => {
+    const next = keepOffersFor(held.value, userId(), sessionStorageOf())
+    if (next !== held.value) held.value = next
+    return next
   }
-  const set = (next: KeepOffer[]) => {
-    offers.value = next
-    const id = userId()
-    if (id !== null) saveKeepOffers(sessionStorageOf(), id, next)
+  if (import.meta.client) onNuxtReady(current)
+  const set = (change: (offers: KeepOffer[]) => KeepOffer[]) => {
+    const { owner, offers } = current()
+    if (owner === null) return
+    held.value = { owner, offers: change(offers) }
+    saveKeepOffers(sessionStorageOf(), owner, held.value.offers)
   }
   return {
-    offers,
-    add: (offer: KeepOffer) => set([...offers.value.filter(o => o.proposalId !== offer.proposalId), offer]),
-    remove: (proposalId: string) => set(offers.value.filter(o => o.proposalId !== proposalId))
+    offers: computed(() => held.value.owner === userId() ? held.value.offers : []),
+    add: (offer: KeepOffer) => set(offers => [...offers.filter(o => o.proposalId !== offer.proposalId), offer]),
+    remove: (proposalId: string) => set(offers => offers.filter(o => o.proposalId !== proposalId))
   }
 }
 
