@@ -37,6 +37,17 @@ describe('boardFetchPlan (follow-up R4-002: no refetch storm)', () => {
     const evaluating = { ...summary('e'), state: 'evaluating' as const }
     expect(boardFetchPlan([evaluating, summary('p')], [detail('e'), detail('p')], new Set()).fetch).toEqual(['e'])
   })
+
+  it('also fetches a proposed idea whose session is still open or whose reply is running: they change without an ideas change (backlog C2)', () => {
+    const evaluation = (state: NonNullable<IdeaDetail['evaluation']>['state']) => ({ sessionId: 's', state, costUsd: 0, question: null })
+    const loaded = [
+      { ...detail('open'), evaluation: evaluation('awaitingInput') },
+      { ...detail('replying'), replyingProposalId: 'p1' },
+      { ...detail('done'), evaluation: evaluation('complete') },
+      detail('none')
+    ]
+    expect(boardFetchPlan(loaded.map(d => summary(d.id)), loaded, new Set()).fetch).toEqual(['open', 'replying'])
+  })
 })
 
 describe('assembleDetails', () => {

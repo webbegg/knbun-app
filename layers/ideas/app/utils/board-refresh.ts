@@ -1,4 +1,8 @@
+import { isFinalSessionState } from '#layers/agents/shared/sessions'
 import type { IdeaDetail, IdeaSummary } from '#layers/ideas/shared/domain'
+
+/** Whether the loaded detail has a session still open or a reply running: both change without an ideas change (backlog C2). */
+const live = (detail: IdeaDetail) => detail.replyingProposalId !== null || (detail.evaluation !== null && !isFinalSessionState(detail.evaluation.state))
 
 /**
  * What a board fetch must load again. `all`: every active idea's detail (first load, this tab's
@@ -11,7 +15,7 @@ export type BoardHint = 'all' | ReadonlySet<string>
  * Which active ideas' details to fetch, and which to keep as loaded (follow-up R4-002: a live
  * change used to re-fetch every evaluating or proposed idea, in every tab). Beyond the hinted
  * ones, an idea is fetched again when the board never loaded it or its summary moved on, and while
- * it is evaluating: its session (state, question) changes without an ideas change.
+ * it is evaluating, its session is open or a reply runs: those change without an ideas change.
  */
 export function boardFetchPlan(active: readonly IdeaSummary[], previous: readonly IdeaDetail[] | undefined, hint: BoardHint): { fetch: string[], keep: Map<string, IdeaDetail> } {
   const loaded = new Map((previous ?? []).map(detail => [detail.id, detail]))
@@ -19,7 +23,7 @@ export function boardFetchPlan(active: readonly IdeaSummary[], previous: readonl
   const keep = new Map<string, IdeaDetail>()
   for (const idea of active) {
     const before = loaded.get(idea.id)
-    if (hint === 'all' || hint.has(idea.id) || idea.state === 'evaluating' || before === undefined || before.updatedAt !== idea.updatedAt) fetch.push(idea.id)
+    if (hint === 'all' || hint.has(idea.id) || idea.state === 'evaluating' || before === undefined || before.updatedAt !== idea.updatedAt || live(before)) fetch.push(idea.id)
     else keep.set(idea.id, before)
   }
   return { fetch, keep }
