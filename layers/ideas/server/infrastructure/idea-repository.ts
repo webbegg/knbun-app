@@ -8,7 +8,7 @@ import { documents, documentRevisions } from '../../../docs/server/db/schema'
 import { agentSessionActivities, agentSessions } from '../../../agents/server/db/schema'
 import { likePattern } from '../../../docs/shared/domain'
 import { isFinalSessionState } from '../../../agents/shared/sessions'
-import { ideaProposalMessages, ideaProposals, ideaReferences, ideaSuggestions, ideas } from '../db/schema'
+import { ideaProposalMessages, ideaProposals, ideaReferences, ideaResurfacings, ideaSuggestions, ideas } from '../db/schema'
 import type { IdeaDetail, IdeaFilter, IdeaProposal, IdeaSuggestion, IdeaSummary, ProposalMessage } from '../../shared/domain'
 import type { AppliedItem, ProposalPayload, StoredApplied } from '../../shared/proposals'
 import type { IdeaRepository } from '../domain/ports'
@@ -309,6 +309,19 @@ export function createIdeaRepository(db: Db): IdeaRepository {
       const [row] = await db.select({ ideaId: ideaSuggestions.ideaId }).from(ideaSuggestions)
         .where(and(eq(ideaSuggestions.projectId, projectId), eq(ideaSuggestions.ideaId, ideaId), sql`${ideaSuggestions.dismissedAt} IS NULL`)).limit(1)
       return row !== undefined
+    },
+
+    async claimResurfacing(projectId, at, windowMs) {
+      // A project deleted meanwhile fails its foreign key: nothing to resurface for.
+      const rows = await db.all<{ id: string }>(sql`INSERT INTO idea_resurfacings (project_id, at)
+        SELECT ${projectId}, ${at} WHERE EXISTS (SELECT 1 FROM projects WHERE id = ${projectId})
+        ON CONFLICT (project_id) DO UPDATE SET at = excluded.at WHERE idea_resurfacings.at <= ${at - windowMs}
+        RETURNING project_id AS id`)
+      return rows.length === 1
+    },
+
+    async releaseResurfacing(projectId, at) {
+      await db.delete(ideaResurfacings).where(and(eq(ideaResurfacings.projectId, projectId), eq(ideaResurfacings.at, at)))
     },
 
     async dismissSuggestion(projectId, ideaId, at) {

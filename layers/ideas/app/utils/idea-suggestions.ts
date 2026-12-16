@@ -4,9 +4,9 @@ import { canDecide } from './idea-rights'
 
 // "Related archived ideas" on the project page (M4 S11). The server decides; this only hides what would be refused.
 
-/** Reopen is for owners and admins (it starts an agent run); dismissing is for any member who sees the project. */
+/** Reopen (it starts an agent run) and Dismiss (it hides the suggestion for everyone) are for owners and admins. */
 export function suggestionActions(role: MemberRole | undefined): { reopen: boolean, dismiss: boolean } {
-  return { reopen: canDecide(role), dismiss: role !== undefined }
+  return { reopen: canDecide(role), dismiss: canDecide(role) }
 }
 
 /** The line under a suggestion's title: the research's answer, else why the idea was archived. */

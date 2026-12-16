@@ -5,8 +5,8 @@ import { getProject } from '#layers/projects/server/usecases/projects'
 import { abstainedFree, DecisionModel } from '#layers/agents/server/usecases/decision-model'
 import { oneLine } from '#layers/agents/shared/briefing'
 import { Ideas } from '../domain/ports'
-import { IdeaWork } from '../infrastructure/idea-work'
-import { announceIdea, requireManager, requireMember } from './common'
+import type { IdeaWork } from '../infrastructure/idea-work'
+import { announceIdea, requireManager } from './common'
 import { reopenIdea } from './evaluation'
 
 // Resurfacing (M4 S11, D7, D21): when a project is created, or its spec is updated, the
@@ -34,12 +34,6 @@ export interface ResurfaceProject {
   spec: string
 }
 
-/** Whether the project's hour has passed (or it never ran). */
-const dueAt = (resurfaced: ReadonlyMap<string, number>, projectId: string, now: number) => {
-  const last = resurfaced.get(projectId)
-  return last === undefined || now - last >= RESURFACE_WINDOW_MS
-}
-
 /**
  * Asks the decision model which of the workspace's 50 most recently archived ideas relate to
  * the project, and stores up to 3 as suggestions. It does nothing at all when the hour has not
@@ -47,26 +41,17 @@ const dueAt = (resurfaced: ReadonlyMap<string, number>, projectId: string, now: 
  * stores nothing. Failures are the caller's to log.
  */
 export const resurface = Effect.fn('ideas.resurface')(function* (project: ResurfaceProject) {
-  const work = yield* IdeaWork
-  if (!dueAt(work.resurfaced, project.projectId, yield* Clock.currentTimeMillis)) {
-    return
-  }
-  const archived = yield* (yield* Ideas).recentlyArchived(project.workspaceId, RESURFACE_IDEAS_MAX)
+  const ideas = yield* Ideas
+  const archived = yield* ideas.recentlyArchived(project.workspaceId, RESURFACE_IDEAS_MAX)
   if (archived.length === 0) {
     return
   }
-  // Checked and claimed with nothing in between, so two triggers at once ask the model once.
+  // The hour is stored and claimed in one statement, so it survives a restart and two triggers
+  // at once ask the model once (backlog A7).
   const startedAt = yield* Clock.currentTimeMillis
-  if (!dueAt(work.resurfaced, project.projectId, startedAt)) {
+  if (!(yield* ideas.claimResurfacing(project.projectId, startedAt, RESURFACE_WINDOW_MS))) {
     return
   }
-  // Hours that have passed are forgotten, so the map holds at most the last hour's projects.
-  for (const [projectId, at] of work.resurfaced) {
-    if (startedAt - at >= RESURFACE_WINDOW_MS) {
-      work.resurfaced.delete(projectId)
-    }
-  }
-  work.resurfaced.set(project.projectId, startedAt)
   // The hour stays used whenever the model ran (it cost something, even if it errored, timed
   // out or ran out of turns), so a failing model is not asked again by every edit (D21). It is
   // given back only when nothing was spent: no free slot, the agent not set up, the budget
@@ -87,7 +72,7 @@ export const resurface = Effect.fn('ideas.resurface')(function* (project: Resurf
     if (choice.ids.length === 0) {
       return
     }
-    const added = yield* (yield* Ideas).addSuggestions(project.workspaceId, project.projectId, choice.ids, yield* Clock.currentTimeMillis).pipe(
+    const added = yield* ideas.addSuggestions(project.workspaceId, project.projectId, choice.ids, yield* Clock.currentTimeMillis).pipe(
       Effect.tapCause(() => Effect.sync(() => {
         release = true
       }))
@@ -95,11 +80,10 @@ export const resurface = Effect.fn('ideas.resurface')(function* (project: Resurf
     for (const ideaId of added) {
       yield* announceIdea(project.workspaceId, ideaId)
     }
-  }).pipe(Effect.ensuring(Effect.sync(() => {
-    if (release && work.resurfaced.get(project.projectId) === startedAt) {
-      work.resurfaced.delete(project.projectId)
-    }
-  })))
+  }).pipe(Effect.ensuring(Effect.suspend(() => release
+    // A failed release only keeps the hour; it never replaces what happened.
+    ? ideas.releaseResurfacing(project.projectId, startedAt).pipe(Effect.catchCause(cause => Effect.logWarning('[ideas] giving back the resurfacing hour failed', cause)))
+    : Effect.void)))
 })
 
 /** A spec document of a project was updated: resurfaces for its project, with the spec as context. */
@@ -129,9 +113,9 @@ export const listSuggestions = Effect.fn('ideas.listSuggestions')(function* (act
 
 const suggestionNotFound = () => new NotFound({ message: 'Suggestion not found' })
 
-/** Dismisses a suggestion for good: any member who can see the project. */
+/** Dismisses a suggestion for good, for everyone: owners and admins, as Reopen (backlog A6). */
 export const dismissSuggestion = Effect.fn('ideas.dismissSuggestion')(function* (actorId: string, slug: string, projectId: string, ideaId: string) {
-  const { workspace } = yield* requireMember(actorId, slug)
+  const { workspace } = yield* requireManager(actorId, slug, 'dismiss a suggested idea')
   yield* getProject(actorId, slug, projectId)
   if (!(yield* (yield* Ideas).dismissSuggestion(projectId, ideaId, yield* Clock.currentTimeMillis))) {
     return yield* suggestionNotFound()

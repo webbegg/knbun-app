@@ -6,7 +6,7 @@ import type { IdeaSuggestion } from '#layers/ideas/shared/domain'
 /**
  * The project page's "Related archived ideas" section (M4 S11): archived ideas knbun thinks bear
  * on this project. *Reopen* (owners and admins) evaluates the idea again with this project among
- * the candidates; *Dismiss* hides the suggestion for good. The list refetches on every live
+ * the candidates; *Dismiss* (owners and admins too) hides the suggestion for good. The list refetches on every live
  * `ideas` change, because its query sits under the ideas key. Nothing shows when there is none.
  */
 const props = defineProps<{ projectId: string }>()

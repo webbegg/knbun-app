@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { suggestionActions, suggestionLine } from './idea-suggestions'
 
 describe('suggestionActions', () => {
-  it('lets owners and admins reopen, and every member dismiss', () => {
+  it('lets owners and admins reopen or dismiss, and members neither (backlog A6)', () => {
     expect(suggestionActions('owner')).toEqual({ reopen: true, dismiss: true })
     expect(suggestionActions('admin')).toEqual({ reopen: true, dismiss: true })
-    expect(suggestionActions('member')).toEqual({ reopen: false, dismiss: true })
+    expect(suggestionActions('member')).toEqual({ reopen: false, dismiss: false })
   })
 
   it('offers nothing before the workspace has loaded', () => {
