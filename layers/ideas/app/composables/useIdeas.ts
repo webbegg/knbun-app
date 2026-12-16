@@ -1,7 +1,8 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { docKeys } from '#layers/docs/app/composables/useDocs'
 import type { AcceptProposalInput, AsideDraft, AsideProposalInput, IdeaDetail, IdeaSummary, KeepGuidanceInput, RejectProposalInput } from '#layers/ideas/shared/domain'
-import type { KeepOffer } from '#layers/ideas/app/utils/keep-offer'
+import { keepOffersFor, saveKeepOffers } from '#layers/ideas/app/utils/keep-offer'
+import type { HeldOffers, KeepOffer } from '#layers/ideas/app/utils/keep-offer'
 import { assembleDetails, boardFetchPlan, createBoardHints } from '#layers/ideas/app/utils/board-refresh'
 
 /**
@@ -102,13 +103,40 @@ export function useIdeaSuggestionActions(slug: MaybeRefOrGetter<string>, project
   return { reopen, dismiss }
 }
 
-/** The keep cards waiting for a click (M4 S10). In memory: nothing is kept, or remembered, without the person's say. */
+const sessionStorageOf = (): Storage | undefined => {
+  try {
+    return globalThis.sessionStorage
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The keep cards waiting for a click (M4 S10). Nothing becomes guidance without the person's say;
+ * the cards themselves are kept for the tab (sessionStorage, per user), so a reload doesn't lose
+ * them (backlog C1). They are read back once the app has hydrated, so the server render matches.
+ */
 export function useKeepOffers() {
-  const offers = useState<KeepOffer[]>('ideas:keep-offers', () => [])
+  const held = useState<HeldOffers>('ideas:keep-offers', () => ({ owner: null, offers: [] }))
+  const { user } = useUserSession()
+  const userId = () => user.value?.id ?? null
+  /** The held cards, made the current user's first (another account's are never shown or written). */
+  const current = () => {
+    const next = keepOffersFor(held.value, userId(), sessionStorageOf())
+    if (next !== held.value) held.value = next
+    return next
+  }
+  if (import.meta.client) onNuxtReady(current)
+  const set = (change: (offers: KeepOffer[]) => KeepOffer[]) => {
+    const { owner, offers } = current()
+    if (owner === null) return
+    held.value = { owner, offers: change(offers) }
+    saveKeepOffers(sessionStorageOf(), owner, held.value.offers)
+  }
   return {
-    offers,
-    add: (offer: KeepOffer) => { offers.value = [...offers.value.filter(o => o.proposalId !== offer.proposalId), offer] },
-    remove: (proposalId: string) => { offers.value = offers.value.filter(o => o.proposalId !== proposalId) }
+    offers: computed(() => held.value.owner === userId() ? held.value.offers : []),
+    add: (offer: KeepOffer) => set(offers => [...offers.filter(o => o.proposalId !== offer.proposalId), offer]),
+    remove: (proposalId: string) => set(offers => offers.filter(o => o.proposalId !== proposalId))
   }
 }
 

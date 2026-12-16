@@ -156,6 +156,36 @@ describe('ideaQueue: edit and save during a drain (R4-003b, R4-003c)', () => {
     expect(capture.mock.calls[1]![0].payload.clientKey).not.toBe(key)
   })
 
+  it('refuses to delete a note in flight, which would still become an idea, and deletes it once it is back (backlog C4)', async () => {
+    const gate = deferred()
+    capture.mockImplementationOnce(() => gate.promise)
+    const store = ideaQueue(freshSlug())
+    const first = store.save({ note: 'one', references: [] })
+    await flush()
+    const key = store.view.state.items[0]!.clientKey
+    expect(store.remove(key)).toEqual({ ok: false, message: expect.stringContaining('being sent') })
+    expect(store.view.state.items.map(i => i.clientKey)).toEqual([key])
+    gate.reject(network())
+    await first
+    expect(store.remove(key)).toEqual({ ok: true, message: null })
+    expect(store.view.state.items).toEqual([])
+  })
+
+  it('deletes a note whose request was given up on, warning that it may still arrive (backlog C4, review R4-001)', async () => {
+    vi.useFakeTimers()
+    capture.mockImplementationOnce(() => new Promise(() => {}))
+    const store = ideaQueue(freshSlug())
+    const saving = store.save({ note: 'one', references: [] })
+    await vi.advanceTimersByTimeAsync(20_000)
+    await saving
+    const key = store.view.state.items[0]!.clientKey
+    expect(store.remove(key)).toMatchObject({ ok: false })
+    // Released after three timeouts: no longer out, but it may still land.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(store.remove(key)).toEqual({ ok: true, message: expect.stringContaining('may still') })
+    expect(store.view.state.items).toEqual([])
+  }, 2000)
+
   it('reports a save made during a drain as sent once that drain sends it', async () => {
     const gate = deferred()
     capture.mockImplementationOnce(() => gate.promise)

@@ -15,6 +15,14 @@ const queue = useIdeaQueue(slug)
 
 const excerpt = (note: string) => note.split('\n').find(line => line.trim() !== '')?.trim() ?? note
 const own = computed(() => queue.access.value === 'own')
+const toast = useToast()
+/** A delete refused while the note was being sent, or deleted with a warning, says so (backlog C4). */
+function remove(clientKey: string) {
+  const result = queue.remove(clientKey)
+  if (result.message !== null) {
+    toast.add({ title: result.ok ? 'Note deleted' : 'Not deleted yet', description: result.message, color: 'warning', icon: 'i-lucide-circle-alert' })
+  }
+}
 </script>
 
 <template>
@@ -135,7 +143,7 @@ const own = computed(() => queue.access.value === 'own')
           color="neutral"
           variant="ghost"
           aria-label="Delete this note"
-          @click="queue.remove(item.clientKey)"
+          @click="remove(item.clientKey)"
         />
       </li>
     </ul>

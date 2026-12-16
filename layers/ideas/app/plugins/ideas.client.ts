@@ -8,8 +8,8 @@ import { registerProjectSection } from '#layers/workspace/app/utils/project-exte
 
 /**
  * Ideas in the app (M4 S7, S8): the sidebar link with its badge, the palette commands ("Capture
- * idea", shift C; "Go to ideas", G then I), live idea data, and the capture queue's `online`
- * send. A plugin, so the shell doesn't need to know about ideas.
+ * idea", shift C; "Go to ideas", G then I), live idea data, and the capture queue's send on
+ * opening a workspace and on `online`. A plugin, so the shell doesn't need to know about ideas.
  */
 /** How long live idea changes are collected before one refresh. */
 const LIVE_BATCH_MS = 250
@@ -35,9 +35,11 @@ export default defineNuxtPlugin({
     })
     registerLiveHandler('ideas', { onChange: (change, slug) => liveChange(slug, change.ideaId), onResync: slug => void refreshIdeas(queryCache, slug) })
     // Opening a workspace opens its stream without a resync: changes made while this tab was
-    // elsewhere were never announced here, so the next board fetch loads every detail.
+    // elsewhere were never announced here, so the next board fetch loads every detail. Notes saved
+    // on this device for it go out then too, from any page (backlog C5).
     watch(() => route.params.workspace, (slug) => {
       if (typeof slug === 'string' && slug) boardHints.all(slug)
+      drainOnline(nuxtApp, slug)
     }, { immediate: true })
     // "Related archived ideas" (S11) on the project page, which the projects layer renders through its section registry.
     registerProjectSection({ id: 'ideas', order: 30, component: defineAsyncComponent(() => import('../components/IdeaSuggestionsSection.vue')) })
