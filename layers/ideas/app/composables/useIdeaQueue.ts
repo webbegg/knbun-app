@@ -266,7 +266,7 @@ export function ideaQueue(slug: string): QueueStore {
 }
 
 /**
- * The browser came back online: drain the workspace's queue. The store reads the signed-in user,
+ * A workspace was opened, or the browser came back online: drain the workspace's queue. The store reads the signed-in user,
  * which needs the app's context, and an event handler has none, so it runs inside `runWithContext`.
  */
 export function drainOnline(app: { runWithContext: <T>(run: () => T) => T | Promise<Awaited<T>> }, slug: unknown) {
