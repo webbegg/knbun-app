@@ -6,7 +6,7 @@ import { abstainedFree, DecisionModel } from '#layers/agents/server/usecases/dec
 import { oneLine } from '#layers/agents/shared/briefing'
 import { Ideas } from '../domain/ports'
 import { IdeaWork } from '../infrastructure/idea-work'
-import { announceIdea, requireManager, requireMember } from './common'
+import { announceIdea, requireManager } from './common'
 import { reopenIdea } from './evaluation'
 
 // Resurfacing (M4 S11, D7, D21): when a project is created, or its spec is updated, the
@@ -129,9 +129,9 @@ export const listSuggestions = Effect.fn('ideas.listSuggestions')(function* (act
 
 const suggestionNotFound = () => new NotFound({ message: 'Suggestion not found' })
 
-/** Dismisses a suggestion for good: any member who can see the project. */
+/** Dismisses a suggestion for good, for everyone: owners and admins, as Reopen (backlog A6). */
 export const dismissSuggestion = Effect.fn('ideas.dismissSuggestion')(function* (actorId: string, slug: string, projectId: string, ideaId: string) {
-  const { workspace } = yield* requireMember(actorId, slug)
+  const { workspace } = yield* requireManager(actorId, slug, 'dismiss a suggested idea')
   yield* getProject(actorId, slug, projectId)
   if (!(yield* (yield* Ideas).dismissSuggestion(projectId, ideaId, yield* Clock.currentTimeMillis))) {
     return yield* suggestionNotFound()

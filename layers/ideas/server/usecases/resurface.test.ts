@@ -367,12 +367,17 @@ describe('resurfacing archived ideas (S11)', () => {
       expect((await api('GET', `/projects/${crypto.randomUUID()}/idea-suggestions`)).status).toBe(404)
     })
 
-    it('dismisses one for any member, announcing it, and a later resurfacing never brings it back', async () => {
+    it('dismisses one for owners and admins, announcing it, and a later resurfacing never brings it back', async () => {
       const htmx = await store('archived', { title: 'Try htmx' })
       await suggest(launchId, htmx)
       decide = () => prose(JSON.stringify([htmx]))
 
-      expect((await dismiss(launchId, htmx, mia)).status).toBe(204)
+      // A member may not hide it for everyone (backlog A6); nothing changes.
+      expect((await dismiss(launchId, htmx, mia)).status).toBe(403)
+      expect(await suggestions()).toHaveLength(1)
+      expect(announced).toEqual([])
+
+      expect((await dismiss(launchId, htmx)).status).toBe(204)
 
       expect(await suggestions()).toEqual([])
       expect(announced).toEqual([htmx])

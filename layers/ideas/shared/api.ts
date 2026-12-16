@@ -73,6 +73,6 @@ export class IdeasApi extends HttpApiGroup.make('ideas').add(
    * the idea is suggested for the project; 409 unless it is `resolved` or `archived`.
    */
   HttpApiEndpoint.post('reopenSuggestion', `${projectBase}/:ideaId/reopen`, { params: suggestion, success: IdeaDetail }),
-  /** Dismisses a suggestion for good (any member who can see the project): it is never suggested for the project again. */
+  /** Dismisses a suggestion for good (owners and admins; 403 for a member): it is never suggested for the project again. */
   HttpApiEndpoint.post('dismissSuggestion', `${projectBase}/:ideaId/dismiss`, { params: suggestion, success: HttpApiSchema.NoContent })
 ).middleware(JsonBody).middleware(Authentication) {}
