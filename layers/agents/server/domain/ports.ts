@@ -208,6 +208,8 @@ export class AgentConfig extends Context.Service<AgentConfig, {
   readonly secret: string
   readonly env: NodeJS.ProcessEnv
   readonly sessionsDir: string
+  /** The database URL knbun uses (runtimeConfig `db.url`): a local one is kept from coding runs. */
+  readonly databaseUrl?: string
   /** How long a minute of `timeout_minutes` is: 60 000 ms, shortened in tests. */
   readonly minuteMs: number
 }>()('knbun/agents/AgentConfig') {}

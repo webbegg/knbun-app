@@ -1,5 +1,5 @@
 import { chmod, lstat, mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Cause, Clock, Duration, Effect, Exit, Stream } from 'effect'
 import { Conflict, RateLimited } from '#layers/core/shared/errors'
 import { issueSessionToken, revokeSessionTokens } from '#layers/auth/server/usecases/tokens'
@@ -201,6 +201,28 @@ export function runTools(kind: ServerSessionKind, withCheckout: boolean) {
 export const CODING_DENY_READ = ['~/.ssh', '~/.config/gh', '~/.gitconfig', '~/.netrc', '~/.local/share/keyrings', '~/.claude'] as const
 
 /**
+ * A local database's file and its journals (`db.url` may put it outside knbun's directory), read
+ * as libsql reads the URL (`@libsql/core` parseUri, the sqlite3 client): a `file:` scheme in any
+ * case, an optional `//` with no host or `localhost`, a percent-decoded path, relative to the
+ * server's directory. None for a remote or in-memory one, or one libsql would refuse to open.
+ */
+export function databaseFiles(url: string | undefined): string[] {
+  const match = url === undefined ? null : /^file:(?:\/\/([^/?#]*))?([^?#]*)/i.exec(url)
+  if (!match) return []
+  const [, host, raw] = match
+  if (host !== undefined && host !== '' && host.toLowerCase() !== 'localhost') return []
+  let path: string
+  try {
+    path = decodeURIComponent(raw!)
+  } catch {
+    return []
+  }
+  if (path === '' || path.startsWith(':memory:')) return []
+  const file = resolve(path)
+  return [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]
+}
+
+/**
  * A coding run's environment (M6 S3, spike item 3): M3's allowlist (no `SSH_AUTH_SOCK`, no
  * tokens), the real `HOME` (Claude Code's login lives there; the sandbox masks its credentials),
  * npm's and XDG's caches in the session's own directory, and a short `TMPDIR` of its own (L7).
@@ -224,12 +246,12 @@ const codingRunEnv = Effect.fn(function* (sessionId: string, sessionDir: string,
  * temp directories included) or
  * knbun's own app directory (its `.env` and data), other than those two; only the allowed hosts.
  */
-export function codingSandbox(options: { cwd: string, sessionDir: string, tmpDir: string, sessionsDir: string, denyRead: readonly string[], allowedHosts: readonly string[] }): RuntimeSandbox {
+export function codingSandbox(options: { cwd: string, sessionDir: string, tmpDir: string, sessionsDir: string, denyRead: readonly string[], allowedHosts: readonly string[], databaseUrl?: string }): RuntimeSandbox {
   const own = [options.cwd, options.sessionDir, options.tmpDir]
   return {
     allowWrite: own,
     allowRead: own,
-    denyRead: [...new Set([...CODING_DENY_READ, ...options.denyRead, options.sessionsDir, process.cwd(), CODING_TMP_ROOT])],
+    denyRead: [...new Set([...CODING_DENY_READ, ...options.denyRead, options.sessionsDir, process.cwd(), CODING_TMP_ROOT, ...databaseFiles(options.databaseUrl)])],
     allowedDomains: [...options.allowedHosts]
   }
 }
@@ -457,7 +479,7 @@ const executeRun = (ctx: RunContext) => (aborted: Effect.Effect<RunAbort>) => Ef
       pendingSetup = copy.success.setup
       const coding = yield* codingRunEnv(id, join(config.sessionsDir, id), env)
       env = coding.env
-      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, tmpDir: coding.tmpDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts })
+      sandbox = codingSandbox({ cwd, sessionDir: coding.sessionDir, tmpDir: coding.tmpDir, sessionsDir: config.sessionsDir, denyRead: copy.success.denyRead, allowedHosts: copy.success.allowedHosts, databaseUrl: config.databaseUrl })
     } else if (kind === 'evaluation') {
       // An evaluation reads untrusted pages and has web egress: no project code to leak (M4 D9).
       code = { reason: 'idea evaluations have no checkout, by design; compare with the briefing and the documents' }
