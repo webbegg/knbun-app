@@ -1,6 +1,52 @@
 import { describe, expect, it } from 'vitest'
 import type { IdeaProposal } from '#layers/ideas/shared/domain'
-import { keepButtons, keepOfferFor } from './keep-offer'
+import { KEEP_OFFERS_MAX, keepButtons, keepOfferFor, keepOffersKey, loadKeepOffers, saveKeepOffers } from './keep-offer'
+import type { KeepOffer } from './keep-offer'
+
+describe('the keep offers kept for this tab (backlog C1)', () => {
+  const memory = () => {
+    const data = new Map<string, string>()
+    return {
+      data,
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        data.set(k, v)
+      },
+      removeItem: (k: string) => {
+        data.delete(k)
+      }
+    }
+  }
+  const offer = (n: number): KeepOffer => ({ ideaId: 'i1', ideaTitle: 'An idea', proposalId: `p${n}`, projectId: null, text: `line ${n}` })
+
+  it('survives a reload of the tab, per user', () => {
+    const storage = memory()
+    saveKeepOffers(storage, 'u1', [offer(1), offer(2)])
+    expect(loadKeepOffers(storage, 'u1')).toEqual([offer(1), offer(2)])
+    expect(loadKeepOffers(storage, 'u2')).toEqual([])
+    expect(keepOffersKey('u1')).not.toBe(keepOffersKey('u2'))
+    saveKeepOffers(storage, 'u1', [])
+    expect(storage.data.has(keepOffersKey('u1'))).toBe(false)
+  })
+
+  it('keeps the newest few, drops what is not an offer, and never throws', () => {
+    const storage = memory()
+    saveKeepOffers(storage, 'u1', Array.from({ length: KEEP_OFFERS_MAX + 2 }, (_, i) => offer(i)))
+    expect(loadKeepOffers(storage, 'u1').map(o => o.proposalId)[0]).toBe('p2')
+    storage.data.set(keepOffersKey('u1'), JSON.stringify([offer(1), { proposalId: 3 }, null, 'x']))
+    expect(loadKeepOffers(storage, 'u1')).toEqual([offer(1)])
+    storage.data.set(keepOffersKey('u1'), '{not json')
+    expect(loadKeepOffers(storage, 'u1')).toEqual([])
+    const full = {
+      ...memory(),
+      setItem: () => {
+        throw new Error('QuotaExceededError')
+      }
+    }
+    expect(() => saveKeepOffers(full, 'u1', [offer(1)])).not.toThrow()
+    expect(loadKeepOffers(undefined, 'u1')).toEqual([])
+  })
+})
 
 const idea = { id: 'i1', title: 'An idea' }
 const enrich = { projectId: 'proj1', documents: [{ documentId: null, title: 'Spec', kind: 'spec', body: 'b', baseVersion: null }] }

@@ -32,6 +32,44 @@ export function keepOfferFor(idea: { id: string, title: string }, proposal: Deci
   return { ideaId: idea.id, ideaTitle: idea.title, proposalId: proposal.id, projectId: projectOf(proposal), text: proposal.state === 'rejected' ? reason : '' }
 }
 
+/** How many keep cards a tab remembers across a reload (the newest). */
+export const KEEP_OFFERS_MAX = 20
+
+/** A minimal `Storage` (sessionStorage in the browser). */
+export type OfferStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+/** The tab's keep cards, per user: another account signing in on the tab never sees them. */
+export const keepOffersKey = (userId: string) => `knbun:keep-offers:${userId}`
+
+const isOffer = (value: unknown): value is KeepOffer => {
+  const o = value as Record<string, unknown> | null
+  return typeof o === 'object' && o !== null && typeof o.ideaId === 'string' && typeof o.ideaTitle === 'string'
+    && typeof o.proposalId === 'string' && (o.projectId === null || typeof o.projectId === 'string') && typeof o.text === 'string'
+}
+
+/**
+ * The keep cards still waiting in this tab (backlog C1): kept in sessionStorage so a reload does
+ * not lose them. They are the person's own unsaved choice; nothing becomes guidance without a click.
+ */
+export function loadKeepOffers(storage: OfferStorage | undefined, userId: string): KeepOffer[] {
+  try {
+    const parsed: unknown = JSON.parse(storage?.getItem(keepOffersKey(userId)) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter(isOffer).map(({ ideaId, ideaTitle, proposalId, projectId, text }) => ({ ideaId, ideaTitle, proposalId, projectId, text })) : []
+  } catch {
+    return []
+  }
+}
+
+/** Stores the newest `KEEP_OFFERS_MAX` cards (none: the key is removed). A refused write keeps them in memory only. */
+export function saveKeepOffers(storage: OfferStorage | undefined, userId: string, offers: readonly KeepOffer[]): void {
+  try {
+    if (offers.length === 0) storage?.removeItem(keepOffersKey(userId))
+    else storage?.setItem(keepOffersKey(userId), JSON.stringify(offers.slice(-KEEP_OFFERS_MAX)))
+  } catch {
+    // Private mode or a full quota: the cards stay for this page only.
+  }
+}
+
 export interface KeepButtons {
   /** `null`: no project button (no project, or one the person cannot see). Otherwise whether it can be clicked. */
   project: boolean | null

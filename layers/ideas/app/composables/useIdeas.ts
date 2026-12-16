@@ -1,6 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { docKeys } from '#layers/docs/app/composables/useDocs'
 import type { AcceptProposalInput, AsideDraft, AsideProposalInput, IdeaDetail, IdeaSummary, KeepGuidanceInput, RejectProposalInput } from '#layers/ideas/shared/domain'
+import { loadKeepOffers, saveKeepOffers } from '#layers/ideas/app/utils/keep-offer'
 import type { KeepOffer } from '#layers/ideas/app/utils/keep-offer'
 import { assembleDetails, boardFetchPlan, createBoardHints } from '#layers/ideas/app/utils/board-refresh'
 
@@ -102,13 +103,42 @@ export function useIdeaSuggestionActions(slug: MaybeRefOrGetter<string>, project
   return { reopen, dismiss }
 }
 
-/** The keep cards waiting for a click (M4 S10). In memory: nothing is kept, or remembered, without the person's say. */
+const sessionStorageOf = (): Storage | undefined => {
+  try {
+    return globalThis.sessionStorage
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The keep cards waiting for a click (M4 S10). Nothing becomes guidance without the person's say;
+ * the cards themselves are kept for the tab (sessionStorage, per user), so a reload doesn't lose
+ * them (backlog C1). They are read back once the app has hydrated, so the server render matches.
+ */
 export function useKeepOffers() {
   const offers = useState<KeepOffer[]>('ideas:keep-offers', () => [])
+  const restored = useState<string | null>('ideas:keep-offers-user', () => null)
+  const { user } = useUserSession()
+  const userId = () => user.value?.id ?? null
+  if (import.meta.client) {
+    onNuxtReady(() => {
+      const id = userId()
+      if (id === null || restored.value === id) return
+      restored.value = id
+      const stored = loadKeepOffers(sessionStorageOf(), id)
+      offers.value = [...stored.filter(s => !offers.value.some(o => o.proposalId === s.proposalId)), ...offers.value]
+    })
+  }
+  const set = (next: KeepOffer[]) => {
+    offers.value = next
+    const id = userId()
+    if (id !== null) saveKeepOffers(sessionStorageOf(), id, next)
+  }
   return {
     offers,
-    add: (offer: KeepOffer) => { offers.value = [...offers.value.filter(o => o.proposalId !== offer.proposalId), offer] },
-    remove: (proposalId: string) => { offers.value = offers.value.filter(o => o.proposalId !== proposalId) }
+    add: (offer: KeepOffer) => set([...offers.value.filter(o => o.proposalId !== offer.proposalId), offer]),
+    remove: (proposalId: string) => set(offers.value.filter(o => o.proposalId !== proposalId))
   }
 }
 
