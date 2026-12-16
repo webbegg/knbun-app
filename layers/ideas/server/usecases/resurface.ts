@@ -80,7 +80,10 @@ export const resurface = Effect.fn('ideas.resurface')(function* (project: Resurf
     for (const ideaId of added) {
       yield* announceIdea(project.workspaceId, ideaId)
     }
-  }).pipe(Effect.ensuring(Effect.suspend(() => release ? ideas.releaseResurfacing(project.projectId, startedAt) : Effect.void)))
+  }).pipe(Effect.ensuring(Effect.suspend(() => release
+    // A failed release only keeps the hour; it never replaces what happened.
+    ? ideas.releaseResurfacing(project.projectId, startedAt).pipe(Effect.catchCause(cause => Effect.logWarning('[ideas] giving back the resurfacing hour failed', cause)))
+    : Effect.void)))
 })
 
 /** A spec document of a project was updated: resurfaces for its project, with the spec as context. */

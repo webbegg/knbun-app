@@ -334,6 +334,30 @@ describe('resurfacing archived ideas (S11)', () => {
       expect(decisions()).toHaveLength(0)
     })
 
+    it('claims the stored hour from exactly an hour on, never for a deleted project, and gives back only its own (backlog A7)', async () => {
+      const repository = createIdeaRepository(db)
+      const at = 10 * HOUR
+      expect(await repository.claimResurfacing(launchId, at, HOUR)).toBe(true)
+      expect(await repository.claimResurfacing(launchId, at + HOUR - 1, HOUR)).toBe(false)
+      expect(await hourOf(launchId)).toBe(at)
+      expect(await repository.claimResurfacing(launchId, at + HOUR, HOUR)).toBe(true)
+      expect(await hourOf(launchId)).toBe(at + HOUR)
+      // A release of an older claim leaves the newer one.
+      await repository.releaseResurfacing(launchId, at)
+      expect(await hourOf(launchId)).toBe(at + HOUR)
+      await repository.releaseResurfacing(launchId, at + HOUR)
+      expect(await hourOf(launchId)).toBeUndefined()
+      expect(await repository.claimResurfacing(crypto.randomUUID(), at, HOUR)).toBe(false)
+    })
+
+    it('a release that fails is logged, never the trigger\'s outcome (backlog A7)', async () => {
+      await store('archived')
+      await saveSettings({ agentId: null })
+      await db.run(sql`CREATE TRIGGER no_release BEFORE DELETE ON idea_resurfacings BEGIN SELECT RAISE(ABORT, 'busy'); END`)
+      await expect(run(resurface({ workspaceId, projectId: launchId, name: 'Launch', description: '', spec: '' }))).resolves.toBeUndefined()
+      await db.run(sql`DROP TRIGGER no_release`)
+    })
+
     it('claims the hour once when two triggers race, in one process or two (backlog A7)', async () => {
       await store('archived')
       const project = { workspaceId, projectId: launchId, name: 'Launch', description: '', spec: '' }
