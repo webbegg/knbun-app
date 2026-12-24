@@ -1,0 +1,71 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { Effect } from 'effect'
+import { createTestDb } from '#layers/core/server/db/testing'
+import type { Db } from '#layers/core/server/db/client'
+import { users } from '#layers/auth/server/db/schema'
+import { workspaces } from '#layers/workspace/server/db/schema'
+import type { Card } from '../../shared/card'
+import type { CardId } from '../../shared/ids'
+import { boardCards } from '../db/schema'
+import { createBoardRepository } from './board-repository'
+import { makeBoardStores } from './card-store'
+
+// R4-002: what the store answers when the commit hits a foreign-key failure.
+
+let db: Db
+
+const TOP = '01a00000-0000-7000-8000-000000000001' as CardId
+const MISSING_BOARD = '01a00000-0000-7000-8000-0000000000ff' as CardId
+
+const note = (id: string, boardId: CardId): Card => ({
+  id: id as CardId,
+  type: 'note',
+  boardId,
+  columnId: null,
+  order: '',
+  x: 0,
+  y: 0,
+  w: 1,
+  h: 1,
+  z: 0,
+  color: null,
+  content: { doc: { type: 'doc', content: [{ type: 'paragraph' }] }, markdown: '', text: '' },
+  rev: 1,
+  createdAt: 1,
+  updatedAt: 1,
+  deletedAt: null
+})
+
+beforeEach(async () => {
+  db = await createTestDb()
+  await db.insert(users).values({ id: 'ana', email: 'ana@example.com', name: 'Ana', passwordHash: 'x' })
+  await db.insert(workspaces).values({ id: 'w', name: 'Acme', slug: 'acme' })
+  await db.insert(boardCards).values({
+    id: TOP, workspaceId: 'w', projectId: null, boardId: null, columnId: null, createdBy: 'ana', type: 'board',
+    x: 0, y: 0, w: 1, h: 1, z: 0, content: { title: 'Top', icon: null }, rev: 1, createdAt: 1, updatedAt: 1
+  })
+})
+
+const commitFailure = (actorId: string, cards: ReadonlyArray<Card>) => {
+  const { cards: store } = makeBoardStores(createBoardRepository(db), 'w', actorId)
+  return Effect.runPromise(Effect.flip(store.transaction(Effect.forEach(cards, card => store.put(card), { discard: true }))))
+}
+
+describe('R4-002: a foreign-key failure in the commit', () => {
+  it('when the missing thing is a board, CardNotFound names that board, not the batch\'s first write', async () => {
+    const unrelated = note('01a00000-0000-7000-8000-000000000002', TOP)
+    const orphan = note('01a00000-0000-7000-8000-000000000003', MISSING_BOARD)
+
+    const failure = await commitFailure('ana', [unrelated, orphan])
+
+    expect(failure).toMatchObject({ _tag: 'CardNotFound', id: MISSING_BOARD })
+  })
+
+  it('when the actor\'s user row is gone (created_by FK), it is not answered as CardNotFound naming a card of the batch', async () => {
+    const first = note('01a00000-0000-7000-8000-000000000004', TOP)
+
+    const failure = await commitFailure('ghost-user', [first]).catch((defect: unknown) => defect)
+
+    expect(failure).toMatchObject({ _tag: 'NotFound', message: 'Workspace not found' })
+  })
+})

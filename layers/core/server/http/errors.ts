@@ -50,11 +50,15 @@ const MAIL_UNAVAILABLE = 'We couldn\'t send the email. Try again in a minute.'
 
 const withReason = (data: Record<string, unknown>, reason: string | undefined) => reason === undefined ? data : { ...data, reason }
 
-/** The response for a domain failure: today's status, message and `data.code` (and `data.reason`, when set). */
+/** The response for a domain failure: today's status, message and `data.code` (and `data.reason`, and a conflict's `data.ids`, when set). */
 export function domainErrorResponse(error: DomainFailure) {
   switch (error._tag) {
     case 'NotFound': return errorResponse({ statusCode: 404, statusMessage: error.message, data: { code: error.code } })
-    case 'Conflict': return errorResponse({ statusCode: 409, statusMessage: error.message, data: withReason({ code: error.code }, error.reason) })
+    case 'Conflict': return errorResponse({
+      statusCode: 409,
+      statusMessage: error.message,
+      data: error.ids === undefined ? withReason({ code: error.code }, error.reason) : { ...withReason({ code: error.code }, error.reason), ids: error.ids }
+    })
     case 'Forbidden': return errorResponse({ statusCode: 403, statusMessage: error.message, data: { code: error.code } })
     case 'Unauthorized': return errorResponse({ statusCode: 401, statusMessage: error.message, data: { code: error.code } })
     case 'Invalid': return errorResponse({ statusCode: 400, statusMessage: error.message, data: { code: error.code } })

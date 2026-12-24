@@ -41,6 +41,9 @@ import type { AgentPlatformOptions } from '#layers/agents/server/infrastructure/
 import { AgentSettingsHandlers } from '#layers/agents/server/http/agent-settings'
 import { DocsHandlers } from '#layers/docs/server/http/docs'
 import { DocsPortsLive } from '#layers/docs/server/infrastructure/docs-layer'
+import { BoardsHandlers } from '#layers/boards/server/http/boards'
+import { BoardsPortsLive } from '#layers/boards/server/infrastructure/boards-layer'
+import { purgeBoards } from '#layers/boards/server/jobs/purge-boards'
 import { IdeasHandlers } from '#layers/ideas/server/http/ideas'
 import { IdeasLive } from '#layers/ideas/server/infrastructure/ideas-layer'
 import { retryEvaluationsJob } from '#layers/ideas/server/usecases/evaluation'
@@ -74,7 +77,7 @@ export interface AppDeps {
 
 /** Every service the use-cases and handlers need: the domains' ports over the core services. */
 export function makeAppLayer(deps: AppDeps) {
-  const domains = Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive, DocsPortsLive, agentPlatformLayer(deps.agent)).pipe(Layer.provideMerge(coreLayer(deps)))
+  const domains = Layer.mergeAll(AuthPortsLive, WorkspacesLive, IssuesPortsLive, TeamsLive, MembersPortsLive, LabelsLive, ProjectsPortsLive, TokensLive, AgentsLive, DocsPortsLive, BoardsPortsLive, agentPlatformLayer(deps.agent)).pipe(Layer.provideMerge(coreLayer(deps)))
   // Ideas and readiness sit on the other domains (M4 D2, M5 D2): their ports are built over them.
   // Coding sits on readiness too (M6 L4).
   return codingLayer(deps.coding).pipe(Layer.provideMerge(Layer.mergeAll(IdeasLive, ReadinessLive).pipe(Layer.provideMerge(domains))))
@@ -103,7 +106,8 @@ export interface App {
   /** Serves the MCP endpoint (see `server/routes/mcp.ts` in the agents layer). */
   mcp: McpHandler
   /**
-   * Starts the background jobs (by default the trash purge, which runs at once, then hourly;
+   * Starts the background jobs (by default the trash purge and the boards' trash and applied-batch
+   * purge, which run at once, then hourly;
    * ending the agent runs a restart cut off, once; and the ideas' evaluation retry and
    * sweeper, at once, then every minute; and removing ended coding sessions' working copies,
    * at once, then hourly).
@@ -134,6 +138,7 @@ export function makeApp(deps: AppDeps): App {
     Layer.provide(ProjectsHandlers),
     Layer.provide(AgentsHandlers),
     Layer.provide(DocsHandlers),
+    Layer.provide(BoardsHandlers),
     Layer.provide(SessionsHandlers),
     Layer.provide(AgentSettingsHandlers),
     Layer.provide(IdeasHandlers),
@@ -149,7 +154,7 @@ export function makeApp(deps: AppDeps): App {
     runtime,
     handle,
     mcp,
-    startJobs: (jobs = [purgeTrash, reconcileAgentRuns(bootedAt), retryEvaluationsJob, readinessJob, sweepWorkingCopiesJob]) => {
+    startJobs: (jobs = [purgeTrash, purgeBoards, reconcileAgentRuns(bootedAt), retryEvaluationsJob, readinessJob, sweepWorkingCopiesJob]) => {
       if (started) {
         return
       }

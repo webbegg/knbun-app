@@ -16,6 +16,8 @@ describe('eventForClient', () => {
     expect(eventForClient({ scope: 'workspace', issues: true, origin: 'tab-1234abcd' }, null)).toEqual({ scope: 'workspace', issues: true })
     expect(eventForClient({ scope: 'docs', documentId: 'd1', projectId: null, origin: 'tab-1234abcd' }, 'tab-other-99'))
       .toEqual({ scope: 'docs', documentId: 'd1', projectId: null })
+    expect(eventForClient({ scope: 'boards', boardIds: ['b1'], origin: 'tab-1234abcd' }, 'tab-other-99')).toEqual({ scope: 'boards', boardIds: ['b1'] })
+    expect(eventForClient({ scope: 'boards', boardIds: ['b1'], origin: 'tab-1234abcd' }, 'tab-1234abcd')).toBeNull()
   })
 })
 
@@ -40,10 +42,16 @@ describe('parseLiveChange', () => {
     expect(parseLiveChange('{"scope":"ideas","ideaId":"i1"}')).toEqual({ scope: 'ideas', ideaId: 'i1' })
   })
 
+  it('accepts a boards change with the ids of the boards it touched', () => {
+    expect(parseLiveChange('{"scope":"boards","boardIds":["b1","b2"]}')).toEqual({ scope: 'boards', boardIds: ['b1', 'b2'] })
+    expect(parseLiveChange('{"scope":"boards","boardIds":[]}')).toEqual({ scope: 'boards', boardIds: [] })
+  })
+
   it('rejects anything else instead of throwing', () => {
     for (const raw of ['', 'nope', '[]', 'null', '{"scope":"drop","teamKey":"AR","identifier":"AR-1"}', '{"scope":"issue"}', '{"scope":"workspace"}',
       '{"scope":"sessions","sessionId":"s1"}', '{"scope":"sessions","sessionId":"","projectId":null}',
-      '{"scope":"docs","documentId":"d1"}', '{"scope":"docs","documentId":"","projectId":null}', '{"scope":"unknown","documentId":"d1","projectId":null}']) {
+      '{"scope":"docs","documentId":"d1"}', '{"scope":"docs","documentId":"","projectId":null}', '{"scope":"unknown","documentId":"d1","projectId":null}',
+      '{"scope":"boards"}', '{"scope":"boards","boardIds":"b1"}', '{"scope":"boards","boardIds":[""]}', '{"scope":"boards","boardIds":[1]}']) {
       expect(parseLiveChange(raw)).toBeNull()
     }
   })

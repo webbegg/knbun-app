@@ -69,8 +69,18 @@ export interface IdeasChange {
   ideaId: string
 }
 
+/**
+ * Boards changed by one applied batch. Ids only: for every card the batch touched, the board it
+ * sat on before and after, and its own id when it is a board. A tab refetches the board it shows
+ * when its id, or one in its path, is named.
+ */
+export interface BoardsChange {
+  scope: 'boards'
+  boardIds: string[]
+}
+
 /** What browsers receive on a workspace's live-update stream. */
-export type LiveChange = IssueChange | WorkspaceChange | DocsChange | SessionsChange | IdeasChange
+export type LiveChange = IssueChange | WorkspaceChange | DocsChange | SessionsChange | IdeasChange | BoardsChange
 
 /** A change on the server's bus. `origin` is the tab that made it; it never leaves the server. */
 export type LiveEvent = LiveChange & { origin: string | null }
@@ -94,7 +104,8 @@ const LiveChangeMessage = Schema.fromJsonString(Schema.Union([
   Schema.Struct({ scope: Schema.Literal('workspace'), issues: Schema.Boolean }),
   Schema.Struct({ scope: Schema.Literal('docs'), documentId: Id, projectId: Schema.NullOr(Id) }),
   Schema.Struct({ scope: Schema.Literal('sessions'), sessionId: Id, projectId: Schema.NullOr(Id) }),
-  Schema.Struct({ scope: Schema.Literal('ideas'), ideaId: Id })
+  Schema.Struct({ scope: Schema.Literal('ideas'), ideaId: Id }),
+  Schema.Struct({ scope: Schema.Literal('boards'), boardIds: Schema.mutable(Schema.Array(Id)) })
 ]))
 const decodeLiveChange = Schema.decodeUnknownOption(LiveChangeMessage)
 
