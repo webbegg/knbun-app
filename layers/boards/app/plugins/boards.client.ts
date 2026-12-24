@@ -1,6 +1,6 @@
 import { defineAsyncComponent } from 'vue'
 import { boardKeys } from '#layers/boards/app/composables/useBoards'
-import { BOARDS_ICON, boardCommands } from '#layers/boards/app/utils/board-commands'
+import { BOARDS_PROJECT_SECTION_ORDER, BOARDS_SIDEBAR_LINK, boardCommands } from '#layers/boards/app/utils/board-commands'
 import { boardsDeleteWarning } from '#layers/boards/app/utils/board-project-extensions'
 import { registerProjectDeleteWarning, registerProjectSection } from '#layers/workspace/app/utils/project-extensions'
 import { boardsToRefresh, type BoardsStaleness } from '#layers/boards/app/utils/board-refresh'
@@ -30,8 +30,8 @@ export default defineNuxtPlugin({
       onChange: (change, slug) => refresh(change, slug),
       onResync: slug => refresh({ scope: 'resync' }, slug)
     })
-    registerSidebarLink({ id: 'boards', label: 'Boards', icon: BOARDS_ICON, path: 'boards', order: 11.5 })
-    registerProjectSection({ id: 'boards', order: 15, component: defineAsyncComponent(() => import('../components/BoardProjectSection.vue')) })
+    registerSidebarLink(BOARDS_SIDEBAR_LINK)
+    registerProjectSection({ id: 'boards', order: BOARDS_PROJECT_SECTION_ORDER, component: defineAsyncComponent(() => import('../components/BoardProjectSection.vue')) })
     registerProjectDeleteWarning('boards', boardsDeleteWarning(async (slug, projectId) =>
       (await api.boards.list({ params: { slug }, query: { projectId } })).length))
     registerCommands('boards:navigation', () => boardCommands(route.params.workspace))
