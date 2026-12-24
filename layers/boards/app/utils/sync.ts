@@ -67,8 +67,9 @@ const drafts = new WeakMap<Op, DraftBase>()
 
 /**
  * Marks an op (a non-create, usually `rev: -1`) to be stamped with `base.rev`. Every other op,
- * whatever its `rev`, is stamped with the latest known rev (-1 means "latest"). The mark is
- * used once: undoing or redoing the same op object is stamped with the latest rev again.
+ * whatever its `rev`, is stamped with the latest known rev (-1 means "latest"). The mark holds
+ * until the op is confirmed (a resend after a conflict on another card keeps it); undoing or
+ * redoing the same op object later is stamped with the latest rev again.
  */
 export const basedOn = (op: Op, base: DraftBase): Op => {
   drafts.set(op, base)
@@ -157,8 +158,14 @@ export class BoardSync {
     for (let tries = 1; ; tries++) {
       const generation = this.generation
       const view = await this.transport.getBoard(this.boardId)
-      if (generation !== this.generation && tries < MAX_LOAD_TRIES) {
-        continue
+      if (generation !== this.generation) {
+        if (tries < MAX_LOAD_TRIES) {
+          continue
+        }
+        // Still overtaken: keep what we hold (newer) unless we hold nothing; a later reload catches up.
+        if (this.state.board) {
+          return
+        }
       }
       this.reset(view, this.queue, [...(this.inflight ?? []), ...(this.retryBatch?.ops ?? [])])
       return
@@ -214,7 +221,6 @@ export class BoardSync {
         return op
       }
       const base = drafts.get(op)
-      drafts.delete(op)
       if (base) {
         bases.push([op.id, base])
         return { ...op, rev: base.rev }
@@ -254,6 +260,9 @@ export class BoardSync {
         if (confirmed) {
           base.rev = confirmed.rev
         }
+      }
+      for (const op of batch.ops) {
+        drafts.delete(op)
       }
       this.reachable()
       this.generation++
@@ -300,7 +309,12 @@ export class BoardSync {
       this.httpFailures = 0
       return false
     }
-    return ++this.httpFailures >= MAX_HTTP_ATTEMPTS
+    if (++this.httpFailures < MAX_HTTP_ATTEMPTS) {
+      return false
+    }
+    // Given up: a batch resent later (the refetch failed) starts a fresh count.
+    this.httpFailures = 0
+    return true
   }
 
   /** Best-effort refetch after a successful batch; a failure leaves the local state as it is. */

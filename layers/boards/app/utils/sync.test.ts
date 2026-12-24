@@ -591,6 +591,35 @@ describe('board sync (D9/D20)', () => {
       expect(server.cardOnServer(a.id)).toMatchObject({ x: 99 })
     })
 
+    it('after a give-up whose refetch fails, the batch gets its full 5 HTTP retries again (R4-004)', async () => {
+      const a = note()
+      seed(a)
+      let sends = 0
+      let gets = 0
+      const transport: SyncTransport = {
+        getBoard: async (id) => {
+          if (++gets === 2) {
+            throw networkError() // the give-up's refetch
+          }
+          return server.view(id)
+        },
+        applyOps: async (ops, batchId) => {
+          if (++sends <= 7) {
+            throw httpError(503, 'Unavailable')
+          }
+          return server.apply(ops, batchId)
+        }
+      }
+      const dropped: Array<Op> = []
+      const sync = newSync(transport, { onDrop: ops => dropped.push(...ops) }, { baseMs: 1, maxMs: 2 })
+      await sync.load()
+      sync.apply([{ _tag: 'update', id: a.id, rev: -1, set: { x: 41 } }])
+      await sync.whenIdle()
+      expect(dropped).toEqual([])
+      expect(sends).toBe(8)
+      expect(server.cardOnServer(a.id)).toMatchObject({ x: 41 })
+    })
+
     it('status-less failures keep retrying past the cap', async () => {
       const a = note()
       seed(a)
@@ -673,6 +702,33 @@ describe('board sync (D9/D20)', () => {
       expect(dropped).toEqual([])
       expect(server.cardOnServer(a.id)).toMatchObject({ x: 41, y: 5, rev: 3 })
     })
+
+    it('a reload that keeps reading stale views never applies one (R3-003)', async () => {
+      const a = note()
+      seed(a)
+      let x = 0
+      let racing = false
+      const transport: SyncTransport = {
+        ...server.transport,
+        getBoard: async (id) => {
+          const view = server.view(id)
+          if (racing) {
+            // every read is overtaken by one of our batches committing
+            sync.apply([{ _tag: 'update', id: a.id, rev: -1, set: { x: ++x } }])
+            await sync.flush()
+          }
+          return view
+        }
+      }
+      const sync: BoardSync = newSync(transport)
+      await sync.load()
+      racing = true
+      await sync.load()
+      racing = false
+      const confirmed = server.cardOnServer(a.id)
+      expect(sync.cards.find(c => c.id === a.id)).toMatchObject({ x: confirmed.x, rev: confirmed.rev })
+      expect(sync.rev(a.id)).toBe(confirmed.rev)
+    })
   })
 
   // R3-002: a draft is saved against the rev it was taken at, not the latest known one.
@@ -715,6 +771,42 @@ describe('board sync (D9/D20)', () => {
       await sync.whenIdle()
       expect({ copies, dropped }).toEqual({ copies: [], dropped: [] })
       expect(server.cardOnServer(original.id)).toMatchObject({ content: { text: 'third' }, rev: 4 })
+    })
+
+    it('a draft save kept after a conflict on another card keeps its base rev (R3-003)', async () => {
+      const draftCard = { ...note(), content: noteContent('original') }
+      const other = note()
+      seed(draftCard, other)
+      let refetches = 0
+      let failedOnce = false
+      const transport: SyncTransport = {
+        applyOps: async (ops, batchId) => {
+          try {
+            return server.apply(ops, batchId)
+          } catch (error) {
+            failedOnce = true
+            throw error
+          }
+        },
+        getBoard: async (id) => {
+          if (failedOnce && ++refetches === 1) {
+            // a teammate edits the draft's card between our 409 and the refetch
+            server.apply([{ _tag: 'update', id: draftCard.id, rev: 1, set: { content: noteContent('from a teammate') } }])
+          }
+          return server.view(id)
+        }
+      }
+      const copies: Array<string> = []
+      const sync = newSync(transport, { onConflictCopy: ids => copies.push(...ids) })
+      await sync.load()
+      const base = { rev: sync.rev(draftCard.id) }
+      server.apply([{ _tag: 'update', id: other.id, rev: 1, set: { y: 3 } }]) // makes our op on `other` stale
+      sync.apply([basedOn(edit(draftCard.id, 'mine'), base), { _tag: 'update', id: other.id, rev: -1, set: { x: 8 } }])
+      await sync.flush()
+      await sync.whenIdle()
+      expect(server.cardOnServer(draftCard.id).content).toMatchObject({ text: 'from a teammate' })
+      expect(copies).toHaveLength(1)
+      expect(server.cardOnServer(copies[0]!).content).toMatchObject({ text: 'mine' })
     })
 
     it('an unmarked update (rev -1, or an engine op with a stale card rev) is still stamped with the latest rev', async () => {
