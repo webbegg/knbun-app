@@ -5,7 +5,10 @@ export const boardKeys = {
   /** Everything boards; live boards changes and workspace changes refresh it. */
   root: (slug: string) => ['boards', slug] as const,
   /** `projectId`: a project's id, `none` for workspace-level ones, or all. */
-  list: (slug: string, projectId: string | undefined) => [...boardKeys.root(slug), 'list', projectId ?? 'all'] as const
+  lists: (slug: string) => [...boardKeys.root(slug), 'list'] as const,
+  list: (slug: string, projectId: string | undefined) => [...boardKeys.lists(slug), projectId ?? 'all'] as const,
+  /** An open board's view; invalidating it reloads the board's sync (kept by `useBoard`). */
+  view: (slug: string, boardId: string) => [...boardKeys.root(slug), 'view', boardId] as const
 }
 
 /** The top-level boards: one project's (`projectId`), workspace-level ones (`none`), or all. */

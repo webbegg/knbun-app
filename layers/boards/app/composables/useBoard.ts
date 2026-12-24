@@ -4,6 +4,7 @@ import type { CardId } from '#layers/boards/shared/ids'
 import type { Op } from '#layers/boards/shared/ops'
 import { BoardSync, type SyncHooks, type SyncState, type SyncTransport } from '#layers/boards/app/utils/sync'
 import { failureOf, isTransient } from '#layers/boards/app/utils/sync-errors'
+import { boardKeys } from '#layers/boards/app/composables/useBoards'
 import { acquireSync, isSyncOffline, markSyncOffline, onSyncOfflineChange, registerSync, releaseSync, retryAllSyncs } from '#layers/boards/app/utils/sync-registry'
 
 /** Why a dropped batch was refused, in words for people (never transport or decode text). */
@@ -77,6 +78,19 @@ export const useBoard = (boardId: CardId) => {
       else status.value = isTransient(error) ? 'error' : 'missing'
     }
   }
+
+  /** A live refresh (another tab's change, a resync, a workspace change): reload in place, no spinner. */
+  const reload = async () => {
+    if (status.value !== 'ready') return 0
+    try {
+      await sync.load()
+    } catch (error) {
+      if (!isTransient(error)) status.value = 'missing'
+    }
+    return Date.now()
+  }
+  // Invalidating this key (boards live handler, workspace data) runs `reload` while the board is open.
+  useQuery({ key: () => boardKeys.view(slug.value, boardId), query: reload, refetchOnWindowFocus: false })
 
   let stopOffline: (() => void) | null = null
   onMounted(() => {

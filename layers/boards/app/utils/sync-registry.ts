@@ -49,6 +49,9 @@ const onUnload = (e: BeforeUnloadEvent) => {
 
 export const anySyncPending = () => [...live].some(s => s.pending)
 
+/** The boards this tab holds a sync for, with the ids in their breadcrumb (for live refreshes). */
+export const openBoardSyncs = () => [...live].map(s => ({ boardId: s.boardId, path: s.snapshot.path.map(b => b.id) }))
+
 /**
  * The sync for a board: one left behind with unsaved changes is reused (its changes stay
  * on screen and keep their place in line; a second sync would load stale server state
