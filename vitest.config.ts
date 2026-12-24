@@ -19,6 +19,7 @@ export default defineConfig({
       '#layers/projects': layer('projects'),
       '#layers/agents': layer('agents'),
       '#layers/docs': layer('docs'),
+      '#layers/boards': layer('boards'),
       '#layers/ideas': layer('ideas'),
       '#layers/readiness': layer('readiness'),
       '#layers/coding': layer('coding')
