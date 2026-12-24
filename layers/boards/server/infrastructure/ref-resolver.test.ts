@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { documents } from '#layers/docs/server/db/schema'
 import { teams } from '#layers/workspace/server/db/schema'
+import { issues } from '#layers/issues/server/db/schema'
 import { boardsWorld } from '../usecases/fixture'
 import type { BoardsWorld } from '../usecases/fixture'
 import { REF, seedRefTargets } from '../usecases/ref-fixture'
@@ -85,6 +86,13 @@ describe('search (S2)', () => {
     ])
     await w.db.update(teams).set({ archivedAt: new Date(1) }).where(eq(teams.id, 't-eng'))
     expect((await refs().search(w.acme.id, 'mia', 'fix', 20)).map(hit => hit.id)).toEqual([REF.issue])
+  })
+
+  it('keeps room for documents and ideas when many issues match (review R3-002)', async () => {
+    await w.db.insert(issues).values(Array.from({ length: 25 }, (_, i) => ({ id: `many-${i}`, teamId: 't-eng', number: 100 + i, title: `Login bug ${i}`, stateId: 's-eng', creatorId: 'ana' })))
+    const hits = await refs().search(w.acme.id, 'mia', 'login', 20)
+    expect(hits).toHaveLength(20)
+    expect(hits.map(hit => hit.kind)).toEqual([...Array(18).fill('issue'), 'doc', 'idea'])
   })
 
   it('answers at most `limit`', async () => {

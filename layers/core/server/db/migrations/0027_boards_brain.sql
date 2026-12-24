@@ -6,11 +6,16 @@ CREATE INDEX `board_cards_workspace_ref_idx` ON `board_cards` (`workspace_id`,`r
 UPDATE `board_cards` SET `search_text` = coalesce(json_extract(`content`, '$.text'), '') WHERE `type` = 'note';--> statement-breakpoint
 UPDATE `board_cards` SET `search_text` = coalesce(json_extract(`content`, '$.title'), '') WHERE `type` IN ('board', 'column');--> statement-breakpoint
 UPDATE `board_cards` SET `search_text` = coalesce(json_extract(`content`, '$.label'), '') WHERE `type` = 'line';--> statement-breakpoint
-UPDATE `board_cards` SET `search_text` = coalesce((
-	SELECT group_concat(`part`, char(10)) FROM (
-		SELECT -1 AS `position`, json_extract(`board_cards`.`content`, '$.title') AS `part`
-		UNION ALL
-		SELECT CAST(`key` AS integer), json_extract(`value`, '$.text') FROM json_each(`board_cards`.`content`, '$.items')
-		ORDER BY `position`
-	) WHERE `part` IS NOT NULL AND `part` <> ''
-), '') WHERE `type` = 'todo';
+-- A todo: the title, then the non-empty item texts in array order, one per line (no compound
+-- subquery feeds group_concat, so its input order is json_each's).
+UPDATE `board_cards` SET `search_text` = (
+	SELECT CASE
+		WHEN `title` = '' THEN coalesce(`items`, '')
+		WHEN `items` IS NULL THEN `title`
+		ELSE `title` || char(10) || `items`
+	END FROM (
+		SELECT coalesce(json_extract(`board_cards`.`content`, '$.title'), '') AS `title`,
+			(SELECT group_concat(json_extract(`value`, '$.text'), char(10)) FROM json_each(`board_cards`.`content`, '$.items')
+				WHERE coalesce(json_extract(`value`, '$.text'), '') <> '') AS `items`
+	)
+) WHERE `type` = 'todo';

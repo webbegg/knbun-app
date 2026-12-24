@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { boardCards } from '../db/schema'
-import { createBoardRepository } from './board-repository'
+import { createBoardRepository, deadCardIds } from './board-repository'
 import { boardsWorld } from '../usecases/fixture'
 import { REF, seedRefTargets } from '../usecases/ref-fixture'
 import type { BoardsWorld } from '../usecases/fixture'
@@ -37,6 +37,19 @@ describe('searchCards (S3)', () => {
     expect(await found('ocelot')).toEqual([c.id])
     expect(await found('lemur')).toEqual([b.id])
     expect(await found('gnu')).toEqual([l.id])
+  })
+
+  it('finds top-level boards by title too, with no board above them (review R3-001)', async () => {
+    const hits = await createBoardRepository(w.db).searchCards(w.acme.id, 'top', 20)
+    expect(hits).toMatchObject([{ id: top, type: 'board', boardId: null, text: 'Top' }])
+  })
+
+  it('walks the trash through the workspace indexes, never a full scan (review R4-001)', async () => {
+    const plan = await w.db.all<{ detail: string }>(sql`EXPLAIN QUERY PLAN SELECT id FROM board_cards WHERE id NOT IN (${deadCardIds(w.acme.id)})`)
+    const details = plan.map(row => row.detail)
+    expect(details.some(d => d.includes('board_cards_workspace_board_idx'))).toBe(true)
+    expect(details.some(d => d.includes('board_cards_workspace_column_idx'))).toBe(true)
+    expect(details.filter(d => /^SCAN c\b/.test(d))).toEqual([])
   })
 
   it('answers each hit with its board and its text', async () => {

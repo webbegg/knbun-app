@@ -23,7 +23,9 @@ const contents: Record<string, unknown> = {
   board: { title: 'Lemur', icon: null },
   note: { doc, markdown: 'Hello **zebra**', text: 'Hello zebra' },
   column: { title: 'Ocelot', collapsed: false },
-  todo: { title: 'Chores', items: [{ id: 'a', text: 'feed', done: false }, { id: 'b', text: '', done: true }, { id: 'c', text: 'walk', done: false }] },
+  // Many items, one empty, so the joined order is pinned (review R3-003).
+  todo: { title: 'Chores', items: [{ id: 'a', text: 'feed', done: false }, { id: 'b', text: '', done: true }, ...Array.from({ length: 14 }, (_, i) => ({ id: `i${i}`, text: `step ${14 - i}`, done: false }))] },
+  todoNoTitle: { title: '', items: [{ id: 'a', text: 'only item', done: false }] },
   line: { from: { _tag: 'point', x: 0, y: 0 }, to: { _tag: 'point', x: 1, y: 0 }, bend: 0, arrowStart: false, arrowEnd: true, dashed: false, label: 'gnu' }
 }
 
@@ -43,7 +45,7 @@ describe('migration 0027 (S3)', () => {
     const ids = Object.keys(contents)
     for (const [i, type] of ids.entries()) {
       await db.run(sql`INSERT INTO board_cards (id, workspace_id, board_id, type, x, y, w, h, z, content, rev, created_at, updated_at)
-        VALUES (${type}, 'w', ${i === 0 ? null : 'board'}, ${type}, 0, 0, 1, 1, 0, ${JSON.stringify(contents[type])}, 1, 1, 1)`)
+        VALUES (${type}, 'w', ${i === 0 ? null : 'board'}, ${type === 'todoNoTitle' ? 'todo' : type}, 0, 0, 1, 1, 0, ${JSON.stringify(contents[type])}, 1, 1, 1)`)
     }
 
     await migrateDb(db, migrations)

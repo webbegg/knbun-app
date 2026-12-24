@@ -41,7 +41,7 @@ export interface BatchRecord {
  * gone. `gone`: some other reference is gone (a project).
  */
 /** A card found by search: where it is and its text (`plainTextOf`). */
-export interface CardHit { id: string, type: CardType, boardId: string, text: string, updatedAt: number }
+export interface CardHit { id: string, type: CardType, /** Null for a top-level board. */ boardId: string | null, text: string, updatedAt: number }
 
 /** A board named by id and title. */
 export interface BoardRef { id: string, title: string }

@@ -106,20 +106,26 @@ const parentsFirst = (rows: ReadonlyArray<typeof boardCards.$inferInsert>) => {
   return ordered
 }
 
+/**
+ * A subquery: the ids of the workspace's cards that are not live (D14), the trashed ones and
+ * everything under them through boards and columns. Each step down goes through the
+ * `(workspace_id, board_id)` and `(workspace_id, column_id)` indexes (review R4-001).
+ */
+export const deadCardIds = (workspaceId: string) => sql`
+  WITH RECURSIVE dead(id) AS (
+    SELECT id FROM board_cards WHERE workspace_id = ${workspaceId} AND deleted_at IS NOT NULL
+    UNION
+    SELECT c.id FROM dead d JOIN board_cards c INDEXED BY board_cards_workspace_board_idx ON c.workspace_id = ${workspaceId} AND c.board_id = d.id
+    UNION
+    SELECT c.id FROM dead d JOIN board_cards c INDEXED BY board_cards_workspace_column_idx ON c.workspace_id = ${workspaceId} AND c.column_id = d.id
+  )
+  SELECT id FROM dead`
+
 export function createBoardRepository(db: Db): BoardRepository {
   const inWorkspace = (workspaceId: string, ...conditions: Array<SQL | undefined>) => and(eq(boardCards.workspaceId, workspaceId), ...conditions)
 
-  /**
-   * The ids of the workspace's cards that are not live (D14): the trashed ones and everything
-   * under them, through boards and columns. The trash is small next to the live cards.
-   */
-  const live = (workspaceId: string) => and(isNull(boardCards.deletedAt), sql`${boardCards.id} NOT IN (
-    WITH RECURSIVE dead(id) AS (
-      SELECT id FROM board_cards WHERE workspace_id = ${workspaceId} AND deleted_at IS NOT NULL
-      UNION
-      SELECT c.id FROM board_cards c JOIN dead d ON c.board_id = d.id OR c.column_id = d.id
-    )
-    SELECT id FROM dead)`)
+  /** Live cards (D14): neither they nor a board or column above them in the trash. */
+  const live = (workspaceId: string) => and(isNull(boardCards.deletedAt), sql`${boardCards.id} NOT IN (${deadCardIds(workspaceId)})`)
 
   /** Which of these card ids exist (in any workspace: the foreign keys are global). */
   const existing = async (ids: ReadonlyArray<string>) => {
@@ -200,12 +206,11 @@ export function createBoardRepository(db: Db): BoardRepository {
         .where(inWorkspace(
           workspaceId,
           live(workspaceId),
-          isNotNull(boardCards.boardId),
           sql`${boardCards.searchText} LIKE ${likePattern(query)} ESCAPE '\\'`
         ))
         .orderBy(desc(boardCards.updatedAt), asc(boardCards.id))
         .limit(limit)
-      return rows.map(row => ({ id: row.id, type: row.type as CardType, boardId: row.boardId!, text: row.text, updatedAt: row.updatedAt }))
+      return rows.map(row => ({ id: row.id, type: row.type as CardType, boardId: row.boardId, text: row.text, updatedAt: row.updatedAt }))
     },
 
     async backlinks(workspaceId, kind, targetId) {

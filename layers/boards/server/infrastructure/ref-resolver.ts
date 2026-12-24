@@ -20,6 +20,23 @@ const IDENTIFIER = /^\s*([a-z][a-z0-9]*)-(\d{1,9})\s*$/i
 interface Found { id: string, label: string, detail: string }
 
 /**
+ * At most `limit` items over the lists, kept in list order: every list first gets its share of
+ * an even split, then what is left goes to the lists in order. So many matching issues never
+ * hide every document and idea (review R3-002).
+ */
+export function fairShare<T>(lists: ReadonlyArray<ReadonlyArray<T>>, limit: number): T[][] {
+  const share = Math.floor(limit / lists.length)
+  const taken = lists.map(list => Math.min(list.length, share))
+  let left = limit - taken.reduce((a, b) => a + b, 0)
+  for (const [i, list] of lists.entries()) {
+    const more = Math.min(list.length - taken[i]!, left)
+    taken[i]! += more
+    left -= more
+  }
+  return lists.map((list, i) => list.slice(0, taken[i]))
+}
+
+/**
  * What ref cards point at, read straight from the issues, documents and ideas tables (phase 2
  * D3). Issues are seen only through the viewer's teams (D16); documents and ideas by every member.
  */
@@ -98,12 +115,12 @@ export function createRefRepository(db: Db): RefRepository {
       const ideaRows = await db.select({ id: ideas.id, title: ideas.title, state: ideas.state }).from(ideas)
         .where(and(eq(ideas.workspaceId, workspaceId), like(ideas.title, query)))
         .orderBy(desc(ideas.updatedAt), asc(ideas.id)).limit(limit)
-      const hits: RefSearchHit[] = [
-        ...issueRows.map(row => ({ kind: 'issue' as const, ...issueFound(row) })),
-        ...docRows.map(row => ({ kind: 'doc' as const, id: row.id, label: row.title, detail: row.kind })),
-        ...ideaRows.map(row => ({ kind: 'idea' as const, id: row.id, label: row.title, detail: row.state }))
+      const kinds: RefSearchHit[][] = [
+        issueRows.map(row => ({ kind: 'issue' as const, ...issueFound(row) })),
+        docRows.map(row => ({ kind: 'doc' as const, id: row.id, label: row.title, detail: row.kind })),
+        ideaRows.map(row => ({ kind: 'idea' as const, id: row.id, label: row.title, detail: row.state }))
       ]
-      return hits.slice(0, limit)
+      return fairShare(kinds, limit).flat()
     }
   }
 }
