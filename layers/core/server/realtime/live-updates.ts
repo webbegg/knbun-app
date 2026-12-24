@@ -1,6 +1,6 @@
 import { Context, Effect, Layer } from 'effect'
 import { membershipTopic, workspaceTopic } from '#layers/core/shared/realtime'
-import type { DocsChange, IdeasChange, SessionsChange, WorkspaceChange, WorkspaceEvents } from '#layers/core/shared/realtime'
+import type { BoardsChange, DocsChange, IdeasChange, SessionsChange, WorkspaceChange, WorkspaceEvents } from '#layers/core/shared/realtime'
 import { Events } from './service'
 
 /**
@@ -19,6 +19,8 @@ export class LiveUpdates extends Context.Service<LiveUpdates, {
   readonly sessionsChanged: (workspaceId: string, change: Omit<SessionsChange, 'scope'>) => Effect.Effect<void>
   /** An idea changed (see `IdeasChange`). */
   readonly ideasChanged: (workspaceId: string, change: Omit<IdeasChange, 'scope'>) => Effect.Effect<void>
+  /** Boards changed (see `BoardsChange`). */
+  readonly boardsChanged: (workspaceId: string, change: Omit<BoardsChange, 'scope'>) => Effect.Effect<void>
 }>()('knbun/core/LiveUpdates') {}
 
 /** On the app's bus, workspace changes tagged with `origin` (the tab that made them, or null). */
@@ -33,7 +35,9 @@ export const liveUpdatesOn = (origin: string | null) => Layer.effect(LiveUpdates
     sessionsChanged: (workspaceId, change) =>
       events.publish(workspaceTopic(workspaceId), { scope: 'sessions', ...change, origin } satisfies SessionsChange & { origin: string | null }),
     ideasChanged: (workspaceId, change) =>
-      events.publish(workspaceTopic(workspaceId), { scope: 'ideas', ...change, origin } satisfies IdeasChange & { origin: string | null })
+      events.publish(workspaceTopic(workspaceId), { scope: 'ideas', ...change, origin } satisfies IdeasChange & { origin: string | null }),
+    boardsChanged: (workspaceId, change) =>
+      events.publish(workspaceTopic(workspaceId), { scope: 'boards', ...change, origin } satisfies BoardsChange & { origin: string | null })
   })
 ))
 
@@ -47,10 +51,13 @@ export const liveUpdatesFrom = (deps: {
   sessionsEvents?: (workspaceId: string, change: Omit<SessionsChange, 'scope'>) => void
   /** Ideas changes; dropped when not given. */
   ideasEvents?: (workspaceId: string, change: Omit<IdeasChange, 'scope'>) => void
+  /** Boards changes; dropped when not given. */
+  boardsEvents?: (workspaceId: string, change: Omit<BoardsChange, 'scope'>) => void
 }) => Layer.succeed(LiveUpdates, LiveUpdates.of({
   membershipChanged: (workspaceId, userId) => Effect.sync(() => deps.revoke(membershipTopic(workspaceId, userId))),
   workspaceChanged: (workspaceId, change) => Effect.sync(() => deps.workspaceEvents.publish(workspaceId, change)),
   docsChanged: (workspaceId, change) => Effect.sync(() => deps.docsEvents?.(workspaceId, change)),
   sessionsChanged: (workspaceId, change) => Effect.sync(() => deps.sessionsEvents?.(workspaceId, change)),
-  ideasChanged: (workspaceId, change) => Effect.sync(() => deps.ideasEvents?.(workspaceId, change))
+  ideasChanged: (workspaceId, change) => Effect.sync(() => deps.ideasEvents?.(workspaceId, change)),
+  boardsChanged: (workspaceId, change) => Effect.sync(() => deps.boardsEvents?.(workspaceId, change))
 }))

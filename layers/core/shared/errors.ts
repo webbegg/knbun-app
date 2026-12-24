@@ -10,8 +10,15 @@ export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', { messa
   }
 }
 
-/** `reason`, when set, goes out as `data.reason`: which conflict, for a client that acts on it. */
-export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { message: Schema.String, reason: Schema.optionalKey(Schema.String) }, { httpApiStatus: 409 }) {
+/**
+ * `reason`, when set, goes out as `data.reason`: which conflict, for a client that acts on it.
+ * `ids`, when set, goes out as `data.ids`: what conflicted (the boards' stale cards).
+ */
+export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', {
+  message: Schema.String,
+  reason: Schema.optionalKey(Schema.String),
+  ids: Schema.optionalKey(Schema.Array(Schema.String))
+}, { httpApiStatus: 409 }) {
   get code() {
     return 'conflict' as const
   }

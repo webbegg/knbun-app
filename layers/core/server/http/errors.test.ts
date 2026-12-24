@@ -17,6 +17,8 @@ const failures = {
   unsupported_media_type: () => new UnsupportedMediaType({ message: 'Expected JSON' }),
   rate_limited: () => RateLimited.fromMs('Slow down', 1500),
   conflict_reason: () => new Conflict({ message: 'Set it up first', reason: 'agent_not_configured' }),
+  conflict_ids: () => new Conflict({ message: 'Changed meanwhile', reason: 'revision_conflict', ids: ['a', 'b'] }),
+  conflict_ids_only: () => new Conflict({ message: 'Changed meanwhile', ids: ['a'] }),
   rate_limited_reason: () => new RateLimited({ message: 'Busy', retryAfterSeconds: 30, reason: 'agent_busy' }),
   mail: () => new MailUnavailable()
 }
@@ -81,6 +83,15 @@ describe('API error responses', () => {
     expect(limited.status).toBe(429)
     expect(limited.headers.get('retry-after')).toBe('30')
     expect((await limited.json()).data).toEqual({ code: 'rate_limited', reason: 'agent_busy' })
+  })
+
+  it('adds data.ids to a 409 that names what conflicted', async () => {
+    const withReason = await call('/api/probe/fail/conflict_ids')
+    expect(withReason.status).toBe(409)
+    expect((await withReason.json()).data).toEqual({ code: 'conflict', reason: 'revision_conflict', ids: ['a', 'b'] })
+    expect((await (await call('/api/probe/fail/conflict_ids_only')).json()).data).toEqual({ code: 'conflict', ids: ['a'] })
+    // A conflict without ids keeps today's body.
+    expect((await (await call('/api/probe/fail/conflict')).json()).data).toEqual({ code: 'conflict' })
   })
 
   it('sends retry-after in whole seconds with a 429', async () => {
