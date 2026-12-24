@@ -1,22 +1,32 @@
 <script setup lang="ts">
 /* eslint-disable better-tailwindcss/no-unknown-classes -- board-prose is defined in assets/css/boards.css */
 import type { CardOf } from '#layers/boards/shared/card'
+import type { Op } from '#layers/boards/shared/ops'
 import { noteExtraExtensions, noteStarterKitOptions } from '#layers/boards/shared/note-extensions'
 import { CanvasKey } from '#layers/boards/app/engine/controller'
 import { isEmptyDoc, renderDoc } from '#layers/boards/app/utils/note-render'
+import { basedOn, type DraftBase } from '#layers/boards/app/utils/sync'
 import type { EditorSuggestionMenuItem, EditorToolbarItem } from '@nuxt/ui'
 import type { Editor, JSONContent } from '@tiptap/core'
 
 /**
  * A note: static HTML while idle, UEditor only while editing.
  * The draft is owned by the editor while it is open, so refetches never clobber it;
- * leaving edit mode saves one update against the card's latest rev.
+ * leaving edit mode saves one update against the rev the draft was taken at: someone else's
+ * change that arrived meanwhile conflicts and the text is kept as a copy, never overwritten.
  */
 const props = defineProps<{ card: CardOf<'note'> }>()
 const canvas = inject(CanvasKey)!
 
 const editing = computed(() => canvas.editingId.value === props.card.id)
 const draft = shallowRef<JSONContent | null>(null)
+/**
+ * The card's rev when the draft was taken; the sync moves it on after each of our own saves.
+ * One object for the card's life: a save still in flight when a new draft opens updates it too.
+ */
+const base: DraftBase = { rev: props.card.rev }
+/** Content update stamped with the draft's base rev (see `basedOn`). */
+const saveDoc = (id: CardOf<'note'>['id'], doc: JSONContent): Op => basedOn({ _tag: 'update', id, rev: -1, set: { content: { doc } } }, base)
 const html = computed(() => renderDoc(props.card.content.doc))
 
 // UEditor adds its own StarterKit: the shared options go through `starterKit`, only the extras
@@ -78,17 +88,19 @@ const save = () => {
   if (isEmptyDoc(doc)) {
     // An empty note disappears when you leave it (like Milanote).
     if (isEmptyDoc(card.content.doc)) canvas.deleteCards([card.id])
-    else canvas.apply([{ _tag: 'update', id: card.id, rev: card.rev, set: { content: { doc } } }])
+    else canvas.apply([saveDoc(card.id, doc)])
     return
   }
   if (JSON.stringify(doc) !== JSON.stringify(card.content.doc)) {
-    canvas.apply([{ _tag: 'update', id: card.id, rev: card.rev, set: { content: { doc } } }])
+    canvas.apply([saveDoc(card.id, doc)])
   }
 }
 
 watch(editing, (now, was) => {
-  if (now) draft.value = props.card.content.doc as JSONContent
-  else if (was) save()
+  if (now) {
+    draft.value = props.card.content.doc as JSONContent
+    base.rev = props.card.rev
+  } else if (was) save()
 }, { immediate: true })
 
 onBeforeUnmount(() => {

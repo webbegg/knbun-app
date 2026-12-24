@@ -4,7 +4,7 @@ import { type CardId, makeCardId } from '#layers/boards/shared/ids'
 import { applyOpsLocal } from '#layers/boards/shared/local'
 import type { Op, OpsResult } from '#layers/boards/shared/ops'
 import { conflictCopies } from './sync-conflict'
-import { isTransient, revisionConflictIds } from './sync-errors'
+import { failureOf, isTransient, revisionConflictIds } from './sync-errors'
 
 /**
  * How a board talks to the server, bound to one workspace by whoever builds it (the UI backs
@@ -48,7 +48,38 @@ interface Batch {
   readonly ops: ReadonlyArray<Op>
   /** The ops with revs stamped at first send (a retry sends exactly these again). */
   readonly stamped: ReadonlyArray<Op>
+  /** Draft bases to refresh once this batch is confirmed. */
+  readonly bases: ReadonlyArray<readonly [CardId, DraftBase]>
 }
+
+/**
+ * The rev an editor's draft was taken at. A content update marked with it (`basedOn`) is sent
+ * against that rev, not the latest known one, so an edit by someone else that a live reload
+ * brought in meanwhile makes it conflict (409, and the text is kept as a copy). Each confirmed
+ * save of the draft moves `rev` to the card's new rev, so its own saves never conflict with
+ * each other.
+ */
+export interface DraftBase {
+  rev: number
+}
+
+const drafts = new WeakMap<Op, DraftBase>()
+
+/**
+ * Marks an op (a non-create, usually `rev: -1`) to be stamped with `base.rev`. Every other op,
+ * whatever its `rev`, is stamped with the latest known rev (-1 means "latest"). The mark is
+ * used once: undoing or redoing the same op object is stamped with the latest rev again.
+ */
+export const basedOn = (op: Op, base: DraftBase): Op => {
+  drafts.set(op, base)
+  return op
+}
+
+/** Failures with an HTTP status that are retried (5xx, 408, 429) are given up after this many sends. */
+export const MAX_HTTP_ATTEMPTS = 5
+
+/** A load reads the board again at most this many times when our own batches confirm meanwhile. */
+const MAX_LOAD_TRIES = 3
 
 const targetOf = (op: Op): CardId => (op._tag === 'create' ? op.card.id as CardId : op.id)
 
@@ -60,8 +91,10 @@ const targetOf = (op: Op): CardId => (op._tag === 'create' ? op.card.id as CardI
  * `data.ids`) the board is refetched, ops on conflicting cards are dropped and the rest
  * re-applied. Transient failures (U1: no connection, 5xx, 408, 429) keep the batch and retry
  * exactly it (same batch id, so a batch whose response was lost isn't applied twice) with
- * exponential backoff; ops applied meanwhile wait behind it. Any other error drops the
- * failed batch after a refetch.
+ * exponential backoff; ops applied meanwhile wait behind it. Failures with an HTTP status
+ * (5xx, 408, 429) are given up after `MAX_HTTP_ATTEMPTS` sends: the batch is dropped after a
+ * refetch, like any other rejection, so one poisoned batch never blocks later saves. Failures
+ * without a status (offline) retry forever. Any other error drops the failed batch after a refetch.
  */
 export class BoardSync {
   private state: SyncState = { board: null, path: [], cards: new Map() }
@@ -73,6 +106,10 @@ export class BoardSync {
   private flushWaiters: Array<() => void> = []
   private timer: ReturnType<typeof setTimeout> | null = null
   private attempts = 0
+  /** Consecutive sends the server answered with a retryable HTTP status. */
+  private httpFailures = 0
+  /** Bumped whenever the local state moves on from what a view read earlier would show. */
+  private generation = 0
   private isOffline = false
 
   constructor(
@@ -115,8 +152,17 @@ export class BoardSync {
    * retry, queued) stay applied on top and stay queued.
    */
   async load(): Promise<void> {
-    const view = await this.transport.getBoard(this.boardId)
-    this.reset(view, this.queue, [...(this.inflight ?? []), ...(this.retryBatch?.ops ?? [])])
+    // A view read before one of our batches committed is stale once that batch confirms:
+    // applying it would roll the batch back and the revs with it. Read again (bounded).
+    for (let tries = 1; ; tries++) {
+      const generation = this.generation
+      const view = await this.transport.getBoard(this.boardId)
+      if (generation !== this.generation && tries < MAX_LOAD_TRIES) {
+        continue
+      }
+      this.reset(view, this.queue, [...(this.inflight ?? []), ...(this.retryBatch?.ops ?? [])])
+      return
+    }
   }
 
   /** Applies ops locally now and queues them for the server. Revs are filled in at send time. */
@@ -161,8 +207,21 @@ export class BoardSync {
     }, this.debounceMs)
   }
 
-  private stamp(ops: ReadonlyArray<Op>): Array<Op> {
-    return ops.map(op => (op._tag === 'create' ? op : { ...op, rev: this.rev(op.id) }))
+  private stamp(ops: ReadonlyArray<Op>): { stamped: Array<Op>, bases: Array<readonly [CardId, DraftBase]> } {
+    const bases: Array<readonly [CardId, DraftBase]> = []
+    const stamped = ops.map((op) => {
+      if (op._tag === 'create') {
+        return op
+      }
+      const base = drafts.get(op)
+      drafts.delete(op)
+      if (base) {
+        bases.push([op.id, base])
+        return { ...op, rev: base.rev }
+      }
+      return { ...op, rev: this.rev(op.id) }
+    })
+    return { stamped, bases }
   }
 
   private async send(): Promise<void> {
@@ -175,7 +234,7 @@ export class BoardSync {
         this.settle()
         return
       }
-      batch = { id: makeCardId(), ops: this.queue, stamped: this.stamp(this.queue) }
+      batch = { id: makeCardId(), ops: this.queue, ...this.stamp(this.queue) }
       this.queue = []
     }
     this.retryBatch = null
@@ -190,7 +249,14 @@ export class BoardSync {
           cards.set(id, { ...card, rev } as Card)
         }
       }
+      for (const [id, base] of batch.bases) {
+        const confirmed = results.find(r => r.id === id)
+        if (confirmed) {
+          base.rev = confirmed.rev
+        }
+      }
       this.reachable()
+      this.generation++
       this.setCards(cards)
       // The server changed cards this batch didn't name (lines following a moved or trashed
       // card): refetch, or their local copy would carry the new rev with old content. Still
@@ -201,9 +267,10 @@ export class BoardSync {
       }
       this.inflight = null
     } catch (error) {
-      // Never given up: a batch the server keeps failing blocks saving (badge + unload
-      // warning) rather than throwing away what the user wrote.
-      if (isTransient(error)) {
+      // No connection is retried forever (the badge and unload warning show it) rather than
+      // throwing away what the user wrote. A server that keeps answering with an error status
+      // is given up on, or one poisoned batch would block every later save.
+      if (isTransient(error) && !this.giveUp(error)) {
         this.retryBatch = batch
         this.inflight = null
         this.retryLater()
@@ -225,6 +292,15 @@ export class BoardSync {
     } else {
       this.settle()
     }
+  }
+
+  /** Counts a failure that carries an HTTP status; true once it has been retried enough. */
+  private giveUp(error: unknown): boolean {
+    if (failureOf(error).status === null) {
+      this.httpFailures = 0
+      return false
+    }
+    return ++this.httpFailures >= MAX_HTTP_ATTEMPTS
   }
 
   /** Best-effort refetch after a successful batch; a failure leaves the local state as it is. */
@@ -286,6 +362,7 @@ export class BoardSync {
   /** The server answered: back online. */
   private reachable() {
     this.attempts = 0
+    this.httpFailures = 0
     this.setOffline(false)
   }
 
@@ -338,6 +415,7 @@ export class BoardSync {
     for (const c of [view.board, ...view.path, ...view.cards]) {
       this.revs.set(c.id, c.rev)
     }
+    this.generation++
     this.queue = [...replay]
     this.state = { board: view.board, path: view.path, cards: applyOpsLocal(base, [...unconfirmed, ...replay]) }
     this.notifyChange()

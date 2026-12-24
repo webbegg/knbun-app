@@ -133,6 +133,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', canvas.onKeyDown)
   window.removeEventListener('keyup', canvas.onKeyUp)
   window.removeEventListener('paste', canvas.onPaste)
+  canvas.dispose()
   canvas.detach()
 })
 </script>

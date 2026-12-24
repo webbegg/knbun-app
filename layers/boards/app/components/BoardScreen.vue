@@ -50,7 +50,18 @@ const offlineToast = () => toast.add({
   icon: 'i-lucide-cloud-off'
 })
 
+// The viewport is saved 250ms after it last moved; leaving earlier saves it at once.
+const viewportKey = `knbun:board-viewport:${props.boardId}`
+let viewportTimer: ReturnType<typeof setTimeout> | undefined
+let pendingViewport: Viewport | null = null
+const saveViewport = () => {
+  clearTimeout(viewportTimer)
+  if (pendingViewport) sessionStorage.setItem(viewportKey, JSON.stringify(pendingViewport))
+  pendingViewport = null
+}
+
 const options: CanvasOptions = {
+  onDispose: saveViewport,
   onCreateAt: (point, c) => {
     createAt('note', point, c)
   },
@@ -92,7 +103,6 @@ const onRailCreate = (type: CardType) => {
 }
 
 // Remember where you were on each board (per tab), like Milanote.
-const viewportKey = `knbun:board-viewport:${props.boardId}`
 let restored = false
 watch(canvasRef, (ref) => {
   if (!ref || restored) return
@@ -114,10 +124,10 @@ watch(canvasRef, (ref) => {
       c.setViewport(openingViewport(c.topLevel.value.map(c.rectOf), s))
     }, { immediate: true })
   }
-  let timer: ReturnType<typeof setTimeout> | undefined
   watch(c.viewport, (v) => {
-    clearTimeout(timer)
-    timer = setTimeout(() => sessionStorage.setItem(viewportKey, JSON.stringify(v)), 250)
+    clearTimeout(viewportTimer)
+    pendingViewport = v
+    viewportTimer = setTimeout(saveViewport, 250)
   })
 })
 

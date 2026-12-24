@@ -4,15 +4,23 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
 const layer = (name: string) => fileURLToPath(new URL(`./layers/${name}`, import.meta.url))
-// Vue comes in through Nuxt and is not hoisted; resolve the copy Nuxt uses (the boards canvas engine imports its reactivity).
-const fromNuxt = createRequire(createRequire(import.meta.url).resolve('nuxt/package.json'))
-const vue = dirname(fromNuxt.resolve('vue/package.json'))
+// Vue comes in through Nuxt and is not hoisted; resolve the copy Nuxt uses (the boards canvas
+// engine imports its reactivity). Only the bare `vue` import is aliased; without Nuxt, no alias.
+const vueAlias = () => {
+  try {
+    const fromNuxt = createRequire(createRequire(import.meta.url).resolve('nuxt/package.json'))
+    const pkg = fromNuxt.resolve('vue/package.json')
+    return [{ find: /^vue$/, replacement: `${dirname(pkg)}/index.mjs` }]
+  } catch {
+    return []
+  }
+}
 
 // Domain and application code is framework-free, so it runs in plain Node.
 // Mirror the `#layers/<name>` aliases Nuxt generates for local layers.
 export default defineConfig({
   resolve: {
-    alias: {
+    alias: [...vueAlias(), ...Object.entries({
       '#layers/core': layer('core'),
       '#layers/ui': layer('ui'),
       '#layers/auth': layer('auth'),
@@ -27,9 +35,8 @@ export default defineConfig({
       '#layers/boards': layer('boards'),
       '#layers/ideas': layer('ideas'),
       '#layers/readiness': layer('readiness'),
-      '#layers/coding': layer('coding'),
-      'vue': vue
-    }
+      '#layers/coding': layer('coding')
+    }).map(([find, replacement]) => ({ find, replacement }))]
   },
   test: {
     environment: 'node',

@@ -6,7 +6,7 @@ import type { BoardView } from '#layers/boards/shared/domain'
 import { type CardId, makeCardId } from '#layers/boards/shared/ids'
 import { applyOpsLocal } from '#layers/boards/shared/local'
 import type { Op, OpsResult } from '#layers/boards/shared/ops'
-import { BoardSync, type SyncHooks, type SyncTransport } from './sync'
+import { BoardSync, basedOn, type SyncHooks, type SyncTransport } from './sync'
 import { failureOf, isTransient, revisionConflictIds } from './sync-errors'
 
 // --- the wire: what the api client rejects with (D22) -------------------------------------
@@ -534,15 +534,18 @@ describe('board sync (D9/D20)', () => {
       expect(sync.pending).toBe(true)
     })
 
-    it('a long write outage (5xx while reads work) never throws away typing; it saves when writes recover', async () => {
+    it.each([
+      ['a long network outage', 12, () => networkError()],
+      ['four 5xx in a row (under the cap)', 4, () => httpError(503, 'Unavailable')]
+    ] as const)('%s never throws away typing; it saves when writes recover', async (_name, count, failure) => {
       const a = { ...note(), content: noteContent('a0') }
       seed(a)
-      let failures = 12
+      let failures: number = count
       const transport: SyncTransport = {
         getBoard: server.transport.getBoard,
         applyOps: async (ops, batchId) => {
           if (failures-- > 0) {
-            throw httpError(500, 'Server Error')
+            throw failure()
           }
           return server.apply(ops, batchId)
         }
@@ -554,6 +557,60 @@ describe('board sync (D9/D20)', () => {
       await sync.whenIdle()
       expect(dropped).toEqual([])
       expect(server.cardOnServer(a.id).content).toMatchObject({ text: 'important typing' })
+    })
+
+    it.each([500, 408, 429])('a deterministic %i is retried 5 times, then the batch is dropped after a refetch and saving goes on', async (status) => {
+      const a = note()
+      seed(a)
+      let sends = 0
+      let failing = true
+      const transport: SyncTransport = {
+        getBoard: server.transport.getBoard,
+        applyOps: async (ops, batchId) => {
+          sends++
+          if (failing) {
+            throw httpError(status, 'Server Error')
+          }
+          return server.apply(ops, batchId)
+        }
+      }
+      const dropped: Array<Op> = []
+      const sync = newSync(transport, { onDrop: ops => dropped.push(...ops) }, { baseMs: 1, maxMs: 2 })
+      await sync.load()
+      sync.apply([{ _tag: 'update', id: a.id, rev: -1, set: { x: 41 } }])
+      await sync.whenIdle()
+      expect(sends).toBe(5)
+      expect(dropped.map(idOf)).toEqual([a.id])
+      expect(sync.pending).toBe(false)
+      expect(sync.offline).toBe(false)
+      expect(sync.cards.find(c => c.id === a.id)).toMatchObject({ x: a.x })
+      // the poisoned batch no longer blocks later saves
+      failing = false
+      sync.apply([{ _tag: 'update', id: a.id, rev: -1, set: { x: 99 } }])
+      await sync.whenIdle()
+      expect(server.cardOnServer(a.id)).toMatchObject({ x: 99 })
+    })
+
+    it('status-less failures keep retrying past the cap', async () => {
+      const a = note()
+      seed(a)
+      let failures = 9
+      const transport: SyncTransport = {
+        getBoard: server.transport.getBoard,
+        applyOps: async (ops, batchId) => {
+          if (failures-- > 0) {
+            throw networkError()
+          }
+          return server.apply(ops, batchId)
+        }
+      }
+      const dropped: Array<Op> = []
+      const sync = newSync(transport, { onDrop: ops => dropped.push(...ops) }, { baseMs: 1, maxMs: 2 })
+      await sync.load()
+      sync.apply([{ _tag: 'update', id: a.id, rev: -1, set: { x: 41 } }])
+      await sync.whenIdle()
+      expect(dropped).toEqual([])
+      expect(server.cardOnServer(a.id)).toMatchObject({ x: 41 })
     })
 
     it('reloading while changes are pending keeps them visible and queued (back to a board, trash restore)', async () => {
@@ -580,6 +637,96 @@ describe('board sync (D9/D20)', () => {
       online = true
       await sync.whenIdle()
       expect(server.cardOnServer(a.id)).toMatchObject({ x: 41, y: 42 })
+    })
+  })
+
+  describe('a live reload racing our own batch', () => {
+    it('a view read before our batch committed does not roll the confirmed batch back', async () => {
+      const a = note()
+      seed(a)
+      let reads = 0
+      let release: () => void = () => {}
+      const gate = new Promise<void>(r => (release = r))
+      const transport: SyncTransport = {
+        ...server.transport,
+        getBoard: async (id) => {
+          const view = server.view(id) // read now; it is stale by the time it arrives
+          if (++reads === 2) {
+            await gate
+          }
+          return view
+        }
+      }
+      const dropped: Array<Op> = []
+      const sync = newSync(transport, { onDrop: ops => dropped.push(...ops) })
+      await sync.load()
+      const reload = sync.load()
+      sync.apply([{ _tag: 'update', id: a.id, rev: -1, set: { x: 41 } }])
+      await sync.flush() // commits and confirms while the view is still on its way
+      release()
+      await reload
+      expect(sync.cards.find(c => c.id === a.id)).toMatchObject({ x: 41, rev: 2 })
+      expect(sync.rev(a.id)).toBe(2)
+      // the next edit is stamped with the confirmed rev: no 409
+      sync.apply([{ _tag: 'update', id: a.id, rev: -1, set: { y: 5 } }])
+      await sync.flush()
+      expect(dropped).toEqual([])
+      expect(server.cardOnServer(a.id)).toMatchObject({ x: 41, y: 5, rev: 3 })
+    })
+  })
+
+  // R3-002: a draft is saved against the rev it was taken at, not the latest known one.
+  describe('a draft saved against the rev it was taken at', () => {
+    const edit = (id: CardId, text: string): Op => ({ _tag: 'update', id, rev: -1, set: { content: { doc: textDoc(text) } } })
+
+    it('another member\'s change that a live reload brought in makes the draft conflict: 409, copy kept', async () => {
+      const original = { ...note({ x: 100, y: 200 }), content: noteContent('original') }
+      seed(original)
+      const copies: Array<string> = []
+      const sync = newSync(server.transport, { onConflictCopy: ids => copies.push(...ids) })
+      await sync.load()
+      const base = { rev: sync.rev(original.id) } // the editor opens: draft taken at rev 1
+      server.apply([{ _tag: 'update', id: original.id, rev: 1, set: { content: noteContent('from a teammate') } }])
+      await sync.load() // the live reload brings it in while the draft is open
+      expect(sync.rev(original.id)).toBe(2)
+      sync.apply([basedOn(edit(original.id, 'mine'), base)])
+      await sync.flush()
+      await sync.whenIdle()
+      expect(server.cardOnServer(original.id).content).toMatchObject({ text: 'from a teammate' })
+      expect(copies).toHaveLength(1)
+      expect(server.cardOnServer(copies[0]!).content).toMatchObject({ text: 'mine' })
+    })
+
+    it('two consecutive saves from one draft do not conflict with themselves', async () => {
+      const original = { ...note(), content: noteContent('original') }
+      seed(original)
+      const copies: Array<string> = []
+      const dropped: Array<Op> = []
+      const sync = newSync(server.transport, { onConflictCopy: ids => copies.push(...ids), onDrop: ops => dropped.push(...ops) })
+      await sync.load()
+      const base = { rev: sync.rev(original.id) }
+      sync.apply([basedOn(edit(original.id, 'first'), base)])
+      await sync.flush()
+      expect(base.rev).toBe(2) // refreshed by its own confirmed save
+      // the second save is made while the first is still in flight
+      sync.apply([basedOn(edit(original.id, 'second'), base)])
+      void sync.flush()
+      sync.apply([basedOn(edit(original.id, 'third'), base)])
+      await sync.whenIdle()
+      expect({ copies, dropped }).toEqual({ copies: [], dropped: [] })
+      expect(server.cardOnServer(original.id)).toMatchObject({ content: { text: 'third' }, rev: 4 })
+    })
+
+    it('an unmarked update (rev -1, or an engine op with a stale card rev) is still stamped with the latest rev', async () => {
+      const a = note()
+      seed(a)
+      const sync = newSync()
+      await sync.load()
+      server.apply([{ _tag: 'update', id: a.id, rev: 1, set: { y: 7 } }])
+      await sync.load()
+      sync.apply([{ _tag: 'update', id: a.id, rev: 1, set: { x: 9 } }])
+      await sync.flush()
+      expect(server.cardOnServer(a.id)).toMatchObject({ x: 9, y: 7, rev: 3 })
     })
   })
 

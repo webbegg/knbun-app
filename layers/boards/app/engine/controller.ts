@@ -33,6 +33,8 @@ export interface CanvasOptions {
   /** Double-click on a card, or Enter with one card selected. */
   readonly onOpen?: (card: Card, canvas: CanvasController) => void
   /** A dragged selection hovered a board tile or breadcrumb for 1s (spring-loading). */
+  /** The canvas is going away (after its sessions ended): save what is pending, e.g. the viewport. */
+  readonly onDispose?: () => void
   readonly onSpringLoad?: (target: DropTarget & { kind: 'board' | 'breadcrumb' }, ids: ReadonlyArray<CardId>, canvas: CanvasController) => void
   /** Keys the canvas doesn't handle (outside editors), e.g. Cmd+U, Cmd+[. Return true if handled. */
   readonly onKey?: (event: KeyboardEvent, canvas: CanvasController) => boolean | undefined
@@ -99,6 +101,9 @@ export const createCanvasController = (model: CanvasModel, options: CanvasOption
     viewport.value = v
   }
   let session: PointerSession | null = null
+  /** Ends of the window sessions in progress (resize, line handles): `dispose` runs them. */
+  const sessionEnds = new Set<() => void>()
+  let disposed = false
   let springTimer: ReturnType<typeof setTimeout> | null = null
   let springKey = ''
 
@@ -536,15 +541,20 @@ export const createCanvasController = (model: CanvasModel, options: CanvasOption
       moved = true
       onMove(ev)
     }
-    const up = (ev: PointerEvent) => {
+    const stop = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', up)
+      sessionEnds.delete(stop)
+    }
+    const up = (ev: PointerEvent) => {
+      stop()
       onUp(moved, ev)
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)
+    sessionEnds.add(stop)
   }
 
   /** The card a line end at this screen point attaches to: a card on the canvas (a card in a column: the column). */
@@ -725,15 +735,42 @@ export const createCanvasController = (model: CanvasModel, options: CanvasOption
     const move = (ev: PointerEvent) => {
       resizing.set(card.id, Math.max(minWidth, Math.round(startW + (ev.clientX - startX) / viewport.value.k)))
     }
-    const up = () => {
+    const stop = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
-      const w = resizing.get(card.id)
+      window.removeEventListener('pointercancel', cancel)
+      sessionEnds.delete(stop)
       resizing.delete(card.id)
+    }
+    const up = () => {
+      const w = resizing.get(card.id)
+      stop()
       if (w !== undefined && w !== card.w) apply([{ _tag: 'update', id: card.id, rev: card.rev, set: { w } }])
     }
+    // An interrupted gesture (touch or pen taken over by the browser) keeps the old width.
+    const cancel = stop
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+    sessionEnds.add(stop)
+  }
+
+  /**
+   * Ends what is still running when the canvas goes away: window listeners of a session in
+   * progress, the spring-load timer, then `options.onDispose` (e.g. to save the viewport). Safe to call twice.
+   */
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    for (const stop of [...sessionEnds]) stop()
+    if (session) {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerUp)
+    }
+    cancelDrag()
+    marquee.value = null
+    options.onDispose?.()
   }
 
   const onKeyUp = (e: KeyboardEvent) => {
@@ -805,6 +842,7 @@ export const createCanvasController = (model: CanvasModel, options: CanvasOption
     onPaste,
     pastePoint,
     startResize,
+    dispose,
     /** Offset (world units) of a card being dragged, or null. */
     dragOffset: dragOffsetOf,
     isDragging: (id: CardId) => !!drag.value?.ids.includes(id)
