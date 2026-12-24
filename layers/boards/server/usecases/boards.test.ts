@@ -907,6 +907,20 @@ describe('R1-001: stored content and fields have size bounds (D14 style)', () =>
     await refused({ _tag: 'update', id: note.id, rev: 1, set: { color: huge(33) } })
   })
 
+  it('refuses a column order key over 256 chars, on create and on move', async () => {
+    const board = await w.board()
+    const column = await w.make(board, 'column')
+    const note = await w.make(board, 'note')
+    await refused({ _tag: 'create', card: newCard('note', { boardId: board, columnId: column.id, order: 'a'.repeat(257) }) })
+    await refused({ _tag: 'move', id: note.id, rev: 1, to: { boardId: board, columnId: column.id, order: 'a'.repeat(257) } })
+  })
+
+  it('refuses a board icon over 64 chars and a todo item id over 64 chars', async () => {
+    const board = await w.board()
+    await refused({ _tag: 'create', card: newCard('board', { boardId: board, content: { title: 'B', icon: huge(65) } }) })
+    await refused({ _tag: 'create', card: newCard('todo', { boardId: board, content: { items: [{ id: huge(65), text: 'x', done: false }] } }) })
+  })
+
   it('accepts the caps themselves: titles of 500, todo item text of 2 000, color of 32 chars', async () => {
     const board = await w.board()
     await w.ops('mia', 'acme', [
@@ -934,6 +948,6 @@ describe('R4-002: a foreign-key failure at commit is answered for what is really
       .catch((error: unknown) => error)
 
     expect(await w.stored(first.id)).toBeUndefined()
-    expect(failure).not.toMatchObject({ _tag: 'CardNotFound' })
+    expect(failure).toMatchObject({ _tag: 'NotFound', message: 'Workspace not found' })
   })
 })

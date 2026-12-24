@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { CardId } from './ids'
-import { CARD_COLOR_MAX, CARD_TITLE_MAX, LINE_LABEL_MAX, TODO_ITEM_TEXT_MAX } from './limits'
+import { CARD_COLOR_MAX, CARD_ICON_MAX, CARD_TITLE_MAX, LINE_LABEL_MAX, TODO_ITEM_ID_MAX, TODO_ITEM_TEXT_MAX } from './limits'
 
 const Title = Schema.String.check(Schema.isMaxLength(CARD_TITLE_MAX))
 /** A card's color, bounded. */
@@ -19,7 +19,7 @@ export const NoteContent = Schema.Struct({
 
 export const BoardContent = Schema.Struct({
   title: Title,
-  icon: Schema.NullOr(Schema.String)
+  icon: Schema.NullOr(Schema.String.check(Schema.isMaxLength(CARD_ICON_MAX)))
 })
 
 export const ColumnContent = Schema.Struct({
@@ -27,7 +27,7 @@ export const ColumnContent = Schema.Struct({
   collapsed: Schema.Boolean
 })
 
-export const TodoItem = Schema.Struct({ id: Schema.String, text: Schema.String.check(Schema.isMaxLength(TODO_ITEM_TEXT_MAX)), done: Schema.Boolean })
+export const TodoItem = Schema.Struct({ id: Schema.String.check(Schema.isMaxLength(TODO_ITEM_ID_MAX)), text: Schema.String.check(Schema.isMaxLength(TODO_ITEM_TEXT_MAX)), done: Schema.Boolean })
 export type TodoItem = typeof TodoItem.Type
 
 export const TodoContent = Schema.Struct({

@@ -4,6 +4,8 @@
  * exists, so inserting or moving one card never rewrites its siblings.
  * Algorithm: the fractional-part midpoint from rocicorp/fractional-indexing (CC0).
  */
+import { ORDER_KEY_MAX } from './limits'
+
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 const ZERO = DIGITS[0]!
 
@@ -34,9 +36,9 @@ const midpoint = (a: string, b: string | null): string => {
   return DIGITS[digitA]! + midpoint(a.slice(1), null)
 }
 
-/** Whether `key` is an order key: base-62 digits only, at least one, and no trailing zero. */
+/** Whether `key` is an order key a client may send: 1 to ORDER_KEY_MAX base-62 digits, no trailing zero. */
 export const isOrderKey = (key: string): boolean =>
-  key.length > 0 && key.slice(-1) !== ZERO && [...key].every(c => DIGITS.includes(c))
+  key.length > 0 && key.length <= ORDER_KEY_MAX && key.slice(-1) !== ZERO && [...key].every(c => DIGITS.includes(c))
 
 /**
  * A key strictly between `before` and `after` (either may be null = open end). Never throws:

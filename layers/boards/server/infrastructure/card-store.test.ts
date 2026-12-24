@@ -66,6 +66,6 @@ describe('R4-002: a foreign-key failure in the commit', () => {
 
     const failure = await commitFailure('ghost-user', [first]).catch((defect: unknown) => defect)
 
-    expect(failure).not.toMatchObject({ _tag: 'CardNotFound', id: first.id })
+    expect(failure).toMatchObject({ _tag: 'NotFound', message: 'Workspace not found' })
   })
 })

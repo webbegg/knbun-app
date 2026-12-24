@@ -18,6 +18,11 @@ export const TODO_ITEM_TEXT_MAX = 2_000
 export const CARD_COLOR_MAX = 32
 /** Characters of a line's label. */
 export const LINE_LABEL_MAX = 500
+/** Characters of a board's icon name and of a to-do item's id. */
+export const CARD_ICON_MAX = 64
+export const TODO_ITEM_ID_MAX = 64
+/** Characters of a column order key a client sends (keys grow about one character per six inserts at one spot). */
+export const ORDER_KEY_MAX = 256
 
 export interface BoardsLimitValues {
   readonly maxCardsPerWorkspace: number
