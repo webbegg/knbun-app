@@ -6,7 +6,7 @@ import type { CardPatch, Destination, Op, OpsResult } from '../../shared/ops'
 import { CARD_COLOR_MAX, NOTE_DOC_JSON_MAX } from '../../shared/limits'
 import { byOrder, isOrderKey, keyBetween } from '../../shared/order'
 import { type CardConflict, CardNotFound, CyclicMove, IdConflict, InvalidOp, RevisionConflict } from '../domain/errors'
-import { AppliedBatches, BoardActor, BoardsLimits, CardStore, ContentCodec } from '../domain/ports'
+import { AppliedBatches, BoardActor, BoardsLimits, CardStore, ContentCodec, RefTargets } from '../domain/ports'
 import { boardHeight, isTrashed, nearestLiveBoard, requireBoard, requireCard, subtree } from './tree'
 
 const NoteInput = Schema.Struct({ doc: Schema.Unknown })
@@ -46,6 +46,17 @@ const decodeContent = Effect.fn('boards.decodeContent')(function* (type: Card['t
     return yield* new InvalidOp({ reason: `A to-do list holds at most ${limits.maxTodoItems} items` })
   }
   return content
+})
+
+/**
+ * A ref must point at something in the workspace the actor may see (phase 2 D2, D16); a target
+ * that went away later does not matter until the ref is pointed somewhere else.
+ */
+const requireRefTarget = Effect.fn('boards.requireRefTarget')(function* (content: CardOf<'ref'>['content']) {
+  const actor = yield* BoardActor
+  if (!(yield* (yield* RefTargets).exists(actor.workspaceId, actor.id, content.kind, content.targetId))) {
+    return yield* new InvalidOp({ reason: `No ${content.kind} ${JSON.stringify(content.targetId).slice(0, 80)} in this workspace` })
+  }
 })
 
 /** A card's color is at most CARD_COLOR_MAX characters. */
@@ -244,6 +255,9 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
         order = input.order || (yield* appendKey(input.columnId, input.id))
       }
       const content = yield* decodeContent(input.type, input.content)
+      if (input.type === 'ref') {
+        yield* requireRefTarget(content as CardOf<'ref'>['content'])
+      }
       adds++
       yield* write({ ...input, order, content, rev: 0, createdAt: now, updatedAt: now, deletedAt: null } as Card, undefined)
     })
@@ -254,7 +268,14 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
       yield* requireColor(set.color)
       const next = { ...card, ...geometry } as Card
       if (content !== undefined) {
-        (next as { content: unknown }).content = yield* decodeContent(card.type, content)
+        const decoded = yield* decodeContent(card.type, content)
+        if (card.type === 'ref') {
+          const ref = decoded as CardOf<'ref'>['content']
+          if (ref.kind !== card.content.kind || ref.targetId !== card.content.targetId) {
+            yield* requireRefTarget(ref)
+          }
+        }
+        (next as { content: unknown }).content = decoded
       }
       yield* write(next, card)
     })

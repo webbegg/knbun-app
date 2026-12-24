@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm'
 import { boardCards } from '../db/schema'
 import { createBoardRepository } from './board-repository'
 import { boardsWorld } from '../usecases/fixture'
+import { REF, seedRefTargets } from '../usecases/ref-fixture'
 import type { BoardsWorld } from '../usecases/fixture'
 import type { CardId } from '../../shared/ids'
 import { keyBetween } from '../../shared/order'
@@ -18,6 +19,7 @@ const found = async (query: string, workspaceId = w.acme.id) =>
 
 beforeEach(async () => {
   w = await boardsWorld()
+  await seedRefTargets(w.db, w.acme.id, w.evil.id)
   top = await w.board('mia', { title: 'Top' })
 })
 
@@ -86,29 +88,29 @@ describe('backlinks (S7, D14)', () => {
 
   it('lists the boards holding a live ref to the item, once each', async () => {
     const other = await w.board('mia', { title: 'Other' })
-    await w.make(top, 'ref', { content: ref('issue-1') })
-    await w.make(top, 'ref', { content: ref('issue-1') })
-    await w.make(other, 'ref', { content: ref('issue-1') })
-    await w.make(other, 'ref', { content: ref('issue-2') })
+    await w.make(top, 'ref', { content: ref(REF.issue) })
+    await w.make(top, 'ref', { content: ref(REF.issue) })
+    await w.make(other, 'ref', { content: ref(REF.issue) })
+    await w.make(other, 'ref', { content: ref(REF.trashedIssue) })
 
-    const boards = await createBoardRepository(w.db).backlinks(w.acme.id, 'issue', 'issue-1')
+    const boards = await createBoardRepository(w.db).backlinks(w.acme.id, 'issue', REF.issue)
     expect(boards.map(b => b.id).sort()).toEqual([top, other].sort())
     expect(boards.find(b => b.id === top)?.title).toBe('Top')
   })
 
   it('leaves out refs that are trashed or under a trashed board, and other kinds', async () => {
     const inner = await w.make(top, 'board', { content: { title: 'Inner', icon: null } })
-    await w.make(inner.id, 'ref', { content: ref('issue-1') })
-    const trashed = await w.make(top, 'ref', { content: ref('issue-1') })
-    await w.make(top, 'ref', { content: { kind: 'doc', targetId: 'issue-1' } })
+    await w.make(inner.id, 'ref', { content: ref(REF.issue) })
+    const trashed = await w.make(top, 'ref', { content: ref(REF.issue) })
+    await w.make(top, 'ref', { content: { kind: 'doc', targetId: REF.doc } })
     await w.ops('mia', 'acme', [{ _tag: 'delete', id: inner.id, rev: inner.rev }, { _tag: 'delete', id: trashed.id, rev: trashed.rev }])
 
-    expect(await createBoardRepository(w.db).backlinks(w.acme.id, 'issue', 'issue-1')).toEqual([])
+    expect(await createBoardRepository(w.db).backlinks(w.acme.id, 'issue', REF.issue)).toEqual([])
   })
 
   it('writes ref_kind and ref_id, and an empty search_text, for a ref', async () => {
-    const card = await w.make(top, 'ref', { content: ref('issue-1') })
+    const card = await w.make(top, 'ref', { content: ref(REF.issue) })
     const [row] = await w.db.select({ refKind: boardCards.refKind, refId: boardCards.refId, searchText: boardCards.searchText }).from(boardCards).where(eq(boardCards.id, card.id))
-    expect(row).toEqual({ refKind: 'issue', refId: 'issue-1', searchText: '' })
+    expect(row).toEqual({ refKind: 'issue', refId: REF.issue, searchText: '' })
   })
 })

@@ -14,7 +14,8 @@ import type { BoardFilter, NewBoardInput } from '../../shared/domain'
 import type { BoardsLimitValues } from '../../shared/limits'
 import type { OpsRequest } from '../../shared/ops'
 import { boardsPortsLayer } from '../infrastructure/boards-layer'
-import type { Boards, BoardsLimits, BoardStores, BoardWriteLock, ContentCodec } from '../domain/ports'
+import type { Boards, BoardsLimits, BoardStores, BoardWriteLock, ContentCodec, RefResolver, RefTargets } from '../domain/ports'
+import type { RefTarget } from '../../shared/refs'
 import * as UseCases from './boards'
 
 // The boards use-cases as Promises over a test database, with `(deps, ...args)` signatures,
@@ -33,7 +34,7 @@ export interface BoardDeps {
   boardsEvents?: (workspaceId: string, change: Omit<BoardsChange, 'scope'>) => void
 }
 
-type Services = Boards | BoardStores | BoardWriteLock | BoardsLimits | ContentCodec | Projects | Workspaces | LiveUpdates
+type Services = Boards | BoardStores | BoardWriteLock | BoardsLimits | ContentCodec | RefTargets | RefResolver | Projects | Workspaces | LiveUpdates
 
 export const run = <A, E>(deps: BoardDeps, effect: Effect.Effect<A, E, Services>) => runUseCase(effect.pipe(
   Effect.provide(Layer.mergeAll(
@@ -56,6 +57,12 @@ export const getBoard = (deps: BoardDeps, actorId: string, slug: string, boardId
 
 export const applyBoardOps = (deps: BoardDeps, actorId: string, slug: string, request: OpsRequest) =>
   run(deps, UseCases.applyBoardOps(actorId, slug, request))
+
+export const resolveRefs = (deps: BoardDeps, actorId: string, slug: string, targets: ReadonlyArray<RefTarget>) =>
+  run(deps, UseCases.resolveRefs(actorId, slug, targets))
+
+export const searchRefTargets = (deps: BoardDeps, actorId: string, slug: string, query: string) =>
+  run(deps, UseCases.searchRefTargets(actorId, slug, query))
 
 export const purgeBoards = (deps: BoardDeps) =>
   run(deps, UseCases.purgeBoards())

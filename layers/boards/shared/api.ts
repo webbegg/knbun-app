@@ -4,6 +4,7 @@ import { JsonBody } from '#layers/core/shared/http'
 import { Authentication } from '#layers/auth/shared/session'
 import { BoardSummaries, BoardSummary, BoardView, CreateBoardPayload } from './domain'
 import { OpsRequest, OpsResult } from './ops'
+import { RefSearchHits, ResolvedRefs } from './refs'
 
 const base = '/api/workspaces/:slug/boards'
 const workspace = { slug: Schema.String }
@@ -23,6 +24,13 @@ export class BoardsApi extends HttpApiGroup.make('boards').add(
   /** Any member; the only way to make a top-level board (cards, nested boards included, come from ops). */
   HttpApiEndpoint.post('create', base, { params: workspace, payload: CreateBoardPayload, success: BoardSummary.pipe(HttpApiSchema.status(201)) }),
   /** The board, its breadcrumb (top-level board first) and its cards that are not trashed. */
+  /**
+   * Ref targets as the caller sees them (phase 2 S2): `targets` is 1-100 `kind:targetId` pairs,
+   * comma-separated (400 otherwise); one answer per pair, in order.
+   */
+  HttpApiEndpoint.get('refs', `${base}/refs`, { params: workspace, query: { targets: Schema.String }, success: ResolvedRefs }),
+  /** Issues (title or identifier), documents and ideas to point a ref at: `q` 1-100 characters, at most 20. */
+  HttpApiEndpoint.get('refSearch', `${base}/ref-search`, { params: workspace, query: { q: Schema.String }, success: RefSearchHits }),
   HttpApiEndpoint.get('get', `${base}/:boardId`, { params: board, success: BoardView }),
   /**
    * Applies a batch of create, update, move, delete and restore ops, all or nothing. A stale

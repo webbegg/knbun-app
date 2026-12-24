@@ -7,6 +7,7 @@ import type { ContentCodecShape } from '../../shared/codec'
 import type { CardId } from '../../shared/ids'
 import type { BoardsLimitValues } from '../../shared/limits'
 import type { OpsResult } from '../../shared/ops'
+import type { RefSearchHit, RefTarget, ResolvedRef } from '../../shared/refs'
 import type { BoardFilter, BoardSummary } from '../../shared/domain'
 import type { CardNotFound, IdConflict } from './errors'
 
@@ -81,6 +82,25 @@ export interface BoardRepository {
 export class Boards extends Context.Service<Boards, Effectful<BoardRepository>>()('knbun/boards/Boards') {}
 
 /**
+ * What ref cards point at (phase 2 D3, D16): issues through the viewer's teams only, documents
+ * and ideas of the workspace.
+ */
+export interface RefRepository {
+  /** The target is in the workspace (an issue live or trashed, of one of the actor's teams). */
+  exists(workspaceId: string, actorId: string, kind: RefKind, id: string): Promise<boolean>
+  /** One answer per target, in order; a trashed issue, or one the viewer can't see, is not found. */
+  resolve(workspaceId: string, viewerId: string, targets: ReadonlyArray<RefTarget>): Promise<ResolvedRef[]>
+  /** Issues (by title or identifier, not trashed), then documents, then ideas (by title), at most `limit`. */
+  search(workspaceId: string, viewerId: string, query: string, limit: number): Promise<RefSearchHit[]>
+}
+
+/** The check apply-ops runs on a ref's target (D2). */
+export class RefTargets extends Context.Service<RefTargets, Pick<Effectful<RefRepository>, 'exists'>>()('knbun/boards/RefTargets') {}
+
+/** Ref targets as a viewer sees them, and the search for new ones (S2). */
+export class RefResolver extends Context.Service<RefResolver, Pick<Effectful<RefRepository>, 'resolve' | 'search'>>()('knbun/boards/RefResolver') {}
+
+/**
  * The cards of one workspace, as the ops code reads and writes them. Storage failures are
  * defects. `transaction` holds every `put` of its effect back and saves them,
  * with the batch record, in one commit when the effect succeeds; when it fails nothing is
@@ -139,6 +159,8 @@ export class ContentCodec extends Context.Service<ContentCodec, ContentCodecShap
 /** Who is applying ops: the rule for top-level boards needs the member and whether their role may delete them. */
 export class BoardActor extends Context.Service<BoardActor, {
   readonly id: string
+  /** The workspace the ops are for. */
+  readonly workspaceId: string
   /** Owners and admins (the `canDeleteProjects` rule). */
   readonly canDeleteBoards: boolean
 }>()('knbun/boards/BoardActor') {}

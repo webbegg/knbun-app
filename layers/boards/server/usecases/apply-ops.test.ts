@@ -7,6 +7,7 @@ import type { CardId } from '../../shared/ids'
 import { byOrder, keyBetween } from '../../shared/order'
 import { getBoard } from './testing'
 import { boardsWorld } from './fixture'
+import { REF, seedRefTargets } from './ref-fixture'
 import type { BoardsWorld } from './fixture'
 
 let w: BoardsWorld
@@ -136,8 +137,10 @@ describe('applyOps: revisions and rollback (S4)', () => {
   })
 
   it('stored cards decode with the Card schema', async () => {
+    await seedRefTargets(w.db, w.acme.id, w.evil.id)
     for (const type of CARD_TYPES) {
-      await w.make(home, type)
+      // A ref needs a target the actor may see (phase 2 D2).
+      await (type === 'ref' ? w.make(home, 'ref', { content: { kind: 'issue', targetId: REF.issue } }) : w.make(home, type))
     }
 
     for (const row of await w.snapshot()) {
