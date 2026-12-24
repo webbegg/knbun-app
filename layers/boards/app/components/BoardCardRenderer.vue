@@ -44,6 +44,17 @@ const showMenu = computed(() => !editing.value && (hovered.value || canvas.selec
       v-else-if="card.type === 'todo'"
       :card="card"
     />
+    <!-- Phase 2 D15: a plain tile until the ref card lands, so refs agents add never break the canvas. -->
+    <div
+      v-else-if="card.type === 'ref'"
+      class="flex h-full items-center gap-2 px-3 text-small text-muted"
+    >
+      <UIcon
+        name="i-lucide-link"
+        class="size-4 shrink-0"
+      />
+      Reference
+    </div>
 
     <BoardCardMenu
       v-if="showMenu"

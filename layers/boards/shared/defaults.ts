@@ -7,7 +7,8 @@ export const DEFAULT_SIZE: Record<CardType, { readonly w: number, readonly h: nu
   board: { w: 120, h: 132 },
   column: { w: 300, h: 400 },
   todo: { w: 280, h: 160 },
-  line: { w: 200, h: 0 }
+  line: { w: 200, h: 0 },
+  ref: { w: 240, h: 72 }
 }
 
 export const EMPTY_DOC = { type: 'doc', content: [{ type: 'paragraph' }] } as const
@@ -17,7 +18,9 @@ export const DEFAULT_CONTENT: { readonly [T in CardType]: ContentOf<T> } = {
   board: { title: 'New board', icon: null },
   column: { title: '', collapsed: false },
   todo: { title: '', items: [] },
-  line: { from: { _tag: 'point', x: 0, y: 0 }, to: { _tag: 'point', x: 200, y: 0 }, bend: 0, arrowStart: false, arrowEnd: true, dashed: false, label: '' }
+  line: { from: { _tag: 'point', x: 0, y: 0 }, to: { _tag: 'point', x: 200, y: 0 }, bend: 0, arrowStart: false, arrowEnd: true, dashed: false, label: '' },
+  // The canvas only makes refs from the picker, which sets the target; an empty one is refused.
+  ref: { kind: 'issue', targetId: '' }
 }
 
 export interface NewCardOptions<T extends CardType> {

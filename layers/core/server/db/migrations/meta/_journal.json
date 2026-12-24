@@ -190,6 +190,13 @@
       "when": 1798103751141,
       "tag": "0026_boards",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1798132731498,
+      "tag": "0027_boards_brain",
+      "breakpoints": true
     }
   ]
 }

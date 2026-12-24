@@ -2,7 +2,7 @@ import { Context } from 'effect'
 import type { Effect } from 'effect'
 import type { NotFound } from '#layers/core/shared/errors'
 import type { Effectful } from '#layers/core/server/db/port'
-import type { Card } from '../../shared/card'
+import type { Card, CardType, RefKind } from '../../shared/card'
 import type { ContentCodecShape } from '../../shared/codec'
 import type { CardId } from '../../shared/ids'
 import type { BoardsLimitValues } from '../../shared/limits'
@@ -39,6 +39,12 @@ export interface BatchRecord {
  * with this id, which the batch points at, is gone. `actorGone`: the acting member's account is
  * gone. `gone`: some other reference is gone (a project).
  */
+/** A card found by search: where it is and its text (`plainTextOf`). */
+export interface CardHit { id: string, type: CardType, boardId: string, text: string, updatedAt: number }
+
+/** A board named by id and title. */
+export interface BoardRef { id: string, title: string }
+
 export type CommitOutcome = 'ok' | 'gone' | 'actorGone' | { conflict: string } | { missing: string }
 
 /**
@@ -56,6 +62,13 @@ export interface BoardRepository {
   countLive(workspaceId: string): Promise<number>
   /** Live top-level boards, by title. */
   listTopLevel(workspaceId: string, filter: BoardFilter): Promise<BoardSummary[]>
+  /**
+   * Live cards (D14: neither they nor a board or column above them trashed) whose text contains
+   * `query` (any case, `%` and `_` plain), newest first, at most `limit`.
+   */
+  searchCards(workspaceId: string, query: string, limit: number): Promise<CardHit[]>
+  /** The boards holding a live ref card to the item (D14), once each, by title. */
+  backlinks(workspaceId: string, kind: RefKind, targetId: string): Promise<BoardRef[]>
   findBatch(workspaceId: string, actorId: string, batchId: string): Promise<{ result: OpsResult, opsHash: string } | undefined>
   /** Inserts the new cards first, then updates the others, then records the batch. */
   commit(workspaceId: string, writes: CardWrite[], batch?: BatchRecord): Promise<CommitOutcome>

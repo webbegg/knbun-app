@@ -11,8 +11,18 @@ import { Op, OpsRequest } from './ops'
 const board = makeCardId()
 
 describe('card defaults', () => {
-  it('has the five phase-1 types', () => {
-    expect([...CARD_TYPES].sort()).toEqual(['board', 'column', 'line', 'note', 'todo'])
+  it('has the five phase-1 types and phase 2\'s ref', () => {
+    expect([...CARD_TYPES].sort()).toEqual(['board', 'column', 'line', 'note', 'ref', 'todo'])
+  })
+
+  it('a ref points at an issue, a document or an idea by id, and has no text of its own', () => {
+    const card = newCard('ref', { boardId: board, content: { kind: 'doc', targetId: 'd1' } })
+    expect(Schema.is(NewCard)(card)).toBe(true)
+    expect(Schema.is(NewCard)({ ...card, content: { kind: 'url', targetId: 'd1' } })).toBe(false)
+    expect(Schema.is(NewCard)({ ...card, content: { kind: 'doc', targetId: 'x'.repeat(65) } })).toBe(false)
+    expect(plainTextOf({ ...card, rev: 1, createdAt: 1, updatedAt: 1, deletedAt: null } as Card)).toBe('')
+    expect(DEFAULT_SIZE.ref).toEqual({ w: 240, h: 72 })
+    expect(DEFAULT_CONTENT.ref).toEqual({ kind: 'issue', targetId: '' })
   })
 
   it.each(CARD_TYPES)('%s gets its default size and content, centered on the point', (type) => {
