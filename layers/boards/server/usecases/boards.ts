@@ -1,4 +1,4 @@
-import { Clock, Effect } from 'effect'
+import { Cause, Clock, Effect, Exit } from 'effect'
 import { NotFound } from '#layers/core/shared/errors'
 import { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import { Workspaces } from '#layers/workspace/server/domain/ports'
@@ -139,11 +139,23 @@ export const applyBoardOps = Effect.fn('boards.applyOps')(function* (actorId: st
  * Over all workspaces: deletes the cards trashed more than TRASH_DAYS ago with everything inside
  * them, and forgets applied batches older than BATCH_KEEP_HOURS. The cards go with every board
  * write held off, so a restore racing the purge either ran first or finds the card gone.
+ * The two run on their own: when one fails the other's work still stands and is reported
+ * before the failure is raised.
  */
 export const purgeBoards = Effect.fn('boards.purge')(function* () {
   const now = yield* Clock.currentTimeMillis
   const boards = yield* Boards
-  const cards = yield* (yield* BoardWriteLock).exclusive(boards.purgeTrashedBefore(now - TRASH_DAYS * 86_400_000))
-  const batches = yield* boards.pruneBatchesBefore(now - BATCH_KEEP_HOURS * 3_600_000)
-  return { cards, batches }
+  const cardsExit = yield* Effect.exit((yield* BoardWriteLock).exclusive(boards.purgeTrashedBefore(now - TRASH_DAYS * 86_400_000)))
+  const batchesExit = yield* Effect.exit(boards.pruneBatchesBefore(now - BATCH_KEEP_HOURS * 3_600_000))
+  if (Exit.isSuccess(cardsExit) && Exit.isSuccess(batchesExit)) {
+    return { cards: cardsExit.value, batches: batchesExit.value }
+  }
+  const done = [
+    Exit.isSuccess(cardsExit) && cardsExit.value > 0 ? `${cardsExit.value} trashed board card(s)` : undefined,
+    Exit.isSuccess(batchesExit) && batchesExit.value > 0 ? `${batchesExit.value} applied batch(es)` : undefined
+  ].filter(part => part !== undefined)
+  if (done.length > 0) {
+    yield* Effect.sync(() => console.info(`[knbun] purged ${done.join(' and ')} (the other half of the boards purge failed)`))
+  }
+  return yield* Effect.failCause(Exit.isFailure(cardsExit) ? cardsExit.cause : Exit.isFailure(batchesExit) ? batchesExit.cause : Cause.empty)
 })

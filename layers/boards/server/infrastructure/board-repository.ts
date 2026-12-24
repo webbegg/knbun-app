@@ -2,12 +2,13 @@ import { and, asc, count, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm
 import type { SQL } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { Db } from '#layers/core/server/db/client'
+import { users } from '#layers/auth/server/db/schema'
 // Relative imports on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
 import { boardAppliedBatches, boardCards } from '../db/schema'
 import type { Card } from '../../shared/card'
 import type { BoardSummary } from '../../shared/domain'
 import type { OpsResult } from '../../shared/ops'
-import type { BoardRepository, CardWrite, StoredCard } from '../domain/ports'
+import type { BoardRepository, CardWrite, CommitOutcome, StoredCard } from '../domain/ports'
 
 type Row = typeof boardCards.$inferSelect
 
@@ -67,8 +68,71 @@ const errorText = (error: unknown) =>
 /** Rows per INSERT, well under SQLite's limit on bound variables. */
 const INSERT_CHUNK = 100
 
+/** Ids per lookup, under the same limit. */
+const LOOKUP_CHUNK = 500
+
+/**
+ * The rows in an order where every board and column a row points at, when it is in the same
+ * list, comes before it: chunked inserts then never reference a row of a later statement.
+ */
+const parentsFirst = (rows: ReadonlyArray<typeof boardCards.$inferInsert>) => {
+  const byId = new Map(rows.map(row => [row.id, row]))
+  const ordered: Array<typeof boardCards.$inferInsert> = []
+  const seen = new Set<string>()
+  const visit = (row: typeof boardCards.$inferInsert) => {
+    if (seen.has(row.id)) {
+      return
+    }
+    seen.add(row.id)
+    for (const parent of [row.boardId, row.columnId]) {
+      const found = parent ? byId.get(parent) : undefined
+      if (found) {
+        visit(found)
+      }
+    }
+    ordered.push(row)
+  }
+  rows.forEach(visit)
+  return ordered
+}
+
 export function createBoardRepository(db: Db): BoardRepository {
   const inWorkspace = (workspaceId: string, ...conditions: Array<SQL | undefined>) => and(eq(boardCards.workspaceId, workspaceId), ...conditions)
+
+  /** Which of these card ids exist (in any workspace: the foreign keys are global). */
+  const existing = async (ids: ReadonlyArray<string>) => {
+    const found = new Set<string>()
+    for (let i = 0; i < ids.length; i += LOOKUP_CHUNK) {
+      for (const row of await db.select({ id: boardCards.id }).from(boardCards).where(inArray(boardCards.id, ids.slice(i, i + LOOKUP_CHUNK)))) {
+        found.add(row.id)
+      }
+    }
+    return found
+  }
+
+  /**
+   * A commit hit a foreign key and nothing was saved: find what is missing. A board or column
+   * the batch points at (and does not create itself) first, then the acting member's account;
+   * otherwise something else it points at (a project).
+   */
+  const whatIsGone = async (writes: ReadonlyArray<CardWrite>, actorId: string | undefined): Promise<CommitOutcome> => {
+    const created = new Set(writes.filter(w => w.isNew).map(w => w.row.card.id))
+    const wanted = writes.flatMap(w => [w.row.card.boardId, w.row.card.columnId])
+      .flatMap((id): Array<string> => (id !== null && !created.has(id) ? [id] : []))
+    const present = await existing([...new Set(wanted)])
+    const missing = wanted.find(id => !present.has(id))
+    if (missing !== undefined) {
+      return { missing }
+    }
+    const makers = new Set([...(actorId === undefined ? [] : [actorId]), ...writes.filter(w => w.isNew && w.row.createdBy !== null).map(w => w.row.createdBy!)])
+    for (const maker of makers) {
+      const [row] = await db.select({ id: users.id }).from(users).where(eq(users.id, maker)).limit(1)
+      if (!row) {
+        return 'actorGone'
+      }
+    }
+    return 'gone'
+  }
 
   return {
     async find(workspaceId, id) {
@@ -116,9 +180,10 @@ export function createBoardRepository(db: Db): BoardRepository {
     },
 
     async commit(workspaceId, writes: CardWrite[], batch) {
-      // New cards first, parents before children (the order they were first put in), so
-      // the self-references hold at each statement; then the changes to the others.
-      const inserts = writes.filter(w => w.isNew).map(w => toInsert(workspaceId, w.row))
+      // New cards first, every board and column before the cards that point at it (whatever
+      // the order they were put in), so the self-references hold at each statement; then the
+      // changes to the others.
+      const inserts = parentsFirst(writes.filter(w => w.isNew).map(w => toInsert(workspaceId, w.row)))
       const statements: Array<BatchItem<'sqlite'>> = []
       for (let i = 0; i < inserts.length; i += INSERT_CHUNK) {
         statements.push(db.insert(boardCards).values(inserts.slice(i, i + INSERT_CHUNK)))
@@ -145,7 +210,7 @@ export function createBoardRepository(db: Db): BoardRepository {
           return { conflict: taken[0]?.id ?? inserts[0]!.id }
         }
         if (/FOREIGN KEY constraint failed/i.test(text)) {
-          return 'gone'
+          return await whatIsGone(writes, batch?.actorId)
         }
         throw error
       }

@@ -34,9 +34,22 @@ const midpoint = (a: string, b: string | null): string => {
   return DIGITS[digitA]! + midpoint(a.slice(1), null)
 }
 
-/** A key strictly between `before` and `after` (either may be null = open end). */
-export const keyBetween = (before: string | null, after: string | null): string =>
-  midpoint(before ?? '', after)
+/** Whether `key` is an order key: base-62 digits only, at least one, and no trailing zero. */
+export const isOrderKey = (key: string): boolean =>
+  key.length > 0 && key.slice(-1) !== ZERO && [...key].every(c => DIGITS.includes(c))
+
+/**
+ * A key strictly between `before` and `after` (either may be null = open end). Never throws:
+ * stored keys that break the rules (a trailing zero, `before` not below `after`) get a key
+ * right after `before` instead, so one bad key cannot lock a column.
+ */
+export const keyBetween = (before: string | null, after: string | null): string => {
+  try {
+    return midpoint(before ?? '', after)
+  } catch {
+    return `${before ?? ''}V`
+  }
+}
 
 /** Sort helper for anything with an `order` key. */
 export const byOrder = <T extends { readonly order: string }>(a: T, b: T) =>

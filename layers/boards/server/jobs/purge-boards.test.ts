@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Clock, Effect, Fiber, Layer } from 'effect'
+import { Cause, Clock, Effect, Exit, Fiber, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 import { clockAt } from '#layers/core/server/clock'
 import { effectPort } from '#layers/core/server/db/port'
@@ -71,6 +71,21 @@ describe('purgeBoards', () => {
     // The next run is still on the hour, not retried at once.
     expect(cards).toEqual([0, HOUR].map(now => now - TRASH_DAYS * DAY))
     expect(error).toHaveBeenCalledWith('[knbun] purging the boards trash failed', expect.stringContaining('database is locked'))
+  })
+})
+
+describe('R3-002: purgeBoardsOnce and interruption', () => {
+  it('interrupted inside the run, propagates the interruption and does not log \'purging the boards trash failed\'', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const interrupting = Layer.merge(Layer.succeed(Boards, Boards.of({
+      purgeTrashedBefore: () => Effect.interrupt,
+      pruneBatchesBefore: () => Effect.succeed(0)
+    } as unknown as Boards['Service'])), BoardWriteLockLive)
+
+    const exit = await Effect.runPromiseExit(purgeBoardsOnce.pipe(Effect.provide(interrupting), Effect.provideService(Clock.Clock, clockAt(() => 0))))
+
+    expect(error).not.toHaveBeenCalledWith('[knbun] purging the boards trash failed', expect.anything())
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
   })
 })
 

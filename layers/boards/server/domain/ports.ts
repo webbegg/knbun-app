@@ -1,5 +1,6 @@
 import { Context } from 'effect'
 import type { Effect } from 'effect'
+import type { NotFound } from '#layers/core/shared/errors'
 import type { Effectful } from '#layers/core/server/db/port'
 import type { Card } from '../../shared/card'
 import type { ContentCodecShape } from '../../shared/codec'
@@ -33,8 +34,12 @@ export interface BatchRecord {
   appliedAt: number
 }
 
-/** `conflict`: a new card's id exists already (in any workspace). `gone`: something it points at is gone. */
-export type CommitOutcome = 'ok' | 'gone' | { conflict: string }
+/**
+ * `conflict`: a new card's id exists already (in any workspace). `missing`: the board or column
+ * with this id, which the batch points at, is gone. `actorGone`: the acting member's account is
+ * gone. `gone`: some other reference is gone (a project).
+ */
+export type CommitOutcome = 'ok' | 'gone' | 'actorGone' | { conflict: string } | { missing: string }
 
 /**
  * Cards and applied batches. Every method but the two purges is for one workspace: a card of
@@ -64,7 +69,7 @@ export class Boards extends Context.Service<Boards, Effectful<BoardRepository>>(
 
 /**
  * The cards of one workspace, as the ops code reads and writes them. Storage failures are
- * defects. `transaction` holds every `put` and `setProject` of its effect back and saves them,
+ * defects. `transaction` holds every `put` of its effect back and saves them,
  * with the batch record, in one commit when the effect succeeds; when it fails nothing is
  * written. Reads inside it see what it holds. A nested `transaction` joins the outer one.
  */
@@ -84,12 +89,16 @@ export class CardStore extends Context.Service<CardStore, {
   readonly createdBy: (id: CardId) => Effect.Effect<string | null | undefined>
   /**
    * Insert or replace. A new card takes its board's project and the actor as creator;
-   * `projectId` only matters for a new top-level board.
+   * `projectId` only matters for a new top-level board. A card whose `boardId` changes to a
+   * board under a root of another project takes that project, with everything below it
+   * (trashed cards included).
    */
   readonly put: (card: Card, options?: { readonly projectId?: string | null }) => Effect.Effect<void>
-  /** Sets the project of these cards (a moved subtree). */
-  readonly setProject: (ids: ReadonlyArray<CardId>, projectId: string | null) => Effect.Effect<void>
-  readonly transaction: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E | IdConflict | CardNotFound, R>
+  /**
+   * `IdConflict`: a new id exists already. `CardNotFound`: a board or column the batch points at is gone.
+   * `NotFound`: the acting member's account is gone (answered as a non-member is).
+   */
+  readonly transaction: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E | IdConflict | CardNotFound | NotFound, R>
 }>()('knbun/boards/CardStore') {}
 
 /**

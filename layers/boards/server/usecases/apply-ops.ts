@@ -3,7 +3,8 @@ import { Conflict, Forbidden } from '#layers/core/shared/errors'
 import { type Card, type CardOf, contentSchemas, type LineEnd, type NewCard } from '../../shared/card'
 import type { CardId } from '../../shared/ids'
 import type { CardPatch, Destination, Op, OpsResult } from '../../shared/ops'
-import { byOrder, keyBetween } from '../../shared/order'
+import { CARD_COLOR_MAX, NOTE_DOC_JSON_MAX } from '../../shared/limits'
+import { byOrder, isOrderKey, keyBetween } from '../../shared/order'
 import { type CardConflict, CardNotFound, CyclicMove, IdConflict, InvalidOp, RevisionConflict } from '../domain/errors'
 import { AppliedBatches, BoardActor, BoardsLimits, CardStore, ContentCodec } from '../domain/ports'
 import { boardHeight, isTrashed, nearestLiveBoard, requireBoard, requireCard, subtree } from './tree'
@@ -21,6 +22,14 @@ const decodeContent = Effect.fn('boards.decodeContent')(function* (type: Card['t
     const input = yield* Schema.decodeUnknownEffect(NoteInput)(raw).pipe(
       Effect.mapError(e => new InvalidOp({ reason: `Invalid note content: ${e.message}` }))
     )
+    // The plain text can be short while attributes and marks carry megabytes.
+    const size = yield* Effect.try({
+      try: () => JSON.stringify(input.doc)?.length ?? 0,
+      catch: () => new InvalidOp({ reason: 'Invalid note content: the document is not JSON' })
+    })
+    if (size > NOTE_DOC_JSON_MAX) {
+      return yield* new InvalidOp({ reason: `A note document holds at most ${NOTE_DOC_JSON_MAX} characters` })
+    }
     const projections = yield* Effect.try({
       try: () => ({ markdown: codec.toMarkdown(input.doc), text: codec.toText(input.doc) }),
       catch: () => new InvalidOp({ reason: 'Invalid note content: the document is not a note' })
@@ -38,6 +47,16 @@ const decodeContent = Effect.fn('boards.decodeContent')(function* (type: Card['t
   }
   return content
 })
+
+/** A card's color is at most CARD_COLOR_MAX characters. */
+const requireColor = (color: string | null | undefined) =>
+  color != null && color.length > CARD_COLOR_MAX
+    ? Effect.fail(new InvalidOp({ reason: `A color is at most ${CARD_COLOR_MAX} characters` }))
+    : Effect.void
+
+/** A client-supplied order key must be a valid key (the stored ones are what later appends read). */
+const requireOrderKey = (order: string) =>
+  isOrderKey(order) ? Effect.void : Effect.fail(new InvalidOp({ reason: `Invalid order key: ${JSON.stringify(order).slice(0, 80)}` }))
 
 /** A live column on `boardId` that can take `card` as a child. */
 const requireColumn = Effect.fn('boards.requireColumn')(function* (columnId: CardId, boardId: CardId, cardType: Card['type']) {
@@ -211,6 +230,7 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
       if (!input.boardId) {
         return yield* new InvalidOp({ reason: 'A card needs a board' })
       }
+      yield* requireColor(input.color)
       const { path } = yield* requireBoard(input.boardId)
       if (input.type === 'board' && path.length + 1 > limits.maxBoardDepth) {
         return yield* new InvalidOp({ reason: `Boards nest at most ${limits.maxBoardDepth} levels deep` })
@@ -218,6 +238,9 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
       let order = ''
       if (input.columnId !== null) {
         yield* requireColumn(input.columnId, input.boardId, input.type)
+        if (input.order) {
+          yield* requireOrderKey(input.order)
+        }
         order = input.order || (yield* appendKey(input.columnId, input.id))
       }
       const content = yield* decodeContent(input.type, input.content)
@@ -228,6 +251,7 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
     const update = Effect.fn('boards.applyOps.update')(function* (id: CardId, set: CardPatch) {
       const card = yield* requireCard(id)
       const { content, ...geometry } = set
+      yield* requireColor(set.color)
       const next = { ...card, ...geometry } as Card
       if (content !== undefined) {
         (next as { content: unknown }).content = yield* decodeContent(card.type, content)
@@ -265,6 +289,9 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
       let order = ''
       if (to.columnId !== null) {
         yield* requireColumn(to.columnId, to.boardId, card.type)
+        if (to.order !== undefined) {
+          yield* requireOrderKey(to.order)
+        }
         order = to.order ?? (yield* appendKey(to.columnId, card.id))
       }
       if (card.boardId !== null && card.boardId !== to.boardId && card.type !== 'line') {
@@ -283,11 +310,7 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
         }
       }
       // Under a root of another project, the card and everything below it, the trash
-      // included, take that project.
-      const project = yield* store.projectOf(to.boardId)
-      if (project !== undefined && project !== (yield* store.projectOf(card.id))) {
-        yield* store.setProject([card.id, ...(yield* subtree(card)).map(c => c.id)], project)
-      }
+      // included, take that project: the store's `put` does it for any card that changes board.
     })
 
     const trash = Effect.fn('boards.applyOps.delete')(function* (id: CardId) {
@@ -334,10 +357,10 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
         }
       }
       yield* write(restored, card)
-      if (relocated) {
-        const project = yield* store.projectOf(restored.boardId!)
-        if (project !== undefined && project !== (yield* store.projectOf(card.id))) {
-          yield* store.setProject([card.id, ...(yield* subtree(card)).map(c => c.id)], project)
+      if (relocated && card.type === 'column') {
+        // The column's children go where it goes (as `move` does); the store gives them its project.
+        for (const child of yield* store.listByColumn(card.id)) {
+          yield* write({ ...child, boardId: restored.boardId } as Card, child)
         }
       }
       yield* noteInnerBoards(card)

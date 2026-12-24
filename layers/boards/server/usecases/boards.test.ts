@@ -6,12 +6,13 @@ import { createProjectRepository } from '#layers/projects/server/infrastructure/
 import { createProjectUpdateRepository } from '#layers/projects/server/infrastructure/project-update-repository'
 import { createProjectMilestoneRepository } from '#layers/projects/server/infrastructure/project-milestone-repository'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
-import { newCard } from '../../shared/defaults'
+import { users } from '#layers/auth/server/db/schema'
+import { newCard, newLine } from '../../shared/defaults'
 import type { CardId } from '../../shared/ids'
 import { boardAppliedBatches, boardCards } from '../db/schema'
 import { BoardWriteLock } from '../domain/ports'
 import { createBoardRepository } from '../infrastructure/board-repository'
-import { createBoard, getBoard, listBoards, purgeBoards, run } from './testing'
+import { applyBoardOps, createBoard, getBoard, listBoards, purgeBoards, run } from './testing'
 import { boardsWorld } from './fixture'
 import type { BoardsWorld } from './fixture'
 
@@ -727,5 +728,212 @@ describe('purge (S6)', () => {
       expect(restore.reason).toMatchObject({ _tag: 'CardNotFound' })
       expect(stored).toBeUndefined()
     }
+  })
+})
+
+// Regression tests for the P1 verify/review findings (B1, B2, R3-001, R4-001, R1-001, R4-002).
+
+const projectDepsOf = (world: BoardsWorld) => ({
+  projects: createProjectRepository(world.db),
+  updates: createProjectUpdateRepository(world.db),
+  milestones: createProjectMilestoneRepository(world.db),
+  workspaces: createWorkspaceRepository(world.db),
+  events: { publish: () => {} }
+})
+
+describe('B1: a line carried along by a cross-project move takes the target project (S4, S6, D17)', () => {
+  it('moving notes a and b with the line a→b from a Launch board to a Site board stores the line with Site, and it survives deleting Launch', async () => {
+    const launch = await w.board('mia', { projectId: w.launchId })
+    const site = await w.board('mia', { projectId: w.siteId })
+    const a = await w.make(launch, 'note', { x: 0, y: 0 })
+    const b = await w.make(launch, 'note', { x: 600, y: 0 })
+    const line = newLine(launch, { _tag: 'card', id: a.id }, { _tag: 'card', id: b.id })
+    await w.ops('mia', 'acme', [{ _tag: 'create', card: line }])
+
+    await w.ops('mia', 'acme', [
+      { _tag: 'move', id: a.id, rev: 1, to: { boardId: site, columnId: null } },
+      { _tag: 'move', id: b.id, rev: 1, to: { boardId: site, columnId: null } }
+    ])
+
+    expect((await w.get(line.id)).boardId).toBe(site)
+    expect(await projectOf(line.id)).toBe(w.siteId)
+
+    await deleteProject(projectDepsOf(w), 'ana', 'acme', w.launchId)
+
+    expect(await w.stored(line.id)).toBeDefined()
+  })
+})
+
+describe('B2: one batch creating a card, over 100 others, then a board or column, and moving the card into it (S4)', () => {
+  const fillers = (board: CardId) => Array.from({ length: 120 }, () => ({ _tag: 'create' as const, card: newCard('note', { boardId: board }) }))
+
+  it('applies: E created on H, 120 filler notes, board B created on H, E moved into B (rev 0)', async () => {
+    const h = await w.board()
+    const e = newCard('note', { boardId: h })
+    const b = newCard('board', { boardId: h })
+
+    await w.ops('mia', 'acme', [
+      { _tag: 'create', card: e },
+      ...fillers(h),
+      { _tag: 'create', card: b },
+      { _tag: 'move', id: e.id, rev: 0, to: { boardId: b.id, columnId: null } }
+    ])
+
+    expect(await w.get(e.id)).toMatchObject({ boardId: b.id, rev: 1 })
+    expect((await getBoard(w.deps, 'mia', 'acme', b.id)).cards.map(c => c.id)).toEqual([e.id])
+  })
+
+  it('applies: E created on H, 120 filler notes, column C created on H, E moved into C (rev 0)', async () => {
+    const h = await w.board()
+    const e = newCard('note', { boardId: h })
+    const c = newCard('column', { boardId: h })
+
+    await w.ops('mia', 'acme', [
+      { _tag: 'create', card: e },
+      ...fillers(h),
+      { _tag: 'create', card: c },
+      { _tag: 'move', id: e.id, rev: 0, to: { boardId: h, columnId: c.id } }
+    ])
+
+    expect(await w.get(e.id)).toMatchObject({ boardId: h, columnId: c.id, rev: 1 })
+  })
+})
+
+describe('R3-001: a trashed column restored onto the nearest live board takes its children along (S6)', () => {
+  it('the column\'s children move to the live board and show in its view under the column', async () => {
+    const top = await w.board()
+    const nested = await w.make(top, 'board')
+    const column = await w.make(nested.id, 'column')
+    const child = await w.make(nested.id, 'note', { columnId: column.id })
+    await w.ops('mia', 'acme', [{ _tag: 'delete', id: column.id, rev: 1 }])
+    await w.ops('mia', 'acme', [{ _tag: 'delete', id: nested.id, rev: 1 }])
+
+    await w.ops('mia', 'acme', [{ _tag: 'restore', id: column.id, rev: 2 }])
+
+    expect(await w.get(column.id)).toMatchObject({ boardId: top, deletedAt: null })
+    expect(await w.get(child.id)).toMatchObject({ boardId: top, columnId: column.id })
+    const view = await getBoard(w.deps, 'mia', 'acme', top)
+    expect(view.cards.find(c => c.id === child.id)).toMatchObject({ columnId: column.id })
+  })
+})
+
+describe('R4-001: a client-supplied column order that is not a valid order key (S4)', () => {
+  it('a create into a column with order "a0" (trailing zero) is refused with InvalidOp, writing nothing', async () => {
+    const board = await w.board()
+    const column = await w.make(board, 'column')
+    const before = await w.snapshot()
+
+    await expect(w.ops('mia', 'acme', [{ _tag: 'create', card: newCard('note', { boardId: board, columnId: column.id, order: 'a0' }) }]))
+      .rejects.toMatchObject({ _tag: 'InvalidOp' })
+    expect(await w.snapshot()).toEqual(before)
+  })
+
+  it('a move into a column with order "a0" (trailing zero) is refused with InvalidOp', async () => {
+    const board = await w.board()
+    const column = await w.make(board, 'column')
+    const note = await w.make(board, 'note')
+
+    await expect(w.ops('mia', 'acme', [{ _tag: 'move', id: note.id, rev: 1, to: { boardId: board, columnId: column.id, order: 'a0' } }]))
+      .rejects.toMatchObject({ _tag: 'InvalidOp' })
+  })
+
+  it('a create with order "a0" does not break later appends to that column', async () => {
+    const board = await w.board()
+    const column = await w.make(board, 'column')
+    await w.ops('mia', 'acme', [{ _tag: 'create', card: newCard('note', { boardId: board, columnId: column.id, order: 'a0' }) }]).catch(() => undefined)
+
+    const appended = newCard('note', { boardId: board, columnId: column.id })
+    await expect(w.ops('mia', 'acme', [{ _tag: 'create', card: appended }])).resolves.toBeDefined()
+  })
+
+  it('a move with order "a0" does not break later appends to that column', async () => {
+    const board = await w.board()
+    const column = await w.make(board, 'column')
+    const note = await w.make(board, 'note')
+    await w.ops('mia', 'acme', [{ _tag: 'move', id: note.id, rev: 1, to: { boardId: board, columnId: column.id, order: 'a0' } }]).catch(() => undefined)
+
+    await expect(w.ops('mia', 'acme', [{ _tag: 'create', card: newCard('note', { boardId: board, columnId: column.id }) }])).resolves.toBeDefined()
+  })
+})
+
+describe('R1-001: stored content and fields have size bounds (D14 style)', () => {
+  const huge = (n: number) => 'x'.repeat(n)
+  const refused = async (op: Parameters<BoardsWorld['ops']>[2][number]) => {
+    const before = await w.snapshot()
+    await expect(w.ops('mia', 'acme', [op])).rejects.toMatchObject({ _tag: 'InvalidOp' })
+    expect(await w.snapshot()).toEqual(before)
+  }
+
+  it('refuses a note whose doc JSON is over 1 000 000 chars serialized, though its plain text is short (bloat in attrs)', async () => {
+    const board = await w.board()
+    const note = await w.make(board, 'note')
+    const doc = { type: 'doc', content: [{ type: 'paragraph', attrs: { junk: huge(1_000_001) }, content: [{ type: 'text', text: 'hi' }] }] }
+    expect(JSON.stringify(doc).length).toBeGreaterThan(1_000_000)
+
+    await refused({ _tag: 'update', id: note.id, rev: 1, set: { content: { doc } } })
+  })
+
+  it('refuses a note whose doc JSON is over 1 000 000 chars serialized through a link mark href, though its plain text is short', async () => {
+    const board = await w.board()
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hi', marks: [{ type: 'link', attrs: { href: `https://example.com/${huge(1_000_001)}` } }] }] }] }
+
+    await refused({ _tag: 'create', card: newCard('note', { boardId: board, content: { doc } as never }) })
+  })
+
+  it('refuses a board title over 500 chars', async () => {
+    const board = await w.board()
+    await refused({ _tag: 'create', card: newCard('board', { boardId: board, content: { title: huge(501) } }) })
+  })
+
+  it('refuses a column title over 500 chars', async () => {
+    const board = await w.board()
+    await refused({ _tag: 'create', card: newCard('column', { boardId: board, content: { title: huge(501) } }) })
+  })
+
+  it('refuses a todo title over 500 chars', async () => {
+    const board = await w.board()
+    await refused({ _tag: 'create', card: newCard('todo', { boardId: board, content: { title: huge(501) } }) })
+  })
+
+  it('refuses a todo item text over 2 000 chars', async () => {
+    const board = await w.board()
+    await refused({ _tag: 'create', card: newCard('todo', { boardId: board, content: { items: [{ id: 'i1', text: huge(2_001), done: false }] } }) })
+  })
+
+  it('refuses a card color over 32 chars, on create and on update', async () => {
+    const board = await w.board()
+    const note = await w.make(board, 'note')
+    await refused({ _tag: 'create', card: { ...newCard('note', { boardId: board }), color: huge(33) } })
+    await refused({ _tag: 'update', id: note.id, rev: 1, set: { color: huge(33) } })
+  })
+
+  it('accepts the caps themselves: titles of 500, todo item text of 2 000, color of 32 chars', async () => {
+    const board = await w.board()
+    await w.ops('mia', 'acme', [
+      { _tag: 'create', card: newCard('board', { boardId: board, content: { title: huge(500) } }) },
+      { _tag: 'create', card: newCard('column', { boardId: board, content: { title: huge(500) } }) },
+      { _tag: 'create', card: { ...newCard('todo', { boardId: board, content: { title: huge(500), items: [{ id: 'i1', text: huge(2_000), done: false }] } }), color: huge(32) } }
+    ])
+  })
+})
+
+describe('R4-002: a foreign-key failure at commit is answered for what is really missing', () => {
+  it('the actor\'s user row deleted mid-request is not answered as CardNotFound naming an unrelated card', async () => {
+    const board = await w.board()
+    const real = createWorkspaceRepository(w.db)
+    // Deterministic "mid-request": the membership check passes, then the actor's account goes.
+    const workspaces = { ...real, findMembership: async (slug: string, userId: string) => {
+      const membership = await real.findMembership(slug, userId)
+      await w.db.delete(users).where(eq(users.id, userId))
+      return membership
+    } }
+    const deps = { ...w.deps, workspaces }
+    const first = newCard('note', { boardId: board })
+
+    const failure = await applyBoardOps(deps, 'zed', 'acme', { ops: [{ _tag: 'create', card: first }, { _tag: 'create', card: newCard('note', { boardId: board }) }] })
+      .catch((error: unknown) => error)
+
+    expect(await w.stored(first.id)).toBeUndefined()
+    expect(failure).not.toMatchObject({ _tag: 'CardNotFound' })
   })
 })

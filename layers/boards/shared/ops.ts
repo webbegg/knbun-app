@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { NewCard } from './card'
+import { CardColor, NewCard } from './card'
 import { CardId } from './ids'
 
 /**
@@ -15,7 +15,7 @@ export const CardPatch = Schema.Struct({
   w: Schema.optionalKey(Schema.Finite),
   h: Schema.optionalKey(Schema.Finite),
   z: Schema.optionalKey(Schema.Finite),
-  color: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  color: Schema.optionalKey(Schema.NullOr(CardColor)),
   /** Full replacement, validated against the card's type. Notes: only `doc` is needed. */
   content: Schema.optionalKey(Schema.Unknown)
 })

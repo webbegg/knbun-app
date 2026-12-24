@@ -8,6 +8,16 @@ export const NOTE_TEXT_MAX = 100_000
 export const TODO_ITEMS_MAX = 500
 /** A top-level board is level 1. */
 export const BOARD_DEPTH_MAX = 10
+/** Characters of a note's TipTap document, serialized as JSON (its plain text may be short while attributes are not). */
+export const NOTE_DOC_JSON_MAX = 1_000_000
+/** Characters of a board, column or to-do title. */
+export const CARD_TITLE_MAX = 500
+/** Characters of one to-do item's text. */
+export const TODO_ITEM_TEXT_MAX = 2_000
+/** Characters of a card's color. */
+export const CARD_COLOR_MAX = 32
+/** Characters of a line's label. */
+export const LINE_LABEL_MAX = 500
 
 export interface BoardsLimitValues {
   readonly maxCardsPerWorkspace: number

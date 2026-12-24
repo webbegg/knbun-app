@@ -1,5 +1,6 @@
 import { Context, Effect } from 'effect'
 import type { Card } from '../../shared/card'
+import { NotFound } from '#layers/core/shared/errors'
 import { CardNotFound, IdConflict } from '../domain/errors'
 import type { AppliedBatches, BatchRecord, BoardRepository, CardStore, StoredCard } from '../domain/ports'
 
@@ -51,15 +52,22 @@ export function makeBoardStores(repository: BoardRepository, workspaceId: string
     if (outcome === 'ok') {
       return
     }
-    // Something it points at went meanwhile (a project or board deleted): none of it was saved.
+    // Something it points at went meanwhile: none of it was saved. Say what it was.
     if (outcome === 'gone') {
       return yield* new CardNotFound({ id: writes[0]?.row.card.id ?? '' })
+    }
+    if (outcome === 'actorGone') {
+      // As a non-member is answered: the member's account is gone.
+      return yield* new NotFound({ message: 'Workspace not found' })
+    }
+    if ('missing' in outcome) {
+      return yield* new CardNotFound({ id: outcome.missing })
     }
     return yield* new IdConflict({ id: outcome.conflict })
   })
 
-  const transaction = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | IdConflict | CardNotFound, R> =>
-    Effect.flatMap(BatchOverlay, (outer): Effect.Effect<A, E | IdConflict | CardNotFound, R> => {
+  const transaction = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | IdConflict | CardNotFound | NotFound, R> =>
+    Effect.flatMap(BatchOverlay, (outer): Effect.Effect<A, E | IdConflict | CardNotFound | NotFound, R> => {
       if (outer !== undefined) {
         return self
       }
@@ -75,6 +83,35 @@ export function makeBoardStores(repository: BoardRepository, workspaceId: string
     Effect.flatMap(BatchOverlay, overlay => overlay !== undefined
       ? use(overlay)
       : Effect.orDie(transaction(Effect.flatMap(BatchOverlay, held => use(held!)))))
+
+  /** Sets the project of these cards in the batch (a moved subtree). */
+  const assignProject = Effect.fn('boards.assignProject')(function* (overlay: Overlay, ids: ReadonlyArray<string>, projectId: string | null) {
+    for (const id of ids) {
+      yield* remember(overlay, id)
+      const current = overlay.rows.get(id) ?? overlay.before.get(id)
+      if (current) {
+        overlay.rows.set(id, { ...current, projectId })
+      }
+    }
+  })
+
+  /** Everything below a card as the batch sees it: a board's cards, a column's children, and so on down (trashed ones too). */
+  const below = Effect.fn('boards.below')(function* (root: Card) {
+    const found = new Map<string, Card>()
+    const queue = [root]
+    for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+      const children = next.type === 'board'
+        ? yield* cards.listByBoard(next.id)
+        : next.type === 'column' ? yield* cards.listByColumn(next.id) : []
+      for (const child of children) {
+        if (child.id !== root.id && !found.has(child.id)) {
+          found.set(child.id, child)
+          queue.push(child)
+        }
+      }
+    }
+    return [...found.values()]
+  })
 
   /** The cards of the database that match, with the batch's own cards over them. */
   const listing = (matches: (card: Card) => boolean, load: () => Promise<StoredCard[]>): Effect.Effect<ReadonlyArray<Card>> =>
@@ -109,18 +146,21 @@ export function makeBoardStores(repository: BoardRepository, workspaceId: string
       yield* remember(overlay, card.id)
       const previous = overlay.rows.get(card.id) ?? overlay.before.get(card.id)
       // A new card is of its board's project, made by the actor; a top-level board gets its project from its maker.
-      const projectId = previous
+      let projectId = previous
         ? previous.projectId
         : card.boardId === null ? options?.projectId ?? null : (yield* read(card.boardId))?.projectId ?? null
-      overlay.rows.set(card.id, { card, projectId, createdBy: previous ? previous.createdBy : actorId })
-    })),
-    setProject: (ids, projectId) => holding(Effect.fn('boards.setProject')(function* (overlay) {
-      for (const id of ids) {
-        yield* remember(overlay, id)
-        const current = overlay.rows.get(id) ?? overlay.before.get(id)
-        if (current) {
-          overlay.rows.set(id, { ...current, projectId })
+      // A card that changes board takes the project of the root it lands under, with everything below it.
+      let moved = false
+      if (previous && card.boardId !== null && card.boardId !== previous.card.boardId) {
+        const target = (yield* read(card.boardId))?.projectId
+        if (target !== undefined && target !== previous.projectId) {
+          projectId = target
+          moved = true
         }
+      }
+      overlay.rows.set(card.id, { card, projectId, createdBy: previous ? previous.createdBy : actorId })
+      if (moved) {
+        yield* assignProject(overlay, (yield* below(card)).map(c => c.id), projectId)
       }
     })),
     transaction
