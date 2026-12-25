@@ -169,9 +169,10 @@ describe('the evaluation kind (M4 S4, D23)', () => {
 })
 
 describe('the coding kind (M6 S1, S3)', () => {
-  it('is a session kind whose knbun tools are M3\'s without create_doc', () => {
+  it('is a session kind whose knbun tools are M3\'s without create_doc and add_card', () => {
     expect(SESSION_KINDS).toContain('coding')
-    expect([...CODING_SESSION_TOOLS]).toEqual(SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc'))
+    expect([...CODING_SESSION_TOOLS]).toEqual(SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc' && name !== 'add_card'))
+    expect(CODING_SESSION_TOOLS).toContain('read_board')
     expect(CODING_SESSION_TOOLS).toContain('post_session_activity')
     expect(CODING_SESSION_TOOLS).toContain('attach_artifact')
     expect(serverSessionTools('coding')).toBe(CODING_SESSION_TOOLS)

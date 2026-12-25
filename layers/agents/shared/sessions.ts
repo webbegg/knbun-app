@@ -40,13 +40,15 @@ export const SESSION_OUTCOMES = ['success', 'failed'] as const
 export type SessionOutcome = typeof SESSION_OUTCOMES[number]
 
 /**
- * The knbun tools a server session may call (M3 D4): reads, its own session tools and one
- * write, `create_doc`. Both the SDK allowlist and /mcp enforce it.
+ * The knbun tools a server session may call (M3 D4): reads, its own session tools and two
+ * additive writes, `create_doc` and `add_card` (boards phase 2 D10). Both the SDK allowlist and
+ * /mcp enforce it.
  */
 export const SERVER_SESSION_TOOLS = [
   'get_workspace', 'get_issue', 'list_issues', 'get_project', 'get_briefing', 'list_docs', 'get_doc', 'search_docs',
+  'list_boards', 'read_board', 'search_cards',
   'get_session_context', 'post_session_activity', 'attach_artifact',
-  'create_doc'
+  'create_doc', 'add_card'
 ] as const
 
 /**
@@ -63,10 +65,10 @@ export const EVALUATION_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'search_ideas'
 export const RESEARCH_SESSION_TOOLS = [...SERVER_SESSION_TOOLS, 'propose_description'] as const
 
 /**
- * A coding session (M6 S3) gets M3's list without `create_doc`: its output is a diff a person
- * reviews, not documents. It keeps `post_session_activity` and `attach_artifact`.
+ * A coding session (M6 S3) gets M3's list without `create_doc` and `add_card`: its output is a
+ * diff a person reviews, not documents or cards. It keeps `post_session_activity` and `attach_artifact`.
  */
-export const CODING_SESSION_TOOLS = SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc')
+export const CODING_SESSION_TOOLS = SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc' && name !== 'add_card')
 
 /** The knbun tools a server session of `kind` may call: the runner's allowlist and /mcp's scope both read it. */
 export function serverSessionTools(kind: ServerSessionKind): readonly string[] {

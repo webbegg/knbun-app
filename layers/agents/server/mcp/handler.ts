@@ -203,7 +203,9 @@ export async function outOfScopeCall(request: Request, kind: ServerSessionKind):
     return null
   }
   const id = (body as { id?: unknown }).id
-  const text = `The tool ${toolName(body) ?? '(unnamed)'} is not available to knbun's own agent. It may read, report on its session, attach artifacts and create documents.`
+  const writes = [allowed.has('create_doc') ? 'create documents' : null, allowed.has('add_card') ? 'add cards to boards' : null].filter(w => w !== null)
+  const may = writes.length === 0 ? 'read, report on its session and attach artifacts' : `read, report on its session, attach artifacts, ${writes.join(' and ')}`
+  const text = `The tool ${toolName(body) ?? '(unnamed)'} is not available to knbun's own agent. It may ${may}.`
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, result: { content: [{ type: 'text', text }], isError: true } }), {
     status: 200,
     headers: { 'content-type': 'application/json' }

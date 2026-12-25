@@ -27,11 +27,12 @@ describe('SESSION_TOOL_NAMES', () => {
 })
 
 describe('SERVER_SESSION_TOOLS (M3 D4)', () => {
-  it('names only tools /mcp has, and no write but create_doc', () => {
+  it('names only tools /mcp has, and no write but create_doc and add_card (boards phase 2 D10)', () => {
     const all = Object.keys(AllTools.tools)
     expect(SERVER_SESSION_TOOLS.every(name => all.includes(name))).toBe(true)
     expect(SERVER_SESSION_TOOLS).not.toContain('complete_session')
-    expect(SERVER_SESSION_TOOLS.filter(name => !/^(get|list|search)_/.test(name)).sort()).toEqual(['attach_artifact', 'create_doc', 'post_session_activity'])
+    // read_board reads.
+    expect(SERVER_SESSION_TOOLS.filter(name => !/^(get|list|search|read)_/.test(name)).sort()).toEqual(['add_card', 'attach_artifact', 'create_doc', 'post_session_activity'])
   })
 })
 
@@ -39,13 +40,14 @@ describe('per-kind tool lists (M4 S4, D23)', () => {
   it('pins both lists: M3\'s, and an evaluation\'s with the idea tools (S9\'s two reply tools included)', () => {
     expect([...SERVER_SESSION_TOOLS]).toEqual([
       'get_workspace', 'get_issue', 'list_issues', 'get_project', 'get_briefing', 'list_docs', 'get_doc', 'search_docs',
-      'get_session_context', 'post_session_activity', 'attach_artifact', 'create_doc'
+      'list_boards', 'read_board', 'search_cards',
+      'get_session_context', 'post_session_activity', 'attach_artifact', 'create_doc', 'add_card'
     ])
     expect([...EVALUATION_SESSION_TOOLS]).toEqual([...SERVER_SESSION_TOOLS, 'search_ideas', 'submit_proposals', 'revise_proposal', 'settle_proposal'])
     expect(serverSessionTools('chat')).toEqual(SERVER_SESSION_TOOLS)
     expect(serverSessionTools('research')).toEqual([...SERVER_SESSION_TOOLS, 'propose_description'])
     expect(serverSessionTools('evaluation')).toEqual(EVALUATION_SESSION_TOOLS)
-    expect(serverSessionTools('coding')).toEqual(SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc'))
+    expect(serverSessionTools('coding')).toEqual(SERVER_SESSION_TOOLS.filter(name => name !== 'create_doc' && name !== 'add_card'))
   })
 
   it('names only tools /mcp has, and never capture_idea', () => {
@@ -58,6 +60,15 @@ describe('per-kind tool lists (M4 S4, D23)', () => {
   const call = (name: string) => new Request('http://localhost/mcp', {
     method: 'POST',
     body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: {} } })
+  })
+
+  it('outOfScopeCall names the writes the session kind has (boards phase 2 review)', async () => {
+    const refusal = async (kind: Parameters<typeof outOfScopeCall>[1]) => JSON.parse(await (await outOfScopeCall(call('update_issue'), kind))!.text()).result.content[0].text as string
+    expect(await refusal('chat')).toContain('create documents and add cards to boards')
+    const coding = await refusal('coding')
+    expect(coding).not.toContain('create documents')
+    expect(coding).not.toContain('add cards')
+    expect(coding).toContain('read, report on its session and attach artifacts')
   })
 
   it('outOfScopeCall accepts the idea tools for an evaluation token, not for a chat or research one', async () => {

@@ -11,6 +11,8 @@ import type { WorkspaceShell } from '#layers/workspace/shared/types'
 import { listDocs } from '#layers/docs/server/usecases/docs'
 import { effectiveGuidance } from '#layers/docs/shared/domain'
 import type { DocSummary } from '#layers/docs/shared/domain'
+import { boardBacklinks, listBoards } from '#layers/boards/server/usecases/boards'
+import { asDomainFailures } from '#layers/boards/server/usecases/errors'
 import { renderBriefing } from '../../shared/briefing'
 import type { BriefingData, BriefingIssueTarget, BriefingProject, BriefingProjectTarget } from '../../shared/briefing'
 import { createVocabulary } from '../mcp/vocabulary'
@@ -66,7 +68,7 @@ const issueTarget = Effect.fn('briefing.issue')(function* (userId: string, slug:
     })),
     project: issue.projectId ? projectFacts(shell, issue.projectId) : null
   }
-  return { target, projectId: target.project ? issue.projectId : null }
+  return { target, projectId: target.project ? issue.projectId : null, issueId: issue.id as string | null }
 })
 
 const projectTarget = Effect.fn('briefing.project')(function* (userId: string, slug: string, shell: WorkspaceShell, projectId: string) {
@@ -95,7 +97,7 @@ const projectTarget = Effect.fn('briefing.project')(function* (userId: string, s
       latestUpdate: latest ? { health: health(latest.health), body: latest.body } : null
     }
   }
-  return { target, projectId }
+  return { target, projectId, issueId: null as string | null }
 })
 
 /**
@@ -110,15 +112,20 @@ export const briefingFor = Effect.fn('briefing.for')(function* (
   { sessionId = null }: { sessionId?: string | null } = {}
 ) {
   const shell = yield* getWorkspaceShell(userId, slug)
-  const { target: briefingTarget, projectId } = 'issue' in target
+  const { target: briefingTarget, projectId, issueId } = 'issue' in target
     ? yield* issueTarget(userId, slug, shell, target.issue)
     : yield* projectTarget(userId, slug, shell, target.projectId)
   const { documents, guidance } = yield* scopeDocs(userId, slug, projectId)
+  // Phase 2 S7: the scope's boards, as documents fall back to the workspace's; an issue's backlinks.
+  const boards = yield* asDomainFailures(listBoards(userId, slug, { projectId }))
+  const backlinks = issueId === null ? [] : yield* asDomainFailures(boardBacklinks(userId, slug, 'issue', issueId))
   const data: BriefingData = {
     workspace: shell.workspace.name,
     target: briefingTarget,
     guidance,
     documents: docRefs(documents),
+    boards: boards.map(b => ({ id: b.id, title: b.title })),
+    backlinks,
     sessionId
   }
   return renderBriefing(data)
