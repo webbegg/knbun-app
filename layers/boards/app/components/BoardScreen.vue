@@ -5,12 +5,16 @@ import type { CardId } from '#layers/boards/shared/ids'
 import type { CanvasController, CanvasOptions } from '#layers/boards/app/engine/controller'
 import { openingViewport, type Viewport } from '#layers/boards/app/engine/viewport'
 import { CARD_DRAG_TYPE } from '#layers/boards/app/utils/card-registry'
+import type { RefSearchHit } from '#layers/boards/shared/refs'
+import { BoardRefsKey, useBoardRefs } from '#layers/boards/app/composables/useBoardRefs'
+import { BoardPromoteKey, useBoardPromote } from '#layers/boards/app/composables/useBoardPromote'
+import { refDisplay, refKeyOf } from '#layers/boards/app/utils/ref-display'
 
 /** One board: breadcrumb, tool rail and the canvas, with its changes synced as optimistic batches. */
 const props = defineProps<{ boardId: CardId }>()
 const { slug, data: shell } = useCurrentWorkspace()
 const toast = useToast()
-const { status, offline, load, retry, board, path, model, sync, cards } = useBoard(props.boardId)
+const { status, offline, load, retry, board, path, model, sync, cards, state } = useBoard(props.boardId)
 // The top-level board says which project the whole tree belongs to.
 const { data: topBoards } = useBoardsQuery(slug)
 const project = computed(() => {
@@ -22,6 +26,27 @@ const project = computed(() => {
 const cardCount = computed(() => cards.value.filter(c => c.type !== 'line').length)
 const canvasRef = useTemplateRef<{ canvas: CanvasController }>('canvasRef')
 const canvas = () => canvasRef.value?.canvas
+
+// Phase 2: ref cards resolve their targets in one query; notes can become documents.
+const refs = useBoardRefs(slug, cards)
+provide(BoardRefsKey, refs)
+provide(BoardPromoteKey, useBoardPromote({
+  slug: () => slug.value,
+  projectId: () => (topBoards.value === undefined ? undefined : (project.value?.id ?? null)),
+  sync,
+  offline: () => offline.value,
+  version: () => state.value,
+  canvas
+}))
+const pickingRef = ref(false)
+/** Places a ref to the picked item in the middle of the view. */
+const addRef = (hit: RefSearchHit) => {
+  const c = canvas()
+  if (!c) return
+  const { w, h } = DEFAULT_SIZE.ref
+  const spot = c.freeSpot(w, h, c.viewportCenter())
+  c.createCards([newCard('ref', { boardId: props.boardId, x: spot.x, y: spot.y, z: c.nextZ(), content: { kind: hit.kind, targetId: hit.id } })])
+}
 
 useHead({ title: () => board.value?.content.title ?? 'Board' })
 
@@ -67,7 +92,10 @@ const options: CanvasOptions = {
   },
   onOpen: (card, c) => {
     if (card.type === 'board') void open(card.id)
-    else c.startEditing(card.id)
+    else if (card.type === 'ref') {
+      const to = refDisplay(slug.value, card.content, refs.value?.get(refKeyOf(card.content))).to
+      if (to) void navigateTo(to)
+    } else c.startEditing(card.id)
   },
   onSpringLoad: async (target, ids, c) => {
     // Hovering a tile or breadcrumb for 1s opens it with the dragged cards inside.
@@ -175,7 +203,14 @@ const renameBoard = (title: string) => {
 
     <template #body>
       <div class="flex min-h-0 flex-1">
-        <BoardToolRail @create="onRailCreate" />
+        <BoardToolRail
+          @create="onRailCreate"
+          @reference="pickingRef = true"
+        />
+        <BoardRefPicker
+          v-model:open="pickingRef"
+          @pick="addRef"
+        />
         <main class="relative min-w-0 flex-1">
           <BoardCanvas
             v-if="status === 'ready'"

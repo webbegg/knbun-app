@@ -5,7 +5,9 @@ import { boardsDeleteWarning } from '#layers/boards/app/utils/board-project-exte
 import { registerProjectDeleteWarning, registerProjectSection } from '#layers/workspace/app/utils/project-extensions'
 import { boardsToRefresh, type BoardsStaleness } from '#layers/boards/app/utils/board-refresh'
 import { openBoardSyncs } from '#layers/boards/app/utils/sync-registry'
-import { registerLiveHandler } from '#layers/core/app/utils/live'
+import { registerIssueChangeListener, registerLiveHandler, registerLiveListener } from '#layers/core/app/utils/live'
+import type { LiveChange } from '#layers/core/shared/realtime'
+import { refsStaleOn } from '#layers/boards/app/utils/ref-display'
 
 /**
  * Puts Boards in the sidebar, the command palette and the project page (S7), and keeps boards
@@ -30,6 +32,15 @@ export default defineNuxtPlugin({
       onChange: (change, slug) => refresh(change, slug),
       onResync: slug => refresh({ scope: 'resync' }, slug)
     })
+    // Ref cards show their issue, document or idea live (phase 2 D12); workspace changes reach
+    // them through the boards root above. docs and ideas keep their own handlers: these listen.
+    const refsStale = (scope: LiveChange['scope'], slug: string) => {
+      if (refsStaleOn(scope)) void queryCache.invalidateQueries({ key: boardKeys.refsAll(slug) })
+    }
+    const refsResync = (slug: string) => void queryCache.invalidateQueries({ key: boardKeys.refsAll(slug) })
+    registerIssueChangeListener('boards', { onChange: (_, slug) => refsStale('issue', slug), onResync: refsResync })
+    registerLiveListener('boards-refs', 'docs', { onChange: (change, slug) => refsStale(change.scope, slug), onResync: refsResync })
+    registerLiveListener('boards-refs', 'ideas', { onChange: (change, slug) => refsStale(change.scope, slug) })
     registerSidebarLink(BOARDS_SIDEBAR_LINK)
     registerProjectSection({ id: 'boards', order: BOARDS_PROJECT_SECTION_ORDER, component: defineAsyncComponent(() => import('../components/BoardProjectSection.vue')) })
     registerProjectDeleteWarning('boards', boardsDeleteWarning(async (slug, projectId) =>

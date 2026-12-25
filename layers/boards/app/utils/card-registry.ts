@@ -14,7 +14,7 @@ export const CARD_COLORS: ReadonlyArray<{ readonly name: string, readonly value:
 export const CHROMELESS: ReadonlySet<CardType> = new Set<CardType>(['board', 'column'])
 
 /** Types with a width resize handle. */
-export const RESIZABLE: ReadonlySet<CardType> = new Set<CardType>(['note', 'column', 'todo'])
+export const RESIZABLE: ReadonlySet<CardType> = new Set<CardType>(['note', 'column', 'todo', 'ref'])
 
 /** The drag data type of a tool rail item dropped on the canvas (its value is the card type). */
 export const CARD_DRAG_TYPE = 'application/x-knbun-board-card'

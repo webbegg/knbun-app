@@ -14,9 +14,17 @@ export interface LiveHandler<C extends OtherChange = OtherChange> {
 /** A registry of handlers for the scopes other layers own (e.g. `docs`), on the tab's one stream. */
 export function createLiveHandlers() {
   const handlers = new Map<OtherChange['scope'], LiveHandler>()
+  /** Extra listeners per scope, by id: called after the owning handler, never replacing it. */
+  const listeners = new Map<OtherChange['scope'], Map<string, LiveHandler>>()
   return {
     register<S extends OtherChange['scope']>(scope: S, handler: LiveHandler<Extract<OtherChange, { scope: S }>>) {
       handlers.set(scope, handler as LiveHandler)
+    },
+    /** Adds (or, by the same id, replaces) a listener on a scope another layer owns. */
+    listen<S extends OtherChange['scope']>(id: string, scope: S, listener: LiveHandler<Extract<OtherChange, { scope: S }>>) {
+      const forScope = listeners.get(scope) ?? new Map<string, LiveHandler>()
+      forScope.set(id, listener as LiveHandler)
+      listeners.set(scope, forScope)
     },
     /**
      * Hands a change of another layer's scope to its handler (an unregistered one is
@@ -26,12 +34,21 @@ export function createLiveHandlers() {
       if (ISSUE_STREAM_SCOPES.has(change.scope)) {
         return false
       }
-      handlers.get(change.scope as OtherChange['scope'])?.onChange(change as OtherChange, slug)
+      const scope = change.scope as OtherChange['scope']
+      handlers.get(scope)?.onChange(change as OtherChange, slug)
+      for (const listener of listeners.get(scope)?.values() ?? []) {
+        listener.onChange(change as OtherChange, slug)
+      }
       return true
     },
     resync(slug: string) {
       for (const handler of handlers.values()) {
         handler.onResync?.(slug)
+      }
+      for (const forScope of listeners.values()) {
+        for (const listener of forScope.values()) {
+          listener.onResync?.(slug)
+        }
       }
     }
   }
@@ -45,6 +62,11 @@ const live = createLiveHandlers()
  * `useIssueLiveUpdates`), never a second EventSource. Call from a plugin.
  */
 export const registerLiveHandler = live.register
+/**
+ * Lets a layer hear another layer's scope (e.g. boards refreshing ref cards on `docs`) without
+ * taking over its handler. Call from a plugin; the same id replaces its earlier listener.
+ */
+export const registerLiveListener = live.listen
 /** For the stream: hands a change to its layer's handler; true when the issue code should skip it. */
 export const dispatchLiveChange = live.dispatch
 export const resyncLiveHandlers = live.resync

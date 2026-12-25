@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import type { Card, NewCard } from '#layers/boards/shared/card'
+import type { Card, CardOf, NewCard } from '#layers/boards/shared/card'
 import { makeCardId } from '#layers/boards/shared/ids'
 import { CanvasKey } from '#layers/boards/app/engine/controller'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { CARD_COLORS } from '#layers/boards/app/utils/card-registry'
+import { BoardPromoteKey } from '#layers/boards/app/composables/useBoardPromote'
 
-/** The ⋯ hover menu: color, duplicate, delete. */
+/** The ⋯ hover menu: color, duplicate, promote a note (phase 2 S9), delete. */
 const props = defineProps<{ card: Card }>()
 const canvas = inject(CanvasKey)!
+const promoter = inject(BoardPromoteKey, null)
 
 const setColor = (color: string | null) =>
   canvas.apply([{ _tag: 'update', id: props.card.id, rev: props.card.rev, set: { color } }])
@@ -36,7 +38,10 @@ const items = computed<DropdownMenuItem[][]>(() => [
         onSelect: () => setColor(c.value)
       }))
     },
-    { label: 'Duplicate', icon: 'i-lucide-copy', kbd: ['alt', 'drag'], onSelect: duplicate }
+    { label: 'Duplicate', icon: 'i-lucide-copy', kbd: ['alt', 'drag'], onSelect: duplicate },
+    ...promoter && props.card.type === 'note' && promoter.offered(props.card)
+      ? [{ label: 'Promote to document', icon: 'i-lucide-file-up', onSelect: () => void promoter.promote(props.card as CardOf<'note'>) }]
+      : []
   ],
   [{ label: 'Move to trash', icon: 'i-lucide-trash-2', color: 'error', kbd: ['delete'], onSelect: remove }]
 ])
