@@ -1,9 +1,9 @@
 import type { InjectionKey, MaybeRefOrGetter, Ref } from 'vue'
 import type { Card } from '#layers/boards/shared/card'
-import { formatRefTargets, REF_TARGETS_MAX } from '#layers/boards/shared/refs'
+import { formatRefTargets } from '#layers/boards/shared/refs'
 import type { ResolvedRef } from '#layers/boards/shared/refs'
 import { boardKeys } from '#layers/boards/app/composables/useBoards'
-import { refKeyOf, refTargetsOf } from '#layers/boards/app/utils/ref-display'
+import { refTargetsOf, resolveAllRefs } from '#layers/boards/app/utils/ref-display'
 
 /** What the open board's ref cards point at, by `kind:targetId`; undefined while loading. */
 export const BoardRefsKey: InjectionKey<Readonly<Ref<ReadonlyMap<string, ResolvedRef> | undefined>>> = Symbol('knbun:board-refs')
@@ -19,14 +19,9 @@ export function useBoardRefs(slug: MaybeRefOrGetter<string>, cards: MaybeRefOrGe
   const { data } = useQuery({
     key: () => boardKeys.refs(toValue(slug), key.value),
     enabled: () => targets.value.length > 0,
-    query: async () => {
-      const all = targets.value
-      const answers: ResolvedRef[] = []
-      for (let i = 0; i < all.length; i += REF_TARGETS_MAX) {
-        answers.push(...await api.boards.refs({ params: { slug: toValue(slug) }, query: { targets: formatRefTargets(all.slice(i, i + REF_TARGETS_MAX)) } }))
-      }
-      return new Map(answers.map(r => [refKeyOf(r), r]))
-    },
+    query: () => resolveAllRefs(targets.value, chunk => api.boards.refs({ params: { slug: toValue(slug) }, query: { targets: chunk } })),
+    // Adding or removing a ref changes the key: the other cards keep showing their targets meanwhile.
+    placeholderData: (previous: ReadonlyMap<string, ResolvedRef> | undefined) => previous,
     refetchOnWindowFocus: false
   })
   return data

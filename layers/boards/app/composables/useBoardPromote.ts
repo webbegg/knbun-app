@@ -2,7 +2,7 @@ import type { InjectionKey } from 'vue'
 import type { Card, CardOf } from '#layers/boards/shared/card'
 import type { CanvasController } from '#layers/boards/app/engine/controller'
 import type { BoardSync } from '#layers/boards/app/utils/sync'
-import { canPromote, promoteOps, promoteOutcome, promoteTitle } from '#layers/boards/app/utils/promote'
+import { canPromote, runPromote } from '#layers/boards/app/utils/promote'
 
 /** "Promote to document" for the open board's note cards (phase 2 S9, D13). */
 export interface BoardPromoter {
@@ -24,11 +24,7 @@ interface PromoteContext {
   readonly canvas: () => CanvasController | undefined
 }
 
-/**
- * Creates the document in the board's project (or the workspace) with the note's Markdown,
- * then replaces the note with a ref to it in one canvas batch, so undo brings the note back.
- * A refused batch keeps the note; the document stays and the toast links to it.
- */
+/** Wires runPromote (utils/promote.ts) to the docs API, the canvas and the sync, and says how it went. */
 export function useBoardPromote(context: PromoteContext): BoardPromoter {
   const api = useApiClient()
   const toast = useToast()
@@ -42,38 +38,39 @@ export function useBoardPromote(context: PromoteContext): BoardPromoter {
 
   const promote = async (card: CardOf<'note'>) => {
     const c = context.canvas()
-    if (!c || !offered(card)) {
-      toast.add({ title: 'Can\'t promote right now', description: 'Wait until your changes are saved and you\'re online.', color: 'warning', icon: 'i-lucide-cloud-off' })
-      return
-    }
     const slug = context.slug()
-    let documentId: string
-    try {
-      const doc = await api.docs.create({
-        params: { slug },
-        payload: { title: promoteTitle(card.content.text), body: card.content.markdown, kind: 'note', projectId: context.projectId() ?? null }
-      })
-      documentId = doc.id
-    } catch (cause) {
-      const description = (cause as { data?: { statusMessage?: string } }).data?.statusMessage
-      toast.add({ title: 'Couldn\'t create the document', description, color: 'error', icon: 'i-lucide-circle-alert' })
-      return
-    }
-    // The note as the board holds it now: the create may have taken a moment.
-    const note = context.sync.cards.find((x): x is CardOf<'note'> => x.id === card.id && x.type === 'note')
-    if (!note) {
-      toast.add({ title: 'The note is gone', description: 'The document was kept.', color: 'warning', icon: 'i-lucide-file-text', actions: [{ label: 'Open document', to: `/${slug}/doc/${documentId}` }] })
-      return
-    }
-    const { ref, ops } = promoteOps(note, documentId, context.sync.cards)
-    c.apply(ops)
-    c.select([ref.id])
-    await context.sync.flush()
-    const outcome = promoteOutcome(context.sync.cards, note.id, ref.id, slug, documentId)
-    if (outcome.done) {
-      toast.add({ title: 'Promoted to a document', color: 'success', icon: 'i-lucide-file-text', actions: [{ label: 'Open document', to: `/${slug}/doc/${documentId}` }] })
-    } else {
-      toast.add({ title: 'The note was kept', description: 'The board didn\'t take the change, but the document was created.', color: 'warning', icon: 'i-lucide-file-text', actions: [{ label: 'Open document', to: outcome.documentTo }] })
+    const result = await runPromote({
+      slug,
+      projectId: context.projectId() ?? null,
+      offered: () => c !== undefined && offered(card),
+      createDoc: payload => api.docs.create({ params: { slug }, payload }),
+      cards: () => context.sync.cards,
+      apply: ops => c?.apply(ops),
+      flush: () => context.sync.flush(),
+      pending: () => context.sync.pending
+    }, card)
+    const open = (to: string) => [{ label: 'Open document', to }]
+    switch (result.kind) {
+      case 'notOffered':
+        toast.add({ title: 'Can\'t promote right now', description: 'Wait until your changes are saved and you\'re online.', color: 'warning', icon: 'i-lucide-cloud-off' })
+        break
+      case 'createFailed':
+        toast.add({ title: 'Couldn\'t create the document', description: result.message, color: 'error', icon: 'i-lucide-circle-alert' })
+        break
+      case 'noteGone':
+        toast.add({ title: 'The note is gone', description: 'The document was kept.', color: 'warning', icon: 'i-lucide-file-text', actions: open(result.documentTo) })
+        break
+      case 'done':
+        c?.select([result.refId])
+        toast.add({ title: 'Promoted to a document', color: 'success', icon: 'i-lucide-file-text', actions: open(result.documentTo) })
+        break
+      case 'waiting':
+        c?.select([result.refId])
+        toast.add({ title: 'Document created', description: 'The board will be saved when the server is reachable.', color: 'info', icon: 'i-lucide-cloud-off', actions: open(result.documentTo) })
+        break
+      case 'noteKept':
+        toast.add({ title: 'The note was kept', description: 'The board didn\'t take the change, but the document was created.', color: 'warning', icon: 'i-lucide-file-text', actions: open(result.documentTo) })
+        break
     }
   }
 

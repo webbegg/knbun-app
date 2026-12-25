@@ -49,13 +49,72 @@ export function promoteOps(note: CardOf<'note'>, documentId: string, cards: Read
   return { ref, ops: [{ _tag: 'create', card: ref }, ...lineMoves, { _tag: 'delete', id: note.id, rev: note.rev }] }
 }
 
-export type PromoteOutcome = { done: true } | { done: false, noteKept: true, documentTo: string }
+export type PromoteOutcome
+  = | { done: true }
+    | { done: false, waiting: true, documentTo: string }
+    | { done: false, noteKept: true, documentTo: string }
 
-/** After the batch was flushed: done when the ref stands, else refused (the document is kept). */
-export function promoteOutcome(cards: ReadonlyArray<Card>, noteId: CardId, refId: CardId, slug: string, documentId: string): PromoteOutcome {
+const docPath = (slug: string, documentId: string) => `/${slug}/doc/${documentId}`
+
+/**
+ * After the batch was flushed: waiting while it is still queued (a flush returns once a send
+ * fails transiently, and the cards are only optimistic then), done when the ref stands, else
+ * refused (the sync put the note back; the document is kept).
+ */
+export function promoteOutcome(cards: ReadonlyArray<Card>, noteId: CardId, refId: CardId, slug: string, documentId: string, pending: boolean): PromoteOutcome {
+  if (pending) {
+    return { done: false, waiting: true, documentTo: docPath(slug, documentId) }
+  }
   const ids = new Set(cards.map(c => c.id))
   if (ids.has(refId) && !ids.has(noteId)) {
     return { done: true }
   }
-  return { done: false, noteKept: true, documentTo: `/${slug}/doc/${documentId}` }
+  return { done: false, noteKept: true, documentTo: docPath(slug, documentId) }
+}
+
+/** What runPromote needs from the board screen: the docs API, the canvas and the sync. */
+export interface PromotePorts {
+  readonly slug: string
+  /** The board tree's project, null for the workspace. */
+  readonly projectId: string | null
+  readonly offered: () => boolean
+  readonly createDoc: (input: { title: string, body: string, kind: 'note', projectId: string | null }) => Promise<{ id: string }>
+  /** The board's cards now. */
+  readonly cards: () => ReadonlyArray<Card>
+  /** Applies on the canvas, as one undo step. */
+  readonly apply: (ops: ReadonlyArray<Op>) => void
+  readonly flush: () => Promise<void>
+  /** The sync still holds unsent or unconfirmed changes. */
+  readonly pending: () => boolean
+}
+
+export type PromoteResult
+  = | { kind: 'notOffered' }
+    | { kind: 'createFailed', message: string | undefined }
+    | { kind: 'noteGone', documentTo: string }
+    | { kind: 'done' | 'waiting' | 'noteKept', documentTo: string, refId: CardId }
+
+/** Promote's steps (D13): the document first, then one batch replacing the note, then the outcome. */
+export async function runPromote(ports: PromotePorts, card: CardOf<'note'>): Promise<PromoteResult> {
+  if (!ports.offered()) {
+    return { kind: 'notOffered' }
+  }
+  let documentId: string
+  try {
+    documentId = (await ports.createDoc({ title: promoteTitle(card.content.text), body: card.content.markdown, kind: 'note', projectId: ports.projectId })).id
+  } catch (cause) {
+    return { kind: 'createFailed', message: (cause as { data?: { statusMessage?: string } } | null)?.data?.statusMessage }
+  }
+  const documentTo = docPath(ports.slug, documentId)
+  // The note as the board holds it now: the create may have taken a moment.
+  const note = ports.cards().find((c): c is CardOf<'note'> => c.id === card.id && c.type === 'note')
+  if (!note) {
+    return { kind: 'noteGone', documentTo }
+  }
+  const { ref, ops } = promoteOps(note, documentId, ports.cards())
+  ports.apply(ops)
+  await ports.flush()
+  const outcome = promoteOutcome(ports.cards(), note.id, ref.id, ports.slug, documentId, ports.pending())
+  const kind = outcome.done ? 'done' : 'waiting' in outcome ? 'waiting' : 'noteKept'
+  return { kind, documentTo, refId: ref.id }
 }

@@ -3,7 +3,8 @@ import type { Card, CardOf } from '#layers/boards/shared/card'
 import { DEFAULT_SIZE, newCard, newLine } from '#layers/boards/shared/defaults'
 import type { CardId } from '#layers/boards/shared/ids'
 import { DOC_TITLE_MAX } from '#layers/docs/shared/domain'
-import { canPromote, promoteOps, promoteOutcome, promoteTitle } from './promote'
+import { canPromote, promoteOps, promoteOutcome, promoteTitle, runPromote } from './promote'
+import type { PromotePorts } from './promote'
 
 // Phase 2 S9, D13: "Promote to document" on a note.
 
@@ -63,11 +64,92 @@ describe('canPromote (S9)', () => {
 describe('promoteOutcome (S9)', () => {
   it('is done when the ref is on the board and the note gone', () => {
     const { ref } = promoteOps(note, 'doc-1', [note])
-    expect(promoteOutcome([stored(ref, 1)], note.id, ref.id, 'acme', 'doc-1')).toEqual({ done: true })
+    expect(promoteOutcome([stored(ref, 1)], note.id, ref.id, 'acme', 'doc-1', false)).toEqual({ done: true })
+  })
+
+  it('is waiting, not refused, while the batch is still queued (offline after the flush) (review R3-002)', () => {
+    const { ref } = promoteOps(note, 'doc-1', [note])
+    expect(promoteOutcome([stored(ref, 1)], note.id, ref.id, 'acme', 'doc-1', true)).toEqual({ done: false, waiting: true, documentTo: '/acme/doc/doc-1' })
   })
 
   it('keeps the note and links the document when the batch was refused', () => {
     const { ref } = promoteOps(note, 'doc-1', [note])
-    expect(promoteOutcome([note], note.id, ref.id, 'acme', 'doc-1')).toEqual({ done: false, noteKept: true, documentTo: '/acme/doc/doc-1' })
+    expect(promoteOutcome([note], note.id, ref.id, 'acme', 'doc-1', false)).toEqual({ done: false, noteKept: true, documentTo: '/acme/doc/doc-1' })
+  })
+})
+
+describe('runPromote (S9, D13, review R3-005)', () => {
+  const world = (over: Partial<PromotePorts> = {}) => {
+    let cards: Card[] = [note]
+    const calls: string[] = []
+    const ports: PromotePorts = {
+      slug: 'acme',
+      projectId: 'p1',
+      offered: () => true,
+      createDoc: async (input) => {
+        calls.push(`create ${input.title} ${input.kind} ${input.projectId}`)
+        return { id: 'doc-1' }
+      },
+      cards: () => cards,
+      apply: (ops) => {
+        calls.push(`apply ${ops.map(o => o._tag).join(',')}`)
+        const removed = new Set(ops.flatMap(o => (o._tag === 'delete' ? [o.id] : [])))
+        cards = [...cards.filter(c => !removed.has(c.id)), ...ops.flatMap(o => (o._tag === 'create' ? [stored(o.card as Card, 1)] : []))]
+      },
+      flush: async () => {
+        calls.push('flush')
+      },
+      pending: () => false,
+      ...over
+    }
+    return { ports, calls, setCards: (next: Card[]) => (cards = next) }
+  }
+
+  it('creates the document in the board\'s project with the note\'s Markdown, then replaces the note in one batch', async () => {
+    const { ports, calls } = world()
+    const result = await runPromote(ports, note)
+    expect(calls).toEqual(['create Login plan note p1', 'apply create,delete', 'flush'])
+    expect(result).toMatchObject({ kind: 'done', documentTo: '/acme/doc/doc-1' })
+  })
+
+  it('does nothing when not offered', async () => {
+    const { ports, calls } = world({ offered: () => false })
+    expect(await runPromote(ports, note)).toEqual({ kind: 'notOffered' })
+    expect(calls).toEqual([])
+  })
+
+  it('reports a document the server refused, touching no card', async () => {
+    const refused = Object.assign(new Error('x'), { data: { statusMessage: 'Too long' } })
+    const { ports, calls } = world({ createDoc: () => Promise.reject(refused) })
+    expect(await runPromote(ports, note)).toEqual({ kind: 'createFailed', message: 'Too long' })
+    expect(calls).toEqual([])
+  })
+
+  it('keeps the document when the note went away meanwhile', async () => {
+    const w = world()
+    const ports = { ...w.ports, createDoc: async () => {
+      w.setCards([])
+      return { id: 'doc-1' }
+    } }
+    expect(await runPromote(ports, note)).toEqual({ kind: 'noteGone', documentTo: '/acme/doc/doc-1' })
+  })
+
+  it('says the note was kept when the board refused the batch', async () => {
+    const w = world()
+    const ports = { ...w.ports, flush: async () => {
+      w.setCards([note])
+    } }
+    expect(await runPromote(ports, note)).toMatchObject({ kind: 'noteKept', documentTo: '/acme/doc/doc-1' })
+  })
+
+  it('says it is waiting when the batch is still queued after the flush', async () => {
+    const { ports } = world({ pending: () => true })
+    expect(await runPromote(ports, note)).toMatchObject({ kind: 'waiting', documentTo: '/acme/doc/doc-1' })
+  })
+
+  it('makes a workspace-level document for a board outside any project', async () => {
+    const { ports, calls } = world({ projectId: null })
+    await runPromote(ports, note)
+    expect(calls[0]).toBe('create Login plan note null')
   })
 })

@@ -24,15 +24,26 @@ describe('live handlers', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('calls listeners after the owning handler, never replacing it (boards phase 2 D12)', () => {
+  it('calls the owning handler and a listener once each, the owner first (boards phase 2 D12)', () => {
     const live = createLiveHandlers()
     const calls: string[] = []
-    live.register('docs', { onChange: () => calls.push('owner') })
-    live.listen('boards-refs', 'docs', { onChange: () => calls.push('listener') })
-    live.listen('boards-refs', 'docs', { onChange: () => calls.push('listener again') })
+    live.register('docs', { onChange: () => calls.push('owner'), onResync: () => calls.push('owner resync') })
+    live.listen('boards-refs', 'docs', { onChange: () => calls.push('listener'), onResync: () => calls.push('listener resync') })
 
     live.dispatch({ scope: 'docs', documentId: 'd1', projectId: null }, 'acme')
-    expect(calls).toEqual(['owner', 'listener again'])
+    expect(calls).toEqual(['owner', 'listener'])
+    live.resync('acme')
+    expect(calls).toEqual(['owner', 'listener', 'owner resync', 'listener resync'])
+  })
+
+  it('replaces a listener registered again under the same id (a plugin set up twice)', () => {
+    const live = createLiveHandlers()
+    const calls: string[] = []
+    live.listen('boards-refs', 'docs', { onChange: () => calls.push('first') })
+    live.listen('boards-refs', 'docs', { onChange: () => calls.push('second') })
+
+    live.dispatch({ scope: 'docs', documentId: 'd1', projectId: null }, 'acme')
+    expect(calls).toEqual(['second'])
   })
 
   it('calls a listener on a scope no handler owns, and on resync', () => {
