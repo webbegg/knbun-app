@@ -7,6 +7,8 @@ import type { User } from '#layers/auth/shared/session'
 import { users } from '#layers/auth/server/db/schema'
 import { createWorkspaceRepository } from '#layers/workspace/server/infrastructure/workspace-repository'
 import { createWorkspace } from '#layers/workspace/server/usecases/testing'
+import { newCard } from '#layers/boards/shared/defaults'
+import type { CardId } from '#layers/boards/shared/ids'
 import { briefingFor } from './briefing'
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
@@ -82,6 +84,37 @@ describe('briefingFor (S1)', () => {
     expect(text).toContain('Latest update (At risk)')
     expect(text).toContain('Email provider is late.')
     expect(text).toContain('Launch rules')
+  })
+
+  it('lists the project\'s boards and the boards referencing the issue, live ones only (phase 2 S7)', async () => {
+    const issue = await post('/teams/ACM/issues', { title: 'Write the welcome email', projectId })
+    const launchBoard = await post('/boards', { title: 'Launch board', projectId })
+    await post('/boards', { title: 'Workspace brain' })
+    const brain = await post('/boards', { title: 'Brain' })
+    const trashedHome = await post('/boards', { title: 'Old board' })
+    const inner = newCard('board', { boardId: trashedHome.id as CardId, content: { title: 'Gone inner', icon: null } })
+    await post('/boards/ops', { ops: [
+      { _tag: 'create', card: newCard('ref', { boardId: brain.id as CardId, content: { kind: 'issue', targetId: issue.id } }) },
+      { _tag: 'create', card: inner },
+      { _tag: 'create', card: newCard('ref', { boardId: inner.id, content: { kind: 'issue', targetId: issue.id } }) }
+    ] })
+    await post('/boards/ops', { ops: [{ _tag: 'delete', id: inner.id, rev: 1 }] })
+
+    const text = await brief('ana', { issue: issue.identifier })
+    expect(text).toContain('## Boards')
+    expect(text).toContain(`- Launch board (id: ${launchBoard.id})`)
+    expect(text).not.toContain('Workspace brain')
+    expect(text).toContain(`- Brain (id: ${brain.id})`)
+    expect(text).not.toContain('Gone inner')
+  })
+
+  it('gives a project-less issue the workspace-level boards', async () => {
+    const issue = await post('/teams/ACM/issues', { title: 'Tidy up' })
+    await post('/boards', { title: 'Launch board', projectId })
+    await post('/boards', { title: 'Workspace brain' })
+    const text = await brief('ana', { issue: issue.identifier })
+    expect(text).toContain('Workspace brain')
+    expect(text).not.toContain('Launch board')
   })
 
   it('names the session tools when given a session', async () => {

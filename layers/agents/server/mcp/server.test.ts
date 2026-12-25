@@ -63,13 +63,13 @@ describe('knbun MCP server', () => {
     client = await connectMcp(app.mcp, token)
   })
 
-  it('offers the issue and document tools, with their titles and hints', async () => {
+  it('offers the issue, document and board tools, with their titles and hints', async () => {
     const tools = await client.listTools()
 
     expect(tools.map(t => t.name).sort()).toEqual([
-      'add_comment', 'attach_artifact', 'capture_idea', 'complete_session', 'create_doc', 'create_issue', 'delete_issue', 'get_briefing', 'get_doc', 'get_issue', 'get_project',
-      'get_session_context', 'get_workspace', 'list_docs', 'list_issues', 'next_task', 'post_project_update', 'post_session_activity', 'propose_description', 'restore_issue', 'revise_proposal', 'search_docs',
-      'search_ideas', 'settle_proposal', 'submit_proposals', 'update_doc', 'update_issue'
+      'add_card', 'add_comment', 'attach_artifact', 'capture_idea', 'complete_session', 'create_doc', 'create_issue', 'delete_issue', 'get_briefing', 'get_doc', 'get_issue', 'get_project',
+      'get_session_context', 'get_workspace', 'list_boards', 'list_docs', 'list_issues', 'next_task', 'post_project_update', 'post_session_activity', 'propose_description', 'read_board', 'restore_issue', 'revise_proposal',
+      'search_cards', 'search_docs', 'search_ideas', 'settle_proposal', 'submit_proposals', 'update_doc', 'update_issue'
     ])
     const hints = Object.fromEntries(tools.map(t => [t.name, t.annotations]))
     expect(hints.get_workspace).toMatchObject({ title: 'Workspace overview', readOnlyHint: true, destructiveHint: false })
@@ -77,6 +77,8 @@ describe('knbun MCP server', () => {
     expect(hints.update_issue).toMatchObject({ readOnlyHint: false, idempotentHint: true })
     expect(hints.create_issue).toMatchObject({ readOnlyHint: false, idempotentHint: false })
     expect(hints.get_briefing).toMatchObject({ title: 'Briefing', readOnlyHint: true })
+    expect(hints.read_board).toMatchObject({ title: 'Read a board', readOnlyHint: true })
+    expect(hints.add_card).toMatchObject({ readOnlyHint: false, idempotentHint: false })
     // The whole contract agents read (descriptions, argument schemas, hints). Checked against the
     // MCP SDK's tools/list on main when it moved: the same but for explicit default hints and
     // `anyOf` instead of `type: [string, null]` for nullable arguments.

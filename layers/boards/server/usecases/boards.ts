@@ -1,10 +1,12 @@
 import { Cause, Clock, Effect, Exit } from 'effect'
-import { NotFound } from '#layers/core/shared/errors'
+import { Invalid, NotFound } from '#layers/core/shared/errors'
 import { LiveUpdates } from '#layers/core/server/realtime/live-updates'
 import { Workspaces } from '#layers/workspace/server/domain/ports'
 import { Projects } from '#layers/projects/server/domain/ports'
 import { canDeleteProjects } from '#layers/projects/shared/projects'
-import type { Card, CardOf } from '../../shared/card'
+import type { Card, CardOf, RefKind } from '../../shared/card'
+import { boardMarkdown } from '../../shared/board-markdown'
+import { newCard } from '../../shared/defaults'
 import { DEFAULT_BOARD_TITLE } from '../../shared/domain'
 import type { BoardFilter, BoardSummary, BoardView, NewBoardInput } from '../../shared/domain'
 import { makeCardId } from '../../shared/ids'
@@ -12,7 +14,7 @@ import type { CardId } from '../../shared/ids'
 import { BATCH_KEEP_HOURS, TRASH_DAYS } from '../../shared/limits'
 import type { OpsRequest, OpsResult } from '../../shared/ops'
 import { InvalidOp } from '../domain/errors'
-import { AppliedBatches, BoardActor, Boards, BoardsLimits, BoardStores, BoardWriteLock, CardStore, RefResolver } from '../domain/ports'
+import { AppliedBatches, BoardActor, Boards, BoardsLimits, BoardStores, BoardWriteLock, CardStore, ContentCodec, RefResolver } from '../domain/ports'
 import { REF_SEARCH_LIMIT } from '../../shared/refs'
 import type { RefTarget } from '../../shared/refs'
 import { applyOps, applyOpsOnce } from './apply-ops'
@@ -147,6 +149,98 @@ export const applyBoardOps = Effect.fn('boards.applyOps')(function* (actorId: st
   )
   yield* announce(workspace.id, applied.boardIds)
   return { results: applied.results } satisfies OpsResult
+})
+
+/** Characters of a card search query (phase 2 S4), as for documents. */
+export const CARD_QUERY_MIN = 2
+export const CARD_QUERY_MAX = 100
+const CARD_SEARCH_LIMIT = 20
+const SNIPPET_MAX = 200
+/** Gap between the rightmost card and a card added beside it (D9). */
+const ADD_GAP = 40
+
+/** At most SNIPPET_MAX characters of `text` around the first case-insensitive match of `query`. */
+const snippetOf = (text: string, query: string) => {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (flat.length <= SNIPPET_MAX) {
+    return flat
+  }
+  const at = Math.max(0, flat.toLowerCase().indexOf(query.toLowerCase()))
+  const start = Math.max(0, Math.min(at - Math.floor((SNIPPET_MAX - query.length) / 2), flat.length - SNIPPET_MAX + 2))
+  const piece = flat.slice(start, start + SNIPPET_MAX - 2)
+  return `${start > 0 ? '…' : ''}${piece}${start + piece.length < flat.length ? '…' : ''}`.slice(0, SNIPPET_MAX)
+}
+
+/**
+ * Live cards whose text contains `query` (S4), newest first, at most 20, each with its board's
+ * title and a snippet. A top-level board is its own board.
+ */
+export const searchBoardCards = Effect.fn('boards.searchCards')(function* (actorId: string, slug: string, query: string) {
+  const { workspace } = yield* requireMember(actorId, slug)
+  const q = query.trim()
+  if (q.length < CARD_QUERY_MIN || q.length > CARD_QUERY_MAX) {
+    return yield* new Invalid({ message: `A search is ${CARD_QUERY_MIN} to ${CARD_QUERY_MAX} characters` })
+  }
+  const boards = yield* Boards
+  const hits = yield* boards.searchCards(workspace.id, q, CARD_SEARCH_LIMIT)
+  const titles = new Map<string, string>()
+  for (const boardId of new Set(hits.map(hit => hit.boardId ?? hit.id))) {
+    const found = yield* boards.find(workspace.id, boardId)
+    titles.set(boardId, found?.card.type === 'board' ? found.card.content.title : '')
+  }
+  return hits.map((hit) => {
+    const boardId = hit.boardId ?? hit.id
+    return { id: hit.id, type: hit.type, boardId, boardTitle: titles.get(boardId) ?? '', snippet: snippetOf(hit.text, q) }
+  })
+})
+
+/** The boards with a live ref card to the item (S7), by title. */
+export const boardBacklinks = Effect.fn('boards.backlinks')(function* (actorId: string, slug: string, kind: RefKind, targetId: string) {
+  const { workspace } = yield* requireMember(actorId, slug)
+  return yield* (yield* Boards).backlinks(workspace.id, kind, targetId)
+})
+
+/** A live board as Markdown for an agent (S4, D6), its refs as the reader sees them. */
+export const readBoard = Effect.fn('boards.read')(function* (actorId: string, slug: string, boardId: string) {
+  const view = yield* getBoard(actorId, slug, boardId)
+  const targets = view.cards.flatMap(c => (c.type === 'ref' ? [{ kind: c.content.kind, targetId: c.content.targetId }] : []))
+  const refs = targets.length === 0 ? [] : yield* resolveRefs(actorId, slug, targets)
+  return boardMarkdown(view, refs)
+})
+
+/** A card an agent adds (S5): a note from Markdown or a ref, on a board or at the end of one of its columns. */
+export interface AddCardInput {
+  readonly boardId: string
+  readonly columnId?: string
+  readonly note?: string
+  readonly ref?: RefTarget
+}
+
+/**
+ * Adds one card through the ops path (D8), so the lock, the checks, the limits and the live
+ * update all apply; never touches another card. Off a column it goes right of the board's
+ * canvas cards (lines and column children left out), level with the topmost (D9). Returns its id.
+ */
+export const addCard = Effect.fn('boards.addCard')(function* (actorId: string, slug: string, input: AddCardInput) {
+  if ((input.note === undefined) === (input.ref === undefined)) {
+    return yield* new Invalid({ message: 'Give either a note or a ref' })
+  }
+  const view = yield* getBoard(actorId, slug, input.boardId)
+  const columnId = (input.columnId as CardId | undefined) ?? null
+  let place = { x: 0, y: 0 }
+  if (columnId === null) {
+    const placed = view.cards.filter(c => c.columnId === null && c.type !== 'line')
+    if (placed.length > 0) {
+      place = { x: Math.max(...placed.map(c => c.x + c.w)) + ADD_GAP, y: Math.min(...placed.map(c => c.y)) }
+    }
+  }
+  const type = input.note !== undefined ? 'note' : 'ref'
+  const content = input.note !== undefined
+    ? { doc: (yield* ContentCodec).fromMarkdown(input.note), markdown: '', text: '' }
+    : input.ref!
+  const card = newCard(type, { boardId: view.board.id, columnId, content: content as never })
+  yield* applyBoardOps(actorId, slug, { ops: [{ _tag: 'create', card: { ...card, ...place } }] })
+  return card.id
 })
 
 /**

@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`knbun MCP server > offers the issue and document tools, with their titles and hints 1`] = `
+exports[`knbun MCP server > offers the issue, document and board tools, with their titles and hints 1`] = `
 [
   {
     "annotations": {
@@ -671,6 +671,129 @@ exports[`knbun MCP server > offers the issue and document tools, with their titl
     },
     "name": "update_doc",
     "title": "Update a document",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "List boards",
+    },
+    "description": "Top-level boards by title, with their ids: every one of the workspace, workspace-level ones only (project null), or one project's. Read one with read_board.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "project": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+          "description": "Project name; null or "none" for workspace-level boards only. Omit for all.",
+        },
+      },
+      "type": "object",
+    },
+    "name": "list_boards",
+    "title": "List boards",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Read a board",
+    },
+    "description": "A board as Markdown: its path, columns with their cards, notes, to-dos, references, nested boards (by id) and lines, at most 30000 characters.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "description": "The board id, from list_boards, search_cards, read_board or the briefing",
+          "type": "string",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "read_board",
+    "title": "Read a board",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": "Search board cards",
+    },
+    "description": "Cards whose text contains the query (2-100 characters, any case), newest first, at most 20, each with its board (id and title) and a snippet.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "query": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+    "name": "search_cards",
+    "title": "Search board cards",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Add a card to a board",
+    },
+    "description": "Adds one card: a note (Markdown, at most 100000 characters) or a reference to an issue (identifier, e.g. "ENG-12"), a document or an idea (ids). Give exactly one of note, issue, doc, idea. With column (a column id on that board, from read_board) it goes at the end of the column; otherwise right of the board's cards. Returns the new card's id.",
+    "inputSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "board": {
+          "description": "The board id",
+          "type": "string",
+        },
+        "column": {
+          "description": "A column id on that board",
+          "type": "string",
+        },
+        "doc": {
+          "description": "A document id",
+          "type": "string",
+        },
+        "idea": {
+          "description": "An idea id",
+          "type": "string",
+        },
+        "issue": {
+          "description": "An issue identifier, e.g. "ENG-12"",
+          "type": "string",
+        },
+        "note": {
+          "description": "Markdown",
+          "type": "string",
+        },
+      },
+      "required": [
+        "board",
+      ],
+      "type": "object",
+    },
+    "name": "add_card",
+    "title": "Add a card to a board",
   },
   {
     "annotations": {

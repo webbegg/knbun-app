@@ -46,14 +46,18 @@ export interface BriefingData {
   guidance: GuidanceRef[]
   /** The documents in the target's scope (its project's, or the workspace's). */
   documents: { id: string, title: string, kind: string, updatedAt: number }[]
+  /** Top-level boards of the target's scope (phase 2 S7): its project's, or the workspace's. */
+  boards?: { id: string, title: string }[]
+  /** For an issue: the boards with a live ref card to it. */
+  backlinks?: { id: string, title: string }[]
   sessionId: string | null
 }
 
-interface Caps { documents: number, guidance: number, subIssues: number, updateBody: number, description: number }
+interface Caps { documents: number, guidance: number, subIssues: number, updateBody: number, description: number, boards: number, backlinks: number }
 
-const CAPS: Caps = { documents: 50, guidance: 20, subIssues: 30, updateBody: 1000, description: 4000 }
-/** Applied one after another while the briefing is still too long. */
-const SHRINKS: Partial<Caps>[] = [{ documents: 10 }, { subIssues: 10 }, { updateBody: 0 }, { description: 1000 }, { guidance: 5 }]
+const CAPS: Caps = { documents: 50, guidance: 20, subIssues: 30, updateBody: 1000, description: 4000, boards: 20, backlinks: 10 }
+/** Applied one after another while the briefing is still too long; boards go first (D11). */
+const SHRINKS: Partial<Caps>[] = [{ boards: 0, backlinks: 0 }, { documents: 10 }, { subIssues: 10 }, { updateBody: 0 }, { description: 1000 }, { guidance: 5 }]
 const PARENTS_SHOWN = 10
 const LABELS_SHOWN = 10
 const MILESTONES_SHOWN = 20
@@ -203,6 +207,21 @@ function documentsBlock(documents: BriefingData['documents'], cap: number): stri
   ].join('\n')
 }
 
+function boardsBlock(boards: NonNullable<BriefingData['boards']>, backlinks: NonNullable<BriefingData['backlinks']>, caps: Caps): string | null {
+  const shownBoards = boards.slice(0, caps.boards)
+  const shownLinks = backlinks.slice(0, caps.backlinks)
+  if (shownBoards.length === 0 && shownLinks.length === 0) {
+    return null
+  }
+  const list = (items: { id: string, title: string }[]) => items.map(b => `- ${oneLine(b.title, TITLE_MAX)} (id: ${b.id})`).join('\n')
+  return [
+    '## Boards',
+    'Canvases of notes, to-dos and references: read one with read_board, find cards with search_cards.',
+    ...shownBoards.length > 0 ? [untrusted('board titles', list(shownBoards)), ...more(boards.length - shownBoards.length, 'more: use list_boards')] : [],
+    ...shownLinks.length > 0 ? ['Boards with a reference to this issue:', untrusted('board titles', list(shownLinks)), ...more(backlinks.length - shownLinks.length, 'more boards reference it')] : []
+  ].join('\n')
+}
+
 function howToWork(sessionId: string | null): string {
   return [
     '## How to work here',
@@ -226,6 +245,7 @@ function blocksOf(data: BriefingData, caps: Caps): string[] {
     ...data.target.kind === 'issue' ? issueBlocks(data.target, caps) : projectBlocks(data.target, caps),
     guidanceBlock(data.guidance, caps.guidance),
     documentsBlock(data.documents, caps.documents),
+    boardsBlock(data.boards ?? [], data.backlinks ?? [], caps),
     howToWork(data.sessionId)
   ].filter((block): block is string => block !== null)
 }

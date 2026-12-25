@@ -159,6 +159,37 @@ describe('renderBriefing (S1)', () => {
     expect(renderBriefing(data())).not.toMatch(/comment(ed)?:/i)
   })
 
+  it('lists the scope\'s boards and the boards that reference the issue, with read_board (phase 2 S7)', () => {
+    const text = renderBriefing(data({ boards: [{ id: 'b1', title: 'Launch board' }], backlinks: [{ id: 'b2', title: 'Brain' }] }))
+    expect(text).toContain('## Boards')
+    expect(text).toContain('read_board')
+    expect(text).toContain('- Launch board (id: b1)')
+    expect(text).toContain('Boards with a reference to this issue:')
+    expect(text).toContain('- Brain (id: b2)')
+    expect(sections(text).some(s => s.includes('Launch board'))).toBe(true)
+  })
+
+  it('has no Boards block without boards', () => {
+    expect(renderBriefing(data())).not.toContain('## Boards')
+    expect(renderBriefing(data({ boards: [], backlinks: [] }))).not.toContain('## Boards')
+  })
+
+  it('caps boards at 20 and backlinks at 10, and drops the block first when too long (D11)', () => {
+    const boards = Array.from({ length: 25 }, (_, i) => ({ id: `b${i}`, title: `Board ${i}` }))
+    const backlinks = Array.from({ length: 12 }, (_, i) => ({ id: `l${i}`, title: `Linked ${i}` }))
+    const text = renderBriefing(data({ boards, backlinks }))
+    expect(text).toContain('Board 19')
+    expect(text).not.toContain('Board 20 ')
+    expect(text).toContain('Linked 9')
+    expect(text).not.toContain('Linked 10')
+    expect(text).toContain('more: use list_boards')
+
+    const full = renderBriefing(data({ boards, backlinks }))
+    const tight = renderBriefing(data({ boards, backlinks }), { maxChars: full.length - 1 })
+    expect(tight).not.toContain('## Boards')
+    expect(tight).toContain('Email spec')
+  })
+
   it('gives a project-less issue no project section', () => {
     const text = renderBriefing(data({ target: issueTarget({ project: null }) }))
     expect(text).not.toContain('## Project')

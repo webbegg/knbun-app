@@ -16,6 +16,7 @@ import type { OpsRequest } from '../../shared/ops'
 import { boardsPortsLayer } from '../infrastructure/boards-layer'
 import type { Boards, BoardsLimits, BoardStores, BoardWriteLock, ContentCodec, RefResolver, RefTargets } from '../domain/ports'
 import type { RefTarget } from '../../shared/refs'
+import type { RefKind } from '../../shared/card'
 import * as UseCases from './boards'
 
 // The boards use-cases as Promises over a test database, with `(deps, ...args)` signatures,
@@ -63,6 +64,18 @@ export const resolveRefs = (deps: BoardDeps, actorId: string, slug: string, targ
 
 export const searchRefTargets = (deps: BoardDeps, actorId: string, slug: string, query: string) =>
   run(deps, UseCases.searchRefTargets(actorId, slug, query))
+
+export const searchBoardCards = (deps: BoardDeps, actorId: string, slug: string, query: string) =>
+  run(deps, UseCases.searchBoardCards(actorId, slug, query))
+
+export const boardBacklinks = (deps: BoardDeps, actorId: string, slug: string, kind: RefKind, targetId: string) =>
+  run(deps, UseCases.boardBacklinks(actorId, slug, kind, targetId))
+
+export const readBoard = (deps: BoardDeps, actorId: string, slug: string, boardId: string) =>
+  run(deps, UseCases.readBoard(actorId, slug, boardId))
+
+export const addCard = (deps: BoardDeps, actorId: string, slug: string, input: UseCases.AddCardInput) =>
+  run(deps, UseCases.addCard(actorId, slug, input))
 
 export const purgeBoards = (deps: BoardDeps) =>
   run(deps, UseCases.purgeBoards())
