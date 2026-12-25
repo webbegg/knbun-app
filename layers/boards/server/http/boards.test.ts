@@ -10,6 +10,8 @@ import { workspaceMembers } from '#layers/workspace/server/db/schema'
 import { newCard } from '../../shared/defaults'
 import type { CardId } from '../../shared/ids'
 import type { Op } from '../../shared/ops'
+import type { Db } from '#layers/core/server/db/client'
+import { REF, seedRefTargets } from '../usecases/ref-fixture'
 
 const ana: User = { id: 'ana', email: 'ana@example.com', name: 'Ana' }
 const mia: User = { id: 'mia', email: 'mia@example.com', name: 'Mia' }
@@ -17,6 +19,8 @@ const zed: User = { id: 'zed', email: 'zed@example.com', name: 'Zed' }
 const eve: User = { id: 'eve', email: 'eve@example.com', name: 'Eve' }
 
 let app: App
+let database: Db
+let evilId: string
 let acmeId: string
 let projectId: string
 let evilProjectId: string
@@ -25,11 +29,12 @@ let announced: unknown[]
 
 beforeEach(async () => {
   const db = await createTestDb()
+  database = db
   await db.insert(users).values([ana, mia, zed, eve].map(user => ({ ...user, passwordHash: 'x', emailVerifiedAt: new Date() })))
   const bus = createEventBus<Record<string, unknown>>()
   app = makeTestApp(db, { bus })
   acmeId = (await (await callApi(app, 'POST', '/api/workspaces', { as: ana, body: { name: 'Acme' } })).json()).workspace.id
-  await callApi(app, 'POST', '/api/workspaces', { as: eve, body: { name: 'Evil' } })
+  evilId = (await (await callApi(app, 'POST', '/api/workspaces', { as: eve, body: { name: 'Evil' } })).json()).workspace.id
   await db.insert(workspaceMembers).values([{ workspaceId: acmeId, userId: mia.id, role: 'member' }, { workspaceId: acmeId, userId: zed.id, role: 'member' }])
   projectId = (await (await callApi(app, 'POST', '/api/workspaces/acme/projects', { as: ana, body: { name: 'Launch' } })).json()).id
   evilProjectId = (await (await callApi(app, 'POST', '/api/workspaces/evil/projects', { as: eve, body: { name: 'Plot' } })).json()).id
@@ -232,5 +237,58 @@ describe('boards', () => {
     const reuse = await ops([{ _tag: 'create', card: newCard('note', { boardId: top, id: theirs }) }])
     expect(reuse.status).toBe(409)
     expect(await reuse.json()).toMatchObject({ data: { reason: 'id_conflict' } })
+  })
+})
+
+describe('ref targets (phase 2 S2)', () => {
+  beforeEach(() => seedRefTargets(database, acmeId, evilId))
+
+  const refs = (targets: string, as = mia, slug = 'acme') =>
+    callApi(app, 'GET', `/api/workspaces/${slug}/boards/refs?targets=${encodeURIComponent(targets)}`, { as })
+  const search = (q: string, as = mia, slug = 'acme') =>
+    callApi(app, 'GET', `/api/workspaces/${slug}/boards/ref-search?q=${encodeURIComponent(q)}`, { as })
+
+  it('GET refs resolves mixed kinds in order, one missing', async () => {
+    const response = await refs(`doc:${REF.doc},issue:${REF.issue},idea:nope`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual([
+      { kind: 'doc', targetId: REF.doc, found: true, label: 'Login spec', detail: 'spec' },
+      { kind: 'issue', targetId: REF.issue, found: true, label: 'ENG-1 Fix login', detail: 'Todo' },
+      { kind: 'idea', targetId: 'nope', found: false }
+    ])
+  })
+
+  it('GET refs answers empty, malformed or over 100 targets with 400', async () => {
+    for (const bad of ['', 'doc', 'url:x', `doc:${'x'.repeat(65)}`, Array.from({ length: 101 }, (_, i) => `doc:d${i}`).join(',')]) {
+      const response = await refs(bad)
+      expect(response.status, bad.slice(0, 20)).toBe(400)
+    }
+    expect((await refs(Array.from({ length: 100 }, (_, i) => `doc:d${i}`).join(','))).status).toBe(200)
+  })
+
+  it('GET ref-search finds by identifier and by title, issues first', async () => {
+    expect((await (await search('ENG-1')).json()).map((hit: { id: string }) => hit.id)).toEqual([REF.issue])
+    expect(await (await search('login')).json()).toEqual([
+      { kind: 'issue', id: REF.issue, label: 'ENG-1 Fix login', detail: 'Todo' },
+      { kind: 'doc', id: REF.doc, label: 'Login spec', detail: 'spec' },
+      { kind: 'idea', id: REF.idea, label: 'Passkeys for login', detail: 'new' }
+    ])
+    expect((await search('')).status).toBe(400)
+    expect((await search('x'.repeat(101))).status).toBe(400)
+  })
+
+  it('never answers another workspace\'s items, nor issues of a team the caller is not in', async () => {
+    expect(await (await refs(`issue:${REF.evilIssue},doc:${REF.evilDoc}`)).json()).toEqual([
+      { kind: 'issue', targetId: REF.evilIssue, found: false },
+      { kind: 'doc', targetId: REF.evilDoc, found: false }
+    ])
+    expect(await (await refs(`issue:${REF.issue}`, zed)).json()).toEqual([{ kind: 'issue', targetId: REF.issue, found: false }])
+    expect((await (await search('login', zed)).json()).map((hit: { kind: string }) => hit.kind)).toEqual(['doc', 'idea'])
+    expect(await (await search('evil')).json()).toEqual([])
+  })
+
+  it('answers non-members with 404', async () => {
+    expect((await refs(`doc:${REF.doc}`, eve)).status).toBe(404)
+    expect((await search('login', eve)).status).toBe(404)
   })
 })

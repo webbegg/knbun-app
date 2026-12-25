@@ -12,7 +12,9 @@ import type { CardId } from '../../shared/ids'
 import { BATCH_KEEP_HOURS, TRASH_DAYS } from '../../shared/limits'
 import type { OpsRequest, OpsResult } from '../../shared/ops'
 import { InvalidOp } from '../domain/errors'
-import { AppliedBatches, BoardActor, Boards, BoardsLimits, BoardStores, BoardWriteLock, CardStore } from '../domain/ports'
+import { AppliedBatches, BoardActor, Boards, BoardsLimits, BoardStores, BoardWriteLock, CardStore, RefResolver } from '../domain/ports'
+import { REF_SEARCH_LIMIT } from '../../shared/refs'
+import type { RefTarget } from '../../shared/refs'
 import { applyOps, applyOpsOnce } from './apply-ops'
 import { requireBoard } from './tree'
 
@@ -43,7 +45,7 @@ const reading = <A, E, R>(workspaceId: string, actor: { id: string, canDeleteBoa
   Effect.flatMap(BoardStores, stores => Effect.flatMap(stores.open(workspaceId, actor.id), ({ cards, batches }) => effect.pipe(
     Effect.provideService(CardStore, cards),
     Effect.provideService(AppliedBatches, batches),
-    Effect.provideService(BoardActor, actor)
+    Effect.provideService(BoardActor, { ...actor, workspaceId })
   )))
 
 /** Tells members' open apps which boards changed. Nothing to say, nothing sent. */
@@ -51,6 +53,18 @@ const announce = (workspaceId: string, boardIds: ReadonlyArray<string>) =>
   boardIds.length === 0
     ? Effect.void
     : Effect.flatMap(LiveUpdates, live => live.boardsChanged(workspaceId, { boardIds: [...boardIds] }))
+
+/** Ref targets as the member sees them (phase 2 S2, D16): one answer per target, in order. */
+export const resolveRefs = Effect.fn('boards.resolveRefs')(function* (actorId: string, slug: string, targets: ReadonlyArray<RefTarget>) {
+  const { workspace } = yield* requireMember(actorId, slug)
+  return yield* (yield* RefResolver).resolve(workspace.id, actorId, targets)
+})
+
+/** What the member could point a ref card at, issues first, at most REF_SEARCH_LIMIT. */
+export const searchRefTargets = Effect.fn('boards.searchRefTargets')(function* (actorId: string, slug: string, query: string) {
+  const { workspace } = yield* requireMember(actorId, slug)
+  return yield* (yield* RefResolver).search(workspace.id, actorId, query, REF_SEARCH_LIMIT)
+})
 
 /** The live top-level boards of the workspace, by title. */
 export const listBoards = Effect.fn('boards.list')(function* (actorId: string, slug: string, filter: BoardFilter) {

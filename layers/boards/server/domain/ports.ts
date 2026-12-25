@@ -2,11 +2,12 @@ import { Context } from 'effect'
 import type { Effect } from 'effect'
 import type { NotFound } from '#layers/core/shared/errors'
 import type { Effectful } from '#layers/core/server/db/port'
-import type { Card } from '../../shared/card'
+import type { Card, CardType, RefKind } from '../../shared/card'
 import type { ContentCodecShape } from '../../shared/codec'
 import type { CardId } from '../../shared/ids'
 import type { BoardsLimitValues } from '../../shared/limits'
 import type { OpsResult } from '../../shared/ops'
+import type { RefSearchHit, RefTarget, ResolvedRef } from '../../shared/refs'
 import type { BoardFilter, BoardSummary } from '../../shared/domain'
 import type { CardNotFound, IdConflict } from './errors'
 
@@ -39,6 +40,12 @@ export interface BatchRecord {
  * with this id, which the batch points at, is gone. `actorGone`: the acting member's account is
  * gone. `gone`: some other reference is gone (a project).
  */
+/** A card found by search: where it is and its text (`plainTextOf`). */
+export interface CardHit { id: string, type: CardType, /** Null for a top-level board. */ boardId: string | null, text: string, updatedAt: number }
+
+/** A board named by id and title. */
+export interface BoardRef { id: string, title: string }
+
 export type CommitOutcome = 'ok' | 'gone' | 'actorGone' | { conflict: string } | { missing: string }
 
 /**
@@ -56,6 +63,13 @@ export interface BoardRepository {
   countLive(workspaceId: string): Promise<number>
   /** Live top-level boards, by title. */
   listTopLevel(workspaceId: string, filter: BoardFilter): Promise<BoardSummary[]>
+  /**
+   * Live cards (D14: neither they nor a board or column above them trashed) whose text contains
+   * `query` (any case, `%` and `_` plain), newest first, at most `limit`.
+   */
+  searchCards(workspaceId: string, query: string, limit: number): Promise<CardHit[]>
+  /** The boards holding a live ref card to the item (D14), once each, by title. */
+  backlinks(workspaceId: string, kind: RefKind, targetId: string): Promise<BoardRef[]>
   findBatch(workspaceId: string, actorId: string, batchId: string): Promise<{ result: OpsResult, opsHash: string } | undefined>
   /** Inserts the new cards first, then updates the others, then records the batch. */
   commit(workspaceId: string, writes: CardWrite[], batch?: BatchRecord): Promise<CommitOutcome>
@@ -66,6 +80,25 @@ export interface BoardRepository {
 }
 
 export class Boards extends Context.Service<Boards, Effectful<BoardRepository>>()('knbun/boards/Boards') {}
+
+/**
+ * What ref cards point at (phase 2 D3, D16): issues through the viewer's teams only, documents
+ * and ideas of the workspace.
+ */
+export interface RefRepository {
+  /** The target is in the workspace (an issue live or trashed, of one of the actor's teams). */
+  exists(workspaceId: string, actorId: string, kind: RefKind, id: string): Promise<boolean>
+  /** One answer per target, in order; a trashed issue, or one the viewer can't see, is not found. */
+  resolve(workspaceId: string, viewerId: string, targets: ReadonlyArray<RefTarget>): Promise<ResolvedRef[]>
+  /** Issues (by title or identifier, not trashed), then documents, then ideas (by title), at most `limit`. */
+  search(workspaceId: string, viewerId: string, query: string, limit: number): Promise<RefSearchHit[]>
+}
+
+/** The check apply-ops runs on a ref's target (D2). */
+export class RefTargets extends Context.Service<RefTargets, Pick<Effectful<RefRepository>, 'exists'>>()('knbun/boards/RefTargets') {}
+
+/** Ref targets as a viewer sees them, and the search for new ones (S2). */
+export class RefResolver extends Context.Service<RefResolver, Pick<Effectful<RefRepository>, 'resolve' | 'search'>>()('knbun/boards/RefResolver') {}
 
 /**
  * The cards of one workspace, as the ops code reads and writes them. Storage failures are
@@ -126,6 +159,8 @@ export class ContentCodec extends Context.Service<ContentCodec, ContentCodecShap
 /** Who is applying ops: the rule for top-level boards needs the member and whether their role may delete them. */
 export class BoardActor extends Context.Service<BoardActor, {
   readonly id: string
+  /** The workspace the ops are for. */
+  readonly workspaceId: string
   /** Owners and admins (the `canDeleteProjects` rule). */
   readonly canDeleteBoards: boolean
 }>()('knbun/boards/BoardActor') {}

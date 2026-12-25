@@ -1,14 +1,18 @@
-import { and, asc, count, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import type { Db } from '#layers/core/server/db/client'
 import { users } from '#layers/auth/server/db/schema'
 // Relative imports on purpose, like the schema files: drizzle-kit loads them without Nuxt aliases.
 import { boardAppliedBatches, boardCards } from '../db/schema'
-import type { Card } from '../../shared/card'
+import { plainTextOf } from '../../shared/card'
+import type { Card, CardType } from '../../shared/card'
 import type { BoardSummary } from '../../shared/domain'
 import type { OpsResult } from '../../shared/ops'
 import type { BoardRepository, CardWrite, CommitOutcome, StoredCard } from '../domain/ports'
+
+/** `query` for a SQL `LIKE … ESCAPE '\'` that matches it anywhere, `%` and `_` literally. */
+const likePattern = (query: string) => `%${query.replace(/[\\%_]/g, char => `\\${char}`)}%`
 
 type Row = typeof boardCards.$inferSelect
 
@@ -35,8 +39,14 @@ const toStored = (row: Row): StoredCard => ({
   createdBy: row.createdBy
 })
 
-/** The columns a card's save writes: everything but its id, workspace, type and creator, which never change. */
+/**
+ * The columns a card's save writes: everything but its id, workspace, type and creator, which
+ * never change; plus what search and backlinks read (D5).
+ */
 const changing = ({ card, projectId }: StoredCard) => ({
+  searchText: plainTextOf(card),
+  refKind: card.type === 'ref' ? card.content.kind : null,
+  refId: card.type === 'ref' ? card.content.targetId : null,
   projectId,
   boardId: card.boardId,
   columnId: card.columnId,
@@ -96,8 +106,26 @@ const parentsFirst = (rows: ReadonlyArray<typeof boardCards.$inferInsert>) => {
   return ordered
 }
 
+/**
+ * A subquery: the ids of the workspace's cards that are not live (D14), the trashed ones and
+ * everything under them through boards and columns. Each step down goes through the
+ * `(workspace_id, board_id)` and `(workspace_id, column_id)` indexes (review R4-001).
+ */
+export const deadCardIds = (workspaceId: string) => sql`
+  WITH RECURSIVE dead(id) AS (
+    SELECT id FROM board_cards WHERE workspace_id = ${workspaceId} AND deleted_at IS NOT NULL
+    UNION
+    SELECT c.id FROM dead d JOIN board_cards c INDEXED BY board_cards_workspace_board_idx ON c.workspace_id = ${workspaceId} AND c.board_id = d.id
+    UNION
+    SELECT c.id FROM dead d JOIN board_cards c INDEXED BY board_cards_workspace_column_idx ON c.workspace_id = ${workspaceId} AND c.column_id = d.id
+  )
+  SELECT id FROM dead`
+
 export function createBoardRepository(db: Db): BoardRepository {
   const inWorkspace = (workspaceId: string, ...conditions: Array<SQL | undefined>) => and(eq(boardCards.workspaceId, workspaceId), ...conditions)
+
+  /** Live cards (D14): neither they nor a board or column above them in the trash. */
+  const live = (workspaceId: string) => and(isNull(boardCards.deletedAt), sql`${boardCards.id} NOT IN (${deadCardIds(workspaceId)})`)
 
   /** Which of these card ids exist (in any workspace: the foreign keys are global). */
   const existing = async (ids: ReadonlyArray<string>) => {
@@ -170,6 +198,35 @@ export function createBoardRepository(db: Db): BoardRepository {
         return { id: row.id, title: content.title, icon: content.icon, projectId: row.projectId, createdBy: row.createdBy, createdAt: row.createdAt, updatedAt: row.updatedAt }
       })
       return summaries.sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()) || (a.id < b.id ? -1 : 1))
+    },
+
+    async searchCards(workspaceId, query, limit) {
+      const rows = await db.select({ id: boardCards.id, type: boardCards.type, boardId: boardCards.boardId, text: boardCards.searchText, updatedAt: boardCards.updatedAt })
+        .from(boardCards)
+        .where(inWorkspace(
+          workspaceId,
+          live(workspaceId),
+          sql`${boardCards.searchText} LIKE ${likePattern(query)} ESCAPE '\\'`
+        ))
+        .orderBy(desc(boardCards.updatedAt), asc(boardCards.id))
+        .limit(limit)
+      return rows.map(row => ({ id: row.id, type: row.type as CardType, boardId: row.boardId, text: row.text, updatedAt: row.updatedAt }))
+    },
+
+    async backlinks(workspaceId, kind, targetId) {
+      const refs = await db.selectDistinct({ boardId: boardCards.boardId }).from(boardCards).where(inWorkspace(
+        workspaceId,
+        eq(boardCards.refKind, kind),
+        eq(boardCards.refId, targetId),
+        live(workspaceId)
+      ))
+      const ids = refs.flatMap(row => (row.boardId === null ? [] : [row.boardId]))
+      if (ids.length === 0) {
+        return []
+      }
+      const boards = await db.select({ id: boardCards.id, content: boardCards.content }).from(boardCards).where(inWorkspace(workspaceId, inArray(boardCards.id, ids)))
+      return boards.map(row => ({ id: row.id, title: (row.content as { title: string }).title }))
+        .sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()) || (a.id < b.id ? -1 : 1))
     },
 
     async findBatch(workspaceId, actorId, batchId) {

@@ -21,7 +21,7 @@ export const boardCards = sqliteTable('board_cards', {
   /** The column the card is in, if any. Deleting a column deletes its cards. */
   columnId: text('column_id').references((): AnySQLiteColumn => boardCards.id, { onDelete: 'cascade' }),
   createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
-  type: text('type', { enum: ['note', 'board', 'column', 'todo', 'line'] }).notNull(),
+  type: text('type', { enum: ['note', 'board', 'column', 'todo', 'line', 'ref'] }).notNull(),
   /** Fractional key ordering the cards of a column. */
   sortKey: text('sort_key').notNull().default(''),
   x: real('x').notNull(),
@@ -36,13 +36,19 @@ export const boardCards = sqliteTable('board_cards', {
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
   /** Set while the card is in the trash. */
-  deletedAt: integer('deleted_at')
+  deletedAt: integer('deleted_at'),
+  /** `plainTextOf(card)`, written with every save: what card search matches. */
+  searchText: text('search_text').notNull().default(''),
+  /** A ref card's target (`ref` content `kind` and `targetId`), for backlinks; null for other cards. */
+  refKind: text('ref_kind', { enum: ['issue', 'doc', 'idea'] }),
+  refId: text('ref_id')
 }, t => [
   index('board_cards_workspace_board_idx').on(t.workspaceId, t.boardId),
   index('board_cards_workspace_column_idx').on(t.workspaceId, t.columnId),
   index('board_cards_workspace_project_idx').on(t.workspaceId, t.projectId),
   index('board_cards_project_idx').on(t.projectId),
-  index('board_cards_deleted_idx').on(t.deletedAt)
+  index('board_cards_deleted_idx').on(t.deletedAt),
+  index('board_cards_workspace_ref_idx').on(t.workspaceId, t.refKind, t.refId)
 ])
 
 /**

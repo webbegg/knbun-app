@@ -1,13 +1,13 @@
 import { Schema } from 'effect'
 import { CardId } from './ids'
-import { CARD_COLOR_MAX, CARD_ICON_MAX, CARD_TITLE_MAX, LINE_LABEL_MAX, TODO_ITEM_ID_MAX, TODO_ITEM_TEXT_MAX } from './limits'
+import { CARD_COLOR_MAX, CARD_ICON_MAX, CARD_TITLE_MAX, LINE_LABEL_MAX, REF_TARGET_ID_MAX, TODO_ITEM_ID_MAX, TODO_ITEM_TEXT_MAX } from './limits'
 
 const Title = Schema.String.check(Schema.isMaxLength(CARD_TITLE_MAX))
 /** A card's color, bounded. */
 export const CardColor = Schema.String.check(Schema.isMaxLength(CARD_COLOR_MAX))
 
 // ---------------------------------------------------------------------------
-// Per-type content (phase 1: note, board, column, todo, line)
+// Per-type content (phase 1: note, board, column, todo, line; phase 2: ref)
 // ---------------------------------------------------------------------------
 
 /** TipTap JSON is canonical; markdown and plain text are projections recomputed on save. */
@@ -57,12 +57,27 @@ export const LineContent = Schema.Struct({
   label: Schema.String.check(Schema.isMaxLength(LINE_LABEL_MAX))
 })
 
+/** What a ref card can point at (phase 2 D1). */
+export const REF_KINDS = ['issue', 'doc', 'idea'] as const
+export type RefKind = typeof REF_KINDS[number]
+
+/**
+ * A card pointing at an issue, a document or an idea of the workspace, by id (an issue's id, not
+ * its identifier, so a team move keeps the link). Nothing of the target is copied: it is
+ * resolved when the board is read.
+ */
+export const RefContent = Schema.Struct({
+  kind: Schema.Literals(REF_KINDS),
+  targetId: Schema.String.check(Schema.isMaxLength(REF_TARGET_ID_MAX))
+})
+
 export const contentSchemas = {
   note: NoteContent,
   board: BoardContent,
   column: ColumnContent,
   todo: TodoContent,
-  line: LineContent
+  line: LineContent,
+  ref: RefContent
 } as const
 
 export type CardType = keyof typeof contentSchemas
@@ -111,8 +126,9 @@ export const BoardCard = cardOf('board')
 export const ColumnCard = cardOf('column')
 export const TodoCard = cardOf('todo')
 export const LineCard = cardOf('line')
+export const RefCard = cardOf('ref')
 
-export const Card = Schema.Union([NoteCard, BoardCard, ColumnCard, TodoCard, LineCard])
+export const Card = Schema.Union([NoteCard, BoardCard, ColumnCard, TodoCard, LineCard, RefCard])
 export type Card = typeof Card.Type
 export type CardOf<T extends CardType> = Extract<Card, { readonly type: T }>
 
@@ -134,7 +150,8 @@ export const NewCard = Schema.Union([
   newCardOf('board'),
   newCardOf('column'),
   newCardOf('todo'),
-  newCardOf('line')
+  newCardOf('line'),
+  newCardOf('ref')
 ])
 export type NewCard = typeof NewCard.Type
 
@@ -150,5 +167,7 @@ export const plainTextOf = (card: Card): string => {
       return [card.content.title, ...card.content.items.map(i => i.text)].filter(Boolean).join('\n')
     case 'line':
       return card.content.label
+    case 'ref':
+      return ''
   }
 }

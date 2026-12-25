@@ -5,9 +5,10 @@ import { effectPort } from '#layers/core/server/db/port'
 import { makeContentCodec } from '../../shared/codec'
 import { DEFAULT_LIMITS } from '../../shared/limits'
 import type { BoardsLimitValues } from '../../shared/limits'
-import { Boards, BoardsLimits, BoardStores, BoardWriteLock, ContentCodec } from '../domain/ports'
+import { Boards, BoardsLimits, BoardStores, BoardWriteLock, ContentCodec, RefResolver, RefTargets } from '../domain/ports'
 import { createBoardRepository } from './board-repository'
 import { makeBoardStores } from './card-store'
+import { createRefRepository } from './ref-resolver'
 
 /** Permits of the gate every write holds one of and the purge holds all of. */
 const GATE_PERMITS = 1_000_000
@@ -45,6 +46,8 @@ const boardsServices = (client: Effect.Effect<Database>) => Layer.mergeAll(
   Layer.succeed(BoardStores, BoardStores.of({
     open: (workspaceId, actorId) => Effect.map(client, db => makeBoardStores(createBoardRepository(db), workspaceId, actorId))
   })),
+  Layer.succeed(RefTargets, RefTargets.of(effectPort(Effect.map(client, createRefRepository)))),
+  Layer.succeed(RefResolver, RefResolver.of(effectPort(Effect.map(client, createRefRepository)))),
   Layer.sync(ContentCodec, () => ContentCodec.of(makeContentCodec())),
   BoardWriteLockLive
 )
