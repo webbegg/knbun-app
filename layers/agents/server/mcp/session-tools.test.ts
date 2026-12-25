@@ -62,6 +62,15 @@ describe('per-kind tool lists (M4 S4, D23)', () => {
     body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: {} } })
   })
 
+  it('outOfScopeCall names the writes the session kind has (boards phase 2 review)', async () => {
+    const refusal = async (kind: Parameters<typeof outOfScopeCall>[1]) => JSON.parse(await (await outOfScopeCall(call('update_issue'), kind))!.text()).result.content[0].text as string
+    expect(await refusal('chat')).toContain('create documents and add cards to boards')
+    const coding = await refusal('coding')
+    expect(coding).not.toContain('create documents')
+    expect(coding).not.toContain('add cards')
+    expect(coding).toContain('read, report on its session and attach artifacts')
+  })
+
   it('outOfScopeCall accepts the idea tools for an evaluation token, not for a chat or research one', async () => {
     for (const name of ['submit_proposals', 'search_ideas', 'revise_proposal', 'settle_proposal']) {
       expect(await outOfScopeCall(call(name), 'evaluation'), name).toBeNull()

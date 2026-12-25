@@ -14,12 +14,16 @@ import { asDomainFailures } from '#layers/boards/server/usecases/errors'
 import type { RefTarget } from '#layers/boards/shared/refs'
 import type { BoardFilter } from '#layers/boards/shared/domain'
 import { untrusted } from '../../shared/briefing'
+import { BOARD_MARKDOWN_MAX } from '#layers/boards/shared/board-markdown'
 import { answer, load, McpUser, optional, text, tool } from './tooling'
 
 /** What the board tools read and write through. */
 export type BoardsToolServices = Events | Workspaces | Projects | Issues | Boards | BoardStores | BoardWriteLock | BoardsLimits | ContentCodec | RefTargets | RefResolver
 
 /** The lines of the server instructions about boards. */
+/** Room for a longer fence the wrapper picks when the board holds backtick runs. */
+const FENCE_SLACK = 20
+
 export const BOARDS_INSTRUCTIONS = `Boards are the team's canvases: notes, to-dos, columns, lines and references to issues, documents and ideas, for the workspace or one project. list_boards lists them; read_board reads one as Markdown (nested boards are read the same way); search_cards finds cards by their text.
 add_card adds one note (Markdown) or reference to a board, or to the end of one of its columns; it never changes or removes other cards.`
 
@@ -75,7 +79,8 @@ export const BoardsToolsLive = BoardsTools.toLayer(Effect.gen(function* () {
 
     read_board: ({ id }) => asUser(userId => asDomainFailures(Effect.gen(function* () {
       const { slug } = yield* load(userId)
-      return untrusted('board', yield* readBoard(userId, slug, id.trim()))
+      // The whole answer stays within BOARD_MARKDOWN_MAX, the wrapper included.
+      return untrusted('board', yield* readBoard(userId, slug, id.trim(), BOARD_MARKDOWN_MAX - untrusted('board', '').length - FENCE_SLACK))
     }))),
 
     search_cards: ({ query }) => asUser(userId => asDomainFailures(Effect.gen(function* () {

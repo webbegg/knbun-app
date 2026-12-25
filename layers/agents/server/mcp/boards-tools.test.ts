@@ -107,11 +107,12 @@ describe('MCP board tools (S4, S5)', () => {
 
   it('read_board cuts a huge board under the limit, and answers another workspace\'s board as not found', async () => {
     const top = await board('Big')
-    const ops = Array.from({ length: 300 }, (_, i) => ({ _tag: 'create', card: newCard('note', { boardId: top, y: i, content: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `${i} ${'x'.repeat(200)}` }] }] }, markdown: '', text: '' } }) }))
+    const ops = Array.from({ length: 40 }, (_, i) => ({ _tag: 'create', card: newCard('note', { boardId: top, y: i, content: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `${i} ${'x'.repeat(1000)}` }] }] }, markdown: '', text: '' } }) }))
     expect((await callApi(app, 'POST', '/api/workspaces/acme/boards/ops', { as: ana, body: { ops } })).status).toBe(200)
     const text = (await ok('read_board', { id: top })).text
     expect(text).toContain('Board cut at')
-    expect(text.length).toBeLessThan(BOARD_MARKDOWN_MAX + 200)
+    // The whole answer, untrusted-data wrapper included.
+    expect(text.length).toBeLessThanOrEqual(BOARD_MARKDOWN_MAX)
 
     const theirs = await board('Evil', undefined, 'evil', { id: 'eve', email: 'eve@example.com', name: 'Eve' })
     const result = await call('read_board', { id: theirs })

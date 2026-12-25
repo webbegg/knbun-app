@@ -106,6 +106,15 @@ describe('boardMarkdown (S4, D6)', () => {
     expect(text).toContain('- (card not on this board) ↔ Login flow')
   })
 
+  it('cuts a card too long to fit inside itself, so the board never reads as empty (review R3-001)', () => {
+    const text = render([note(`Start ${'x'.repeat(40_000)}`, { y: 0 }), note('After', { y: 10 })], [], 5000)
+    expect(text.length).toBeLessThanOrEqual(5000)
+    expect(text).toContain('Start xxx')
+    expect(text).toContain('card cut')
+    expect(text).toContain('Board cut at 5000 characters: 1 more cards')
+    expect(text).not.toContain('After')
+  })
+
   it('cuts a long board at a line, under the limit, and says how to read the rest', () => {
     const cards = Array.from({ length: 400 }, (_, i) => note(`note ${i} ${'x'.repeat(200)}`, { y: i }))
     const text = render(cards)

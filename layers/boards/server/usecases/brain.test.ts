@@ -4,7 +4,11 @@ import type { CardId } from '../../shared/ids'
 import { boardsWorld } from './fixture'
 import type { BoardsWorld } from './fixture'
 import { REF, seedRefTargets } from './ref-fixture'
-import { addCard, boardBacklinks, readBoard, searchBoardCards } from './testing'
+import { ideas } from '#layers/ideas/server/db/schema'
+import { NOTE_TEXT_MAX } from '../../shared/limits'
+import { REF_TARGETS_MAX } from '../../shared/refs'
+import { newCard } from '../../shared/defaults'
+import { addCard, boardBacklinks, readBoard, resolveRefs, searchBoardCards } from './testing'
 
 // Phase 2 S4, S5, S7: what agents read from boards and add to them.
 
@@ -53,6 +57,19 @@ describe('readBoard (S4, D16)', () => {
     expect(await readBoard(w.deps, 'zed', 'acme', top)).toContain('[issue] Not available')
   })
 
+  it('resolves any number of refs in bounded lookups: resolveRefs takes at most REF_TARGETS_MAX (review R4-001)', async () => {
+    const many = Array.from({ length: REF_TARGETS_MAX + 20 }, (_, i) => ({ id: `idea-${i}`, workspaceId: w.acme.id, clientKey: `m${i}`, title: `Idea number ${i}`, note: '' }))
+    await w.db.insert(ideas).values(many)
+    await expect(resolveRefs(w.deps, 'mia', 'acme', many.map(i => ({ kind: 'idea' as const, targetId: i.id })))).rejects.toMatchObject({ _tag: 'Invalid' })
+
+    const refs = [...many, ...many].map(i => ({ _tag: 'create' as const, card: newCard('ref', { boardId: top, content: { kind: 'idea', targetId: i.id } }) }))
+    await w.ops('mia', 'acme', refs)
+    const text = await readBoard(w.deps, 'mia', 'acme', top)
+    expect(text).toContain('Idea number 0')
+    expect(text).toContain(`Idea number ${REF_TARGETS_MAX + 19}`)
+    expect(text).not.toContain('Not available')
+  })
+
   it('answers another workspace\'s board as not found', async () => {
     const theirs = await w.board('eve', {}, 'evil')
     await expect(readBoard(w.deps, 'mia', 'acme', theirs)).rejects.toMatchObject({ _tag: 'BoardNotFound' })
@@ -75,6 +92,11 @@ describe('addCard (S5, D8, D9)', () => {
     expect((card.content as { doc: { type: string } }).doc.type).toBe('doc')
     expect((await w.stored(id))?.createdBy).toBe('ana')
     expect(events).toContainEqual({ boardIds: [top] })
+  })
+
+  it('refuses a note over the limit, and Markdown far over it before parsing (review R3-002)', async () => {
+    await expect(addCard(w.deps, 'mia', 'acme', { boardId: top, note: 'x'.repeat(NOTE_TEXT_MAX + 1) })).rejects.toMatchObject({ _tag: 'InvalidOp' })
+    await expect(addCard(w.deps, 'mia', 'acme', { boardId: top, note: 'x'.repeat(2 * NOTE_TEXT_MAX + 1) })).rejects.toMatchObject({ _tag: 'Invalid', message: expect.stringContaining('at most') })
   })
 
   it('adds a ref, checked like any ref', async () => {

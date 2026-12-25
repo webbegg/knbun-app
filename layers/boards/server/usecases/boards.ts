@@ -5,18 +5,18 @@ import { Workspaces } from '#layers/workspace/server/domain/ports'
 import { Projects } from '#layers/projects/server/domain/ports'
 import { canDeleteProjects } from '#layers/projects/shared/projects'
 import type { Card, CardOf, RefKind } from '../../shared/card'
-import { boardMarkdown } from '../../shared/board-markdown'
+import { BOARD_MARKDOWN_MAX, boardMarkdown } from '../../shared/board-markdown'
 import { newCard } from '../../shared/defaults'
 import { DEFAULT_BOARD_TITLE } from '../../shared/domain'
 import type { BoardFilter, BoardSummary, BoardView, NewBoardInput } from '../../shared/domain'
 import { makeCardId } from '../../shared/ids'
 import type { CardId } from '../../shared/ids'
-import { BATCH_KEEP_HOURS, TRASH_DAYS } from '../../shared/limits'
+import { BATCH_KEEP_HOURS, NOTE_TEXT_MAX, TRASH_DAYS } from '../../shared/limits'
 import type { OpsRequest, OpsResult } from '../../shared/ops'
 import { InvalidOp } from '../domain/errors'
 import { AppliedBatches, BoardActor, Boards, BoardsLimits, BoardStores, BoardWriteLock, CardStore, ContentCodec, RefResolver } from '../domain/ports'
-import { REF_SEARCH_LIMIT } from '../../shared/refs'
-import type { RefTarget } from '../../shared/refs'
+import { REF_SEARCH_LIMIT, REF_TARGETS_MAX } from '../../shared/refs'
+import type { RefTarget, ResolvedRef } from '../../shared/refs'
 import { applyOps, applyOpsOnce } from './apply-ops'
 import { requireBoard } from './tree'
 
@@ -59,6 +59,9 @@ const announce = (workspaceId: string, boardIds: ReadonlyArray<string>) =>
 /** Ref targets as the member sees them (phase 2 S2, D16): one answer per target, in order. */
 export const resolveRefs = Effect.fn('boards.resolveRefs')(function* (actorId: string, slug: string, targets: ReadonlyArray<RefTarget>) {
   const { workspace } = yield* requireMember(actorId, slug)
+  if (targets.length > REF_TARGETS_MAX) {
+    return yield* new Invalid({ message: `At most ${REF_TARGETS_MAX} refs at a time` })
+  }
   return yield* (yield* RefResolver).resolve(workspace.id, actorId, targets)
 })
 
@@ -201,12 +204,25 @@ export const boardBacklinks = Effect.fn('boards.backlinks')(function* (actorId: 
 })
 
 /** A live board as Markdown for an agent (S4, D6), its refs as the reader sees them. */
-export const readBoard = Effect.fn('boards.read')(function* (actorId: string, slug: string, boardId: string) {
+export const readBoard = Effect.fn('boards.read')(function* (actorId: string, slug: string, boardId: string, max = BOARD_MARKDOWN_MAX) {
   const view = yield* getBoard(actorId, slug, boardId)
-  const targets = view.cards.flatMap(c => (c.type === 'ref' ? [{ kind: c.content.kind, targetId: c.content.targetId }] : []))
-  const refs = targets.length === 0 ? [] : yield* resolveRefs(actorId, slug, targets)
-  return boardMarkdown(view, refs)
+  // Each target once, REF_TARGETS_MAX at a time, so no lookup grows with the board (review R4-001).
+  const unique = new Map<string, RefTarget>()
+  for (const c of view.cards) {
+    if (c.type === 'ref') {
+      unique.set(`${c.content.kind}:${c.content.targetId}`, { kind: c.content.kind, targetId: c.content.targetId })
+    }
+  }
+  const targets = [...unique.values()]
+  const refs: ResolvedRef[] = []
+  for (let i = 0; i < targets.length; i += REF_TARGETS_MAX) {
+    refs.push(...yield* resolveRefs(actorId, slug, targets.slice(i, i + REF_TARGETS_MAX)))
+  }
+  return boardMarkdown(view, refs, max)
 })
+
+/** The longest Markdown addCard parses: twice the note's text limit, room for the syntax. */
+const NOTE_MARKDOWN_MAX = 2 * NOTE_TEXT_MAX
 
 /** A card an agent adds (S5): a note from Markdown or a ref, on a board or at the end of one of its columns. */
 export interface AddCardInput {
@@ -224,6 +240,10 @@ export interface AddCardInput {
 export const addCard = Effect.fn('boards.addCard')(function* (actorId: string, slug: string, input: AddCardInput) {
   if ((input.note === undefined) === (input.ref === undefined)) {
     return yield* new Invalid({ message: 'Give either a note or a ref' })
+  }
+  // Markdown is never parsed past what could fit; the exact text limit is apply-ops' (review R3-002).
+  if (input.note !== undefined && input.note.length > NOTE_MARKDOWN_MAX) {
+    return yield* new Invalid({ message: `A note's Markdown is at most ${NOTE_MARKDOWN_MAX} characters` })
   }
   const view = yield* getBoard(actorId, slug, input.boardId)
   const columnId = (input.columnId as CardId | undefined) ?? null

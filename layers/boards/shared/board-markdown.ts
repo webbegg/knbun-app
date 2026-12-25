@@ -5,6 +5,9 @@ import type { ResolvedRef } from './refs'
 
 /** Characters of read_board's answer (phase 2 S4). */
 export const BOARD_MARKDOWN_MAX = 30_000
+/** Shown where a card too long for the room left is cut, and the least of it worth showing. */
+const CARD_CUT = '… (card cut)'
+const CARD_CUT_MIN = 200
 /** Characters of a line end's name. */
 const END_MAX = 60
 
@@ -119,6 +122,12 @@ export function boardMarkdown(view: BoardForMarkdown, refs: ReadonlyArray<Resolv
   for (const p of parts) {
     const next = text === '' ? p.text : `${text}\n\n${p.text}`
     if (next.length > room) {
+      // A card too long for the room left is shown cut, when enough of it fits to be worth reading.
+      const left = room - text.length - 2 - CARD_CUT.length
+      if (p.cards > 0 && left >= CARD_CUT_MIN) {
+        text = `${text}\n\n${p.text.slice(0, left)}${CARD_CUT}`
+        shown += p.cards
+      }
       break
     }
     text = next
