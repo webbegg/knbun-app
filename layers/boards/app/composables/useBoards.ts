@@ -8,7 +8,10 @@ export const boardKeys = {
   lists: (slug: string) => [...boardKeys.root(slug), 'list'] as const,
   list: (slug: string, projectId: string | undefined) => [...boardKeys.lists(slug), projectId ?? 'all'] as const,
   /** An open board's view; invalidating it reloads the board's sync (kept by `useBoard`). */
-  view: (slug: string, boardId: string) => [...boardKeys.root(slug), 'view', boardId] as const
+  view: (slug: string, boardId: string) => [...boardKeys.root(slug), 'view', boardId] as const,
+  /** Resolved ref targets (phase 2 D12): issue, docs and ideas changes refetch them all. */
+  refsAll: (slug: string) => [...boardKeys.root(slug), 'refs'] as const,
+  refs: (slug: string, targets: string) => [...boardKeys.refsAll(slug), targets] as const
 }
 
 /** The top-level boards: one project's (`projectId`), workspace-level ones (`none`), or all. */

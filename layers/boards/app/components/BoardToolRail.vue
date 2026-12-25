@@ -2,7 +2,7 @@
 import type { CardType } from '#layers/boards/shared/card'
 import { CARD_DRAG_TYPE } from '#layers/boards/app/utils/card-registry'
 
-const emit = defineEmits<{ create: [type: CardType] }>()
+const emit = defineEmits<{ create: [type: CardType], reference: [] }>()
 
 interface RailItem {
   readonly type: CardType
@@ -47,6 +47,22 @@ const onDragStart = (e: DragEvent, item: RailItem) => {
         />
       </span>
       <span class="text-micro font-medium">{{ item.label }}</span>
+    </button>
+    <!-- A reference needs its target first, so it is picked from a search rather than dragged (phase 2 S8). -->
+    <button
+      type="button"
+      data-rail="ref"
+      class="group flex w-[60px] flex-col items-center gap-1 rounded-lg py-2 text-muted transition duration-(--kn-dur-quick) ease-snappy hover:bg-accented/50 hover:text-highlighted"
+      title="Add a reference to an issue, document or idea"
+      @click="($event.currentTarget as HTMLElement).blur(); emit('reference')"
+    >
+      <span class="flex size-9 items-center justify-center rounded-md bg-default shadow-xs ring ring-default transition duration-(--kn-dur-quick) ease-snappy group-hover:-translate-y-0.5 group-hover:shadow-sm">
+        <UIcon
+          name="i-lucide-link"
+          class="size-[18px]"
+        />
+      </span>
+      <span class="text-micro font-medium">Reference</span>
     </button>
   </nav>
 </template>

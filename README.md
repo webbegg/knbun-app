@@ -22,7 +22,7 @@ The UX study behind it is in [`docs/research/linear-ux-architecture.md`](docs/re
 - **Keyboard and command palette**: `J`/`K` navigation, peek, multi-select, single-key pickers, undo, and a palette that features contribute commands to.
 - **Projects** with status, lead, members, milestones, progress, health and project updates.
 - **Teams and workspaces**: multiple workspaces, teams with their own workflow states, members, roles (owner, admin, member) and invite links.
-- **Boards**: infinite canvases, as in Milanote, for notes, to-dos and columns linked with lines, for the workspace or a project. Pan, zoom, drag, snap, undo, live in every open tab (`g-b`).
+- **Boards**: infinite canvases, as in Milanote, for notes, to-dos and columns linked with lines, for the workspace or a project. Pan, zoom, drag, snap, undo, live in every open tab (`g-b`). Reference cards point at issues, documents and ideas and stay up to date; a note can be promoted to a document. Agents read boards, search their cards and add notes and references over MCP, and see the relevant boards in their briefing.
 - **Trash**: deleted issues can be restored for 30 days.
 - **Accounts**: email and password signup, email verification, change email, sealed-cookie sessions, rate-limited signup and login.
 - **Agents (MCP)**: agent members with API tokens and an MCP server at `/mcp`.
@@ -95,7 +95,7 @@ Each bounded context is a [Nuxt layer](https://nuxt.com/docs/4.x/guide/going-fur
 | `teams` | Creating teams and choosing who is in them | core, ui, auth, workspace, issues |
 | `labels` | The labels settings page (issues show and set labels) | core, ui, auth, workspace, issues |
 | `projects` | The projects list and project pages: milestones, members, updates and health | core, ui, auth, workspace, issues |
-| `boards` | Boards: the canvas, its cards (note, to-do, column, line, board), batched ops with revisions, trash and purge, the boards pages and the project's Boards section | core, ui, auth, workspace |
+| `boards` | Boards: the canvas, its cards (note, to-do, column, line, board, reference), batched ops with revisions, trash and purge, card search and backlinks, the boards pages and the project's Boards section | core, ui, auth, workspace (reads issues, docs and ideas tables for references) |
 
 Inside a domain layer:
 
