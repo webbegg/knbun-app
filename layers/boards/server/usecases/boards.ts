@@ -203,8 +203,8 @@ export const boardBacklinks = Effect.fn('boards.backlinks')(function* (actorId: 
   return yield* (yield* Boards).backlinks(workspace.id, kind, targetId)
 })
 
-/** A live board as Markdown for an agent (S4, D6), its refs as the reader sees them. */
-export const readBoard = Effect.fn('boards.read')(function* (actorId: string, slug: string, boardId: string, max = BOARD_MARKDOWN_MAX) {
+/** A live board as Markdown for an agent (S4, D6), its refs as the reader sees them; `wrap` counts in the limit. */
+export const readBoard = Effect.fn('boards.read')(function* (actorId: string, slug: string, boardId: string, wrap?: (markdown: string) => string) {
   const view = yield* getBoard(actorId, slug, boardId)
   // Each target once, REF_TARGETS_MAX at a time, so no lookup grows with the board (review R4-001).
   const unique = new Map<string, RefTarget>()
@@ -218,7 +218,7 @@ export const readBoard = Effect.fn('boards.read')(function* (actorId: string, sl
   for (let i = 0; i < targets.length; i += REF_TARGETS_MAX) {
     refs.push(...yield* resolveRefs(actorId, slug, targets.slice(i, i + REF_TARGETS_MAX)))
   }
-  return boardMarkdown(view, refs, max)
+  return boardMarkdown(view, refs, BOARD_MARKDOWN_MAX, wrap)
 })
 
 /** The longest Markdown addCard parses: twice the note's text limit, room for the syntax. */

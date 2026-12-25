@@ -29,8 +29,21 @@ const cut = (text: string, max: number) => text.length > max ? `${text.slice(0, 
  * The board as Markdown for an agent (D6): the board and its path, then columns left to right
  * with their cards by order key, then the other cards top to bottom and left to right, then the
  * lines. At most `max` characters, cut at a line with a note saying how much is left out.
+ * `wrap` (the agent's untrusted-data section) is applied to the answer and counted in `max`:
+ * while it grows the text past the limit, the board is cut shorter by the excess.
  */
-export function boardMarkdown(view: BoardForMarkdown, refs: ReadonlyArray<ResolvedRef>, max = BOARD_MARKDOWN_MAX): string {
+export function boardMarkdown(view: BoardForMarkdown, refs: ReadonlyArray<ResolvedRef>, max = BOARD_MARKDOWN_MAX, wrap: (text: string) => string = text => text): string {
+  let room = max
+  let answer = wrap(renderWithin(view, refs, room, max))
+  while (answer.length > max && room > 0) {
+    room = Math.max(0, room - (answer.length - max))
+    answer = wrap(renderWithin(view, refs, room, max))
+  }
+  return answer
+}
+
+/** The board as Markdown in at most `max` characters; the cut note names `limit`. */
+function renderWithin(view: BoardForMarkdown, refs: ReadonlyArray<ResolvedRef>, max: number, limit: number): string {
   const resolved = new Map(refs.map(r => [refKey(r.kind, r.targetId), r]))
   const byId = new Map(view.cards.map(c => [c.id, c]))
 
@@ -115,7 +128,7 @@ export function boardMarkdown(view: BoardForMarkdown, refs: ReadonlyArray<Resolv
     return full
   }
   // Room for the note at the end, whatever the numbers in it.
-  const note = (left: number) => `\n… Board cut at ${max} characters: ${left} more cards. Use search_cards to find the rest.`
+  const note = (left: number) => `\n… Board cut at ${limit} characters: ${left} more cards. Use search_cards to find the rest.`
   const room = max - note(total).length
   let text = ''
   let shown = 0

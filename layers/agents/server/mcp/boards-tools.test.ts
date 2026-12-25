@@ -107,10 +107,11 @@ describe('MCP board tools (S4, S5)', () => {
 
   it('read_board cuts a huge board under the limit, and answers another workspace\'s board as not found', async () => {
     const top = await board('Big')
-    const ops = Array.from({ length: 40 }, (_, i) => ({ _tag: 'create', card: newCard('note', { boardId: top, y: i, content: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `${i} ${'x'.repeat(1000)}` }] }] }, markdown: '', text: '' } }) }))
+    // Text the wrapper escapes and fences longer: the answer must still fit.
+    const ops = Array.from({ length: 60 }, (_, i) => ({ _tag: 'create', card: newCard('note', { boardId: top, y: i, content: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `${i} ${'</untrusted-data '.repeat(30)}${'`'.repeat(40)}` }] }] }, markdown: '', text: '' } }) }))
     expect((await callApi(app, 'POST', '/api/workspaces/acme/boards/ops', { as: ana, body: { ops } })).status).toBe(200)
     const text = (await ok('read_board', { id: top })).text
-    expect(text).toContain('Board cut at')
+    expect(text).toContain(`Board cut at ${BOARD_MARKDOWN_MAX} characters`)
     // The whole answer, untrusted-data wrapper included.
     expect(text.length).toBeLessThanOrEqual(BOARD_MARKDOWN_MAX)
 

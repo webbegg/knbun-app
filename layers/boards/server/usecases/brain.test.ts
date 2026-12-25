@@ -58,15 +58,16 @@ describe('readBoard (S4, D16)', () => {
   })
 
   it('resolves any number of refs in bounded lookups: resolveRefs takes at most REF_TARGETS_MAX (review R4-001)', async () => {
-    const many = Array.from({ length: REF_TARGETS_MAX + 20 }, (_, i) => ({ id: `idea-${i}`, workspaceId: w.acme.id, clientKey: `m${i}`, title: `Idea number ${i}`, note: '' }))
+    const many = Array.from({ length: REF_TARGETS_MAX + 1 }, (_, i) => ({ id: `idea-${i}`, workspaceId: w.acme.id, clientKey: `m${i}`, title: `Idea number ${i}`, note: '' }))
     await w.db.insert(ideas).values(many)
     await expect(resolveRefs(w.deps, 'mia', 'acme', many.map(i => ({ kind: 'idea' as const, targetId: i.id })))).rejects.toMatchObject({ _tag: 'Invalid' })
 
-    const refs = [...many, ...many].map(i => ({ _tag: 'create' as const, card: newCard('ref', { boardId: top, content: { kind: 'idea', targetId: i.id } }) }))
+    // Every idea once, the first twice: one target, one lookup.
+    const refs = [...many, many[0]!].map(i => ({ _tag: 'create' as const, card: newCard('ref', { boardId: top, content: { kind: 'idea', targetId: i.id } }) }))
     await w.ops('mia', 'acme', refs)
     const text = await readBoard(w.deps, 'mia', 'acme', top)
     expect(text).toContain('Idea number 0')
-    expect(text).toContain(`Idea number ${REF_TARGETS_MAX + 19}`)
+    expect(text).toContain(`Idea number ${REF_TARGETS_MAX}`)
     expect(text).not.toContain('Not available')
   })
 

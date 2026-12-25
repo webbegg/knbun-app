@@ -34,8 +34,8 @@ const note = (markdown: string, over: Partial<CardOf<'note'>> = {}) =>
 const board = card('board', { id: BOARD, boardId: 'root' as CardId, content: { title: 'Launch plan', icon: null } })
 const root = card('board', { id: 'root' as CardId, boardId: null, content: { title: 'Launch', icon: null } })
 
-const render = (cards: Card[], refs: ResolvedRef[] = [], max?: number) =>
-  boardMarkdown({ board, path: [root, board], cards }, refs, max)
+const render = (cards: Card[], refs: ResolvedRef[] = [], max?: number, wrap?: (text: string) => string) =>
+  boardMarkdown({ board, path: [root, board], cards }, refs, max, wrap)
 
 describe('boardMarkdown (S4, D6)', () => {
   it('starts with the board, its id and its path', () => {
@@ -104,6 +104,15 @@ describe('boardMarkdown (S4, D6)', () => {
     expect(text).toContain('- Login flow → ENG-12 Fix login (blocks)')
     expect(text).toContain('- (untitled todo) — (point)')
     expect(text).toContain('- (card not on this board) ↔ Login flow')
+  })
+
+  it('keeps the wrapped answer within the limit when the wrapper grows with the text, naming the outer limit (review round 2)', () => {
+    const wrap = (s: string) => `[${s.replace(/</g, '<<')}]`
+    const cards = Array.from({ length: 40 }, (_, i) => note(`${i} ${'<'.repeat(300)}`, { y: i }))
+    const text = render(cards, [], 5000, wrap)
+    expect(text.length).toBeLessThanOrEqual(5000)
+    expect(text.startsWith('[# Launch plan')).toBe(true)
+    expect(text).toContain('Board cut at 5000 characters')
   })
 
   it('cuts a card too long to fit inside itself, so the board never reads as empty (review R3-001)', () => {
