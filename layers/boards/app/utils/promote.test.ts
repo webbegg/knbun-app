@@ -142,6 +142,14 @@ describe('runPromote (S9, D13, review R3-005)', () => {
     expect(await runPromote(ports, note)).toMatchObject({ kind: 'noteKept', documentTo: '/acme/doc/doc-1' })
   })
 
+  it('says the note was kept when the batch was refused while another change waits to be saved (review R3-006)', async () => {
+    const w = world({ pending: () => true })
+    const ports = { ...w.ports, flush: async () => {
+      w.setCards([note])
+    } }
+    expect(await runPromote(ports, note)).toMatchObject({ kind: 'noteKept' })
+  })
+
   it('says it is waiting when the batch is still queued after the flush', async () => {
     const { ports } = world({ pending: () => true })
     expect(await runPromote(ports, note)).toMatchObject({ kind: 'waiting', documentTo: '/acme/doc/doc-1' })

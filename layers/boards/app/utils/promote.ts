@@ -57,19 +57,20 @@ export type PromoteOutcome
 const docPath = (slug: string, documentId: string) => `/${slug}/doc/${documentId}`
 
 /**
- * After the batch was flushed: waiting while it is still queued (a flush returns once a send
- * fails transiently, and the cards are only optimistic then), done when the ref stands, else
- * refused (the sync put the note back; the document is kept).
+ * After the batch was flushed: refused when the sync put the note back (a refusal resets the
+ * board to the server's view, whatever else waits; the document is kept), waiting while changes
+ * are still queued (a flush returns once a send fails transiently, and the ref is only
+ * optimistic then), else done.
  */
 export function promoteOutcome(cards: ReadonlyArray<Card>, noteId: CardId, refId: CardId, slug: string, documentId: string, pending: boolean): PromoteOutcome {
+  const ids = new Set(cards.map(c => c.id))
+  if (!ids.has(refId) || ids.has(noteId)) {
+    return { done: false, noteKept: true, documentTo: docPath(slug, documentId) }
+  }
   if (pending) {
     return { done: false, waiting: true, documentTo: docPath(slug, documentId) }
   }
-  const ids = new Set(cards.map(c => c.id))
-  if (ids.has(refId) && !ids.has(noteId)) {
-    return { done: true }
-  }
-  return { done: false, noteKept: true, documentTo: docPath(slug, documentId) }
+  return { done: true }
 }
 
 /** What runPromote needs from the board screen: the docs API, the canvas and the sync. */
