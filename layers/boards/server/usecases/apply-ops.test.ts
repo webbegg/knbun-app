@@ -9,6 +9,8 @@ import { getBoard } from './testing'
 import { boardsWorld } from './fixture'
 import { REF, seedRefTargets } from './ref-fixture'
 import type { BoardsWorld } from './fixture'
+import { eq } from 'drizzle-orm'
+import { boardCards } from '../db/schema'
 
 let w: BoardsWorld
 let home: CardId
@@ -308,6 +310,34 @@ describe('lines (cards of type "line")', () => {
     await expect(w.ops('mia', 'acme', [{ _tag: 'create', card: inColumn }])).rejects.toMatchObject({ _tag: 'InvalidOp' })
     await w.ops('mia', 'acme', [{ _tag: 'create', card: free }])
     await expect(w.ops('mia', 'acme', [{ _tag: 'move', id: free.id, rev: 1, to: { boardId: home, columnId: column.id } }])).rejects.toMatchObject({ _tag: 'InvalidOp' })
+  })
+
+  it('refuses a line end on another workspace\'s card, a missing card or a line (phase 1 follow-up)', async () => {
+    const a = await w.make(home, 'note')
+    const theirBoard = await w.board('eve', {}, 'evil')
+    const theirs = await w.make(theirBoard, 'note', {}, 'eve', 'evil')
+    const free = newLine(home, { _tag: 'point', x: 0, y: 0 }, { _tag: 'point', x: 1, y: 1 })
+    await w.ops('mia', 'acme', [{ _tag: 'create', card: free }])
+    const before = await w.snapshot()
+
+    for (const end of [theirs.id, 'no-such-card' as CardId, free.id]) {
+      const line = newLine(home, { _tag: 'card', id: a.id }, { _tag: 'card', id: end })
+      await expect(w.ops('mia', 'acme', [{ _tag: 'create', card: line }])).rejects.toMatchObject({ _tag: 'InvalidOp' })
+      await expect(w.ops('mia', 'acme', [{ _tag: 'update', id: free.id, rev: 1, set: { content: { ...free.content, to: { _tag: 'card', id: end } } } }]))
+        .rejects.toMatchObject({ _tag: 'InvalidOp' })
+    }
+    expect(await w.snapshot()).toEqual(before)
+  })
+
+  it('takes a line to a card made later in the same batch, and keeps an end it already had', async () => {
+    const b = newCard('note', { boardId: home })
+    const line = newLine(home, { _tag: 'point', x: 0, y: 0 }, { _tag: 'card', id: b.id })
+    await w.ops('mia', 'acme', [{ _tag: 'create', card: line }, { _tag: 'create', card: b }])
+
+    // the end's card is purged later: the line's other edits still go through
+    await w.db.delete(boardCards).where(eq(boardCards.id, b.id))
+    await w.ops('mia', 'acme', [{ _tag: 'update', id: line.id, rev: 1, set: { content: { ...line.content, label: 'still here' } } }])
+    expect((await w.get(line.id) as CardOf<'line'>).content.label).toBe('still here')
   })
 
   describe('lines follow their cards when a batch moves or trashes them', () => {

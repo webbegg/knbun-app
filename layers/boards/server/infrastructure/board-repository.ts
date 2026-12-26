@@ -181,7 +181,7 @@ export function createBoardRepository(db: Db): BoardRepository {
     },
 
     async countLive(workspaceId) {
-      const [row] = await db.select({ total: count() }).from(boardCards).where(inWorkspace(workspaceId, isNull(boardCards.deletedAt)))
+      const [row] = await db.select({ total: count() }).from(boardCards).where(inWorkspace(workspaceId, live(workspaceId)))
       return row?.total ?? 0
     },
 

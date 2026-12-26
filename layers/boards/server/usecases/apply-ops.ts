@@ -225,6 +225,8 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
     /** Cards the batch restored, as they were in the trash, with the cards in them (columns). */
     const restoredBatch: Array<{ readonly card: Card, readonly inside: ReadonlyArray<CardId> }> = []
     const touched = new Set<CardId>()
+    /** Cards a line created or changed by the batch now ends on, checked once the batch is in. */
+    const lineEnds = new Set<CardId>()
     let adds = 0
     /** Where a card is drawn: a card in a column is drawn as its column. */
     const placedRect = Effect.fn('boards.applyOps.placedRect')(function* (card: Card) {
@@ -232,6 +234,16 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
       const { x, y, w, h } = column ?? card
       return { x, y, w, h }
     })
+
+    /** Notes the cards a line's content ends on that it didn't end on before (an end kept as it was isn't checked again). */
+    const noteLineEnds = (content: CardOf<'line'>['content'], previous: CardOf<'line'>['content'] | undefined) => {
+      const had = new Set([previous?.from, previous?.to].flatMap(end => (end?._tag === 'card' ? [end.id] : [])))
+      for (const end of [content.from, content.to]) {
+        if (end._tag === 'card' && !had.has(end.id)) {
+          lineEnds.add(end.id)
+        }
+      }
+    }
 
     const create = Effect.fn('boards.applyOps.create')(function* (input: NewCard) {
       if ((yield* store.get(input.id)) !== undefined) {
@@ -258,6 +270,9 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
       if (input.type === 'ref') {
         yield* requireRefTarget(content as CardOf<'ref'>['content'])
       }
+      if (input.type === 'line') {
+        noteLineEnds(content as CardOf<'line'>['content'], undefined)
+      }
       adds++
       yield* write({ ...input, order, content, rev: 0, createdAt: now, updatedAt: now, deletedAt: null } as Card, undefined)
     })
@@ -274,6 +289,9 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
           if (ref.kind !== card.content.kind || ref.targetId !== card.content.targetId) {
             yield* requireRefTarget(ref)
           }
+        }
+        if (card.type === 'line') {
+          noteLineEnds(decoded as CardOf<'line'>['content'], card.content)
         }
         (next as { content: unknown }).content = decoded
       }
@@ -410,6 +428,14 @@ export const applyOps = Effect.fn('boards.applyOps')(function* (ops: ReadonlyArr
         case 'delete':
           yield* trash(op.id)
           break
+      }
+    }
+
+    // A line ends on a card of this workspace that isn't a line, made in this batch or before.
+    for (const id of lineEnds) {
+      const end = yield* store.get(id)
+      if (!end || end.type === 'line') {
+        return yield* new InvalidOp({ reason: `A line can't end on ${JSON.stringify(id).slice(0, 80)}: no such card in this workspace` })
       }
     }
 
