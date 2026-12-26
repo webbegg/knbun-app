@@ -261,6 +261,24 @@ describe('limits (D14, S4)', () => {
     expect((await w.get(column.id)).deletedAt).toBeNull()
   })
 
+  it('counts a board restored out of a trashed board, with its cards, in the batch that adds (review R3-002)', async () => {
+    w = await world({ limits: { maxCardsPerWorkspace: 5 } })
+    const top = await w.board()
+    const bin = await w.make(top, 'board')
+    const parked = await w.make(bin.id, 'board')
+    await w.make(parked.id, 'note')
+    await w.ops('mia', 'acme', [{ _tag: 'delete', id: parked.id, rev: 1 }])
+    await w.ops('mia', 'acme', [{ _tag: 'delete', id: bin.id, rev: 1 }])
+    await w.make(top, 'note')
+    // live: top and the note. The parked board comes back out of the trashed bin with its note: 4, plus one new: 5
+    await w.ops('mia', 'acme', [
+      { _tag: 'restore', id: parked.id, rev: 2 },
+      { _tag: 'create', card: newCard('note', { boardId: top }) }
+    ])
+    expect((await w.get(parked.id)).boardId).not.toBe(bin.id)
+    await expect(w.ops('mia', 'acme', [{ _tag: 'create', card: newCard('note', { boardId: top }) }])).rejects.toMatchObject({ _tag: 'InvalidOp' })
+  })
+
   it('lets a batch that adds nothing through when the workspace is over a lowered limit', async () => {
     const top = await w.board()
     const notes = [await w.make(top, 'note'), await w.make(top, 'note'), await w.make(top, 'note')]

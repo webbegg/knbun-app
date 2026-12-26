@@ -320,13 +320,23 @@ describe('lines (cards of type "line")', () => {
     await w.ops('mia', 'acme', [{ _tag: 'create', card: free }])
     const before = await w.snapshot()
 
-    for (const end of [theirs.id, 'no-such-card' as CardId, free.id]) {
+    for (const end of [theirs.id, newCard('note', { boardId: home }).id, free.id]) {
       const line = newLine(home, { _tag: 'card', id: a.id }, { _tag: 'card', id: end })
       await expect(w.ops('mia', 'acme', [{ _tag: 'create', card: line }])).rejects.toMatchObject({ _tag: 'InvalidOp' })
       await expect(w.ops('mia', 'acme', [{ _tag: 'update', id: free.id, rev: 1, set: { content: { ...free.content, to: { _tag: 'card', id: end } } } }]))
         .rejects.toMatchObject({ _tag: 'InvalidOp' })
     }
     expect(await w.snapshot()).toEqual(before)
+  })
+
+  it('judges a line by its ends when the batch is done, not by an end a later op replaced (verify advisory)', async () => {
+    const a = await w.make(home, 'note')
+    const line = newLine(home, { _tag: 'card', id: a.id }, { _tag: 'card', id: newCard('note', { boardId: home }).id })
+    await w.ops('mia', 'acme', [
+      { _tag: 'create', card: line },
+      { _tag: 'update', id: line.id, rev: 0, set: { content: { ...line.content, to: { _tag: 'point', x: 5, y: 5 } } } }
+    ])
+    expect((await w.get(line.id) as CardOf<'line'>).content.to).toEqual({ _tag: 'point', x: 5, y: 5 })
   })
 
   it('takes a line to a card made later in the same batch, and keeps an end it already had', async () => {

@@ -69,3 +69,65 @@ describe('R4-002: a foreign-key failure in the commit', () => {
     expect(failure).toMatchObject({ _tag: 'NotFound', message: 'Workspace not found' })
   })
 })
+
+describe('countLive in a batch (D14, verify B1)', () => {
+  const BIG = '01a00000-0000-7000-8000-0000000000b1' as CardId
+  const MANY = 300
+  const seed = async (bigTrashed: boolean) => {
+    await db.insert(boardCards).values({
+      id: BIG, workspaceId: 'w', projectId: null, boardId: TOP, columnId: null, createdBy: 'ana', type: 'board',
+      x: 0, y: 0, w: 1, h: 1, z: 0, content: { title: 'Big', icon: null }, rev: 1, createdAt: 1, updatedAt: 1, deletedAt: bigTrashed ? 5 : null
+    })
+    const rows = Array.from({ length: MANY }, (_, i) => {
+      const { content, ...card } = note(`01a00000-0000-7000-8000-1${String(i).padStart(11, '0')}`, BIG)
+      return { ...card, content, workspaceId: 'w', projectId: null, createdBy: 'ana', order: '' }
+    })
+    for (let i = 0; i < rows.length; i += 100) {
+      await db.insert(boardCards).values(rows.slice(i, i + 100))
+    }
+  }
+  /** The live count the batch `puts` would leave, and how many single-card lookups it took. */
+  const countAfter = async (puts: (find: (id: string) => Promise<Card>) => Promise<ReadonlyArray<Card>>) => {
+    const repository = createBoardRepository(db)
+    let finds = 0
+    const counted = { ...repository, find: (workspaceId: string, id: string) => {
+      finds++
+      return repository.find(workspaceId, id)
+    } }
+    const cards = await puts(async id => (await repository.find('w', id))!.card)
+    const { cards: store } = makeBoardStores(counted, 'w', 'ana')
+    finds = 0
+    const total = await Effect.runPromise(Effect.orDie(store.transaction(Effect.gen(function* () {
+      for (const card of cards) {
+        yield* store.put(card)
+      }
+      const before = finds
+      const live = yield* store.countLive()
+      return { live, lookups: finds - before }
+    }))))
+    return total
+  }
+
+  it('looks up a few cards, not every card under a board the batch only renames', async () => {
+    await seed(false)
+    const result = await countAfter(async find => [
+      { ...await find(TOP), content: { title: 'Renamed', icon: null } } as Card,
+      note('01a00000-0000-7000-8000-0000000000c1', TOP)
+    ])
+    expect(result.live).toBe(MANY + 3)
+    expect(result.lookups).toBeLessThan(10)
+  })
+
+  it('counts a restored board\'s cards back in without looking each one up', async () => {
+    await seed(true)
+    const result = await countAfter(async find => [{ ...await find(BIG), deletedAt: null } as Card])
+    expect(result.live).toBe(MANY + 2)
+    expect(result.lookups).toBeLessThan(10)
+  })
+
+  it('counts a trashed board\'s cards out', async () => {
+    await seed(false)
+    const result = await countAfter(async find => [{ ...await find(BIG), deletedAt: 9 } as Card])
+    expect(result.live).toBe(1)
+  })
+})
