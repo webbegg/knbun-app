@@ -29,6 +29,48 @@ class BatchOverlay extends Context.Reference<Overlay | undefined>('knbun/boards/
  * and write is for that workspace: a card of another workspace reads as missing. Writes are
  * held in the batch's overlay and saved in one commit when the outermost `transaction` ends well.
  */
+/**
+ * Whether a card is live (D14) as `find` sees the cards: it and every board or column above it
+ * are there and not trashed. Answers are remembered for the whole chain walked; a chain that
+ * loops (which moves refuse) is not live.
+ */
+export function liveness(find: (id: string) => Effect.Effect<Card | undefined>) {
+  const known = new Map<string, boolean>()
+  return Effect.fn('boards.isLive')(function* (id: string) {
+    const chain: string[] = []
+    let live: boolean | undefined
+    for (let next: string | null = id; live === undefined;) {
+      if (next === null) {
+        live = true
+        break
+      }
+      const cached = known.get(next)
+      if (cached !== undefined) {
+        live = cached
+        break
+      }
+      if (chain.includes(next)) {
+        live = false
+        break
+      }
+      chain.push(next)
+      const card: Card | undefined = yield* find(next)
+      if (!card || card.deletedAt !== null) {
+        // what is above a missing or trashed card doesn't matter: it and all below are not live
+        known.set(next, false)
+        chain.pop()
+        live = false
+        break
+      }
+      next = card.columnId ?? card.boardId
+    }
+    for (const walked of chain) {
+      known.set(walked, live)
+    }
+    return live
+  })
+}
+
 export function makeBoardStores(repository: BoardRepository, workspaceId: string, actorId: string): { cards: CardStore['Service'], batches: AppliedBatches['Service'] } {
   /** The card as the batch sees it: what it holds, else the database. */
   const read = (id: string): Effect.Effect<StoredCard | undefined> => Effect.flatMap(BatchOverlay, (overlay) => {
@@ -113,6 +155,37 @@ export function makeBoardStores(repository: BoardRepository, workspaceId: string
     return [...found.values()]
   })
 
+  /**
+   * How many cards the batch makes live (D14) minus how many it makes not live, each judged
+   * before (the database, untouched until the commit) and after (the batch). A card is live by
+   * the cards above it, so only the batch's own cards can change, and the cards below one whose
+   * own state changed: those are loaded a board or column at a time and judged from memory.
+   */
+  const liveChange = Effect.fn('boards.liveChange')(function* (overlay: Overlay) {
+    const loaded = new Map<string, Card>()
+    const before = liveness(id => overlay.before.has(id)
+      ? Effect.succeed(overlay.before.get(id)?.card)
+      : loaded.has(id) ? Effect.succeed(loaded.get(id)) : Effect.map(Effect.promise(() => repository.find(workspaceId, id)), row => row?.card))
+    const after = liveness(id => overlay.rows.has(id) || !loaded.has(id) ? Effect.map(read(id), row => row?.card) : Effect.succeed(loaded.get(id)))
+    const affected = new Set<string>(overlay.rows.keys())
+    for (const { card } of overlay.rows.values()) {
+      if (affected.has(card.id) && loaded.has(card.id)) {
+        continue // already below another card whose state changed
+      }
+      if ((yield* before(card.id)) !== (yield* after(card.id))) {
+        for (const child of yield* below(card)) {
+          loaded.set(child.id, child)
+          affected.add(child.id)
+        }
+      }
+    }
+    let change = 0
+    for (const id of affected) {
+      change += ((yield* after(id)) ? 1 : 0) - ((yield* before(id)) ? 1 : 0)
+    }
+    return change
+  })
+
   /** The cards of the database that match, with the batch's own cards over them. */
   const listing = (matches: (card: Card) => boolean, load: () => Promise<StoredCard[]>): Effect.Effect<ReadonlyArray<Card>> =>
     Effect.flatMap(Effect.promise(load), stored => Effect.map(BatchOverlay, (overlay) => {
@@ -133,13 +206,9 @@ export function makeBoardStores(repository: BoardRepository, workspaceId: string
     listByBoard: boardId => listing(card => card.boardId === boardId, () => repository.listByBoard(workspaceId, boardId)),
     listByColumn: columnId => listing(card => card.columnId === columnId, () => repository.listByColumn(workspaceId, columnId)),
     listTrashed: () => listing(card => card.deletedAt !== null, () => repository.listTrashed(workspaceId)),
-    countLive: () => Effect.flatMap(Effect.promise(() => repository.countLive(workspaceId)), stored => Effect.map(BatchOverlay, (overlay) => {
-      let total = stored
-      for (const [id, row] of overlay?.rows ?? []) {
-        total += (row.card.deletedAt === null ? 1 : 0) - (overlay!.before.get(id)?.card.deletedAt === null ? 1 : 0)
-      }
-      return total
-    })),
+    countLive: () => Effect.flatMap(Effect.promise(() => repository.countLive(workspaceId)), stored => Effect.flatMap(BatchOverlay, overlay => overlay === undefined
+      ? Effect.succeed(stored)
+      : Effect.map(liveChange(overlay), change => stored + change))),
     projectOf: id => Effect.map(read(id), row => row && row.projectId),
     createdBy: id => Effect.map(read(id), row => row && row.createdBy),
     put: (card, options) => holding(Effect.fn('boards.put')(function* (overlay) {

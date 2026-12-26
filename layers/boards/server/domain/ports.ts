@@ -59,7 +59,7 @@ export interface BoardRepository {
   /** Every card in the column, trashed ones included. */
   listByColumn(workspaceId: string, columnId: string): Promise<StoredCard[]>
   listTrashed(workspaceId: string): Promise<StoredCard[]>
-  /** Cards (boards included) not in the trash. */
+  /** Live cards (D14), boards included: neither they nor a board or column above them in the trash. */
   countLive(workspaceId: string): Promise<number>
   /** Live top-level boards, by title. */
   listTopLevel(workspaceId: string, filter: BoardFilter): Promise<BoardSummary[]>
@@ -114,7 +114,7 @@ export class CardStore extends Context.Service<CardStore, {
   readonly listByColumn: (columnId: CardId) => Effect.Effect<ReadonlyArray<Card>>
   /** Every card with `deletedAt` set. */
   readonly listTrashed: () => Effect.Effect<ReadonlyArray<Card>>
-  /** Cards not in the trash, as the transaction would leave them. */
+  /** Live cards (D14), as the transaction would leave them: a trashed board or column takes what is in it along. */
   readonly countLive: () => Effect.Effect<number>
   /** The project a card belongs to (null: none); undefined if there is no such card. */
   readonly projectOf: (id: CardId) => Effect.Effect<string | null | undefined>
