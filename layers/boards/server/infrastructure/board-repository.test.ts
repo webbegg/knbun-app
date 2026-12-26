@@ -50,6 +50,9 @@ describe('searchCards (S3)', () => {
     expect(details.some(d => d.includes('board_cards_workspace_board_idx'))).toBe(true)
     expect(details.some(d => d.includes('board_cards_workspace_column_idx'))).toBe(true)
     expect(details.filter(d => /^SCAN c\b/.test(d))).toEqual([])
+    // each step looks up the children of one dead card, not the whole workspace (verify B1, round 2)
+    expect(details.filter(d => d.includes('board_cards_workspace_board_idx (workspace_id=? AND board_id=?)'))).toHaveLength(1)
+    expect(details.filter(d => d.includes('board_cards_workspace_column_idx (workspace_id=? AND column_id=?)'))).toHaveLength(1)
   })
 
   it('answers each hit with its board and its text', async () => {

@@ -8,7 +8,7 @@ import type { Card } from '../../shared/card'
 import type { CardId } from '../../shared/ids'
 import { boardCards } from '../db/schema'
 import { createBoardRepository } from './board-repository'
-import { makeBoardStores } from './card-store'
+import { liveness, makeBoardStores } from './card-store'
 
 // R4-002: what the store answers when the commit hits a foreign-key failure.
 
@@ -67,6 +67,33 @@ describe('R4-002: a foreign-key failure in the commit', () => {
     const failure = await commitFailure('ghost-user', [first]).catch((defect: unknown) => defect)
 
     expect(failure).toMatchObject({ _tag: 'NotFound', message: 'Workspace not found' })
+  })
+})
+
+describe('liveness (D14, review R3-001)', () => {
+  const at = (id: string, boardId: string | null, deletedAt: number | null = null) => ({ ...note(id, boardId as CardId), deletedAt })
+  const judge = (cards: ReadonlyArray<Card>) => {
+    const byId = new Map(cards.map(c => [c.id as string, c]))
+    let finds = 0
+    const isLive = liveness(id => Effect.sync(() => {
+      finds++
+      return byId.get(id)
+    }))
+    return { isLive: (id: string) => Effect.runSync(isLive(id)), finds: () => finds }
+  }
+
+  it('judges a card by every card above it, and looks each one up once', () => {
+    const { isLive, finds } = judge([at('top', null), at('mid', 'top'), at('low', 'mid'), at('bin', 'top', 3), at('in-bin', 'bin')])
+    expect([isLive('low'), isLive('mid'), isLive('in-bin'), isLive('bin'), isLive('gone')]).toEqual([true, true, false, false, false])
+    expect(finds()).toBe(6)
+  })
+
+  it('judges every card in a loop of boards, and every card leading into it, not live whatever the start', () => {
+    const cards = [at('a', 'b'), at('b', 'c'), at('c', 'a'), at('in', 'a')]
+    for (const start of ['a', 'b', 'c', 'in']) {
+      const { isLive } = judge(cards)
+      expect([start, ...['a', 'b', 'c', 'in'].filter(id => id !== start)].map(isLive)).toEqual([false, false, false, false])
+    }
   })
 })
 

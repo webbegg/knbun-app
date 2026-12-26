@@ -108,16 +108,18 @@ const parentsFirst = (rows: ReadonlyArray<typeof boardCards.$inferInsert>) => {
 
 /**
  * A subquery: the ids of the workspace's cards that are not live (D14), the trashed ones and
- * everything under them through boards and columns. Each step down goes through the
- * `(workspace_id, board_id)` and `(workspace_id, column_id)` indexes (review R4-001).
+ * everything under them through boards and columns. Each step down looks up the children of
+ * one dead card through the `(workspace_id, board_id)` and `(workspace_id, column_id)` indexes
+ * (review R4-001): CROSS JOIN keeps `dead` the outer loop, else SQLite may scan the workspace's
+ * cards for every dead one.
  */
 export const deadCardIds = (workspaceId: string) => sql`
   WITH RECURSIVE dead(id) AS (
     SELECT id FROM board_cards WHERE workspace_id = ${workspaceId} AND deleted_at IS NOT NULL
     UNION
-    SELECT c.id FROM dead d JOIN board_cards c INDEXED BY board_cards_workspace_board_idx ON c.workspace_id = ${workspaceId} AND c.board_id = d.id
+    SELECT c.id FROM dead d CROSS JOIN board_cards c INDEXED BY board_cards_workspace_board_idx WHERE c.workspace_id = ${workspaceId} AND c.board_id = d.id
     UNION
-    SELECT c.id FROM dead d JOIN board_cards c INDEXED BY board_cards_workspace_column_idx ON c.workspace_id = ${workspaceId} AND c.column_id = d.id
+    SELECT c.id FROM dead d CROSS JOIN board_cards c INDEXED BY board_cards_workspace_column_idx WHERE c.workspace_id = ${workspaceId} AND c.column_id = d.id
   )
   SELECT id FROM dead`
 

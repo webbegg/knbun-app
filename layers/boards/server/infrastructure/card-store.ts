@@ -34,7 +34,7 @@ class BatchOverlay extends Context.Reference<Overlay | undefined>('knbun/boards/
  * are there and not trashed. Answers are remembered for the whole chain walked; a chain that
  * loops (which moves refuse) is not live.
  */
-function liveness(find: (id: string) => Effect.Effect<Card | undefined>) {
+export function liveness(find: (id: string) => Effect.Effect<Card | undefined>) {
   const known = new Map<string, boolean>()
   return Effect.fn('boards.isLive')(function* (id: string) {
     const chain: string[] = []
